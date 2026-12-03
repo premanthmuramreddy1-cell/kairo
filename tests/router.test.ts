@@ -27,6 +27,17 @@ describe('router', () => {
     expect(r.model).toBe('openai/gpt-oss-120b');
   });
 
+  it('gives up on a provider that never answers and moves on', async () => {
+    // Gemini hangs until aborted; the router must not wait for it forever.
+    const fetch = vi.fn((url: string | URL | Request, init?: RequestInit) =>
+      String(url).includes('googleapis')
+        ? new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)))
+        : Promise.resolve(reply('from groq')),
+    );
+    const r = await createRouter({ getKey: allKeys, fetch, timeoutMs: 20 }).chat({ messages: msgs, tier: 'fast' });
+    expect(r.provider).toBe('groq');
+  });
+
   it('cools a rate-limited provider down and skips it on the next call', async () => {
     let t = 0;
     const fetch = vi.fn(async (url: string | URL | Request) =>

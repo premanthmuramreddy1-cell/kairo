@@ -1,4 +1,4 @@
-import { COOLDOWN_MS, MODELS, PROVIDERS, type Provider, type Tier } from './config.js';
+import { COOLDOWN_MS, MODELS, REQUEST_TIMEOUT_MS, PROVIDERS, type Provider, type Tier } from './config.js';
 
 // OpenAI-compatible chat message, the format Gemini, Groq and OpenRouter all accept.
 export interface ChatMessage {
@@ -33,6 +33,7 @@ export function createRouter(opts: {
   getKey: (p: Provider) => Promise<string | undefined>;
   fetch?: typeof fetch;
   now?: () => number;
+  timeoutMs?: number;
 }): Router {
   const doFetch = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now;
@@ -52,7 +53,8 @@ export function createRouter(opts: {
         try {
           const res = await doFetch(url, {
             method: 'POST',
-            signal,
+            // Stop still aborts at once; a silent provider is dropped after the timeout.
+            signal: AbortSignal.any([AbortSignal.timeout(opts.timeoutMs ?? REQUEST_TIMEOUT_MS), ...(signal ? [signal] : [])]),
             headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
             body: JSON.stringify({ model, messages, ...(tools?.length ? { tools } : {}) }),
           });

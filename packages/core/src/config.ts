@@ -22,11 +22,11 @@ export const MODELS: Record<Provider, { url: string; fast: string; smart: string
   },
   openrouter: {
     url: 'https://openrouter.ai/api/v1/chat/completions',
-    fast: 'openai/gpt-oss-20b:free',
-    smart: 'openai/gpt-oss-120b:free',
+    // OpenRouter dropped the free gpt-oss slugs (Dec 2026); these free ones answered tool calls live.
+    fast: 'nvidia/nemotron-3.5-super-vl:free',
+    smart: 'nvidia/nemotron-3-ultra-550b-a55b:free',
   },
-  // From NVIDIA's public /v1/models list, Dec 2026. Tool calling varies by model: if a reply fails,
-  // the router simply moves on, so a weak pick costs a retry, never an error.
+  // From NVIDIA's public /v1/models list, Dec 2026; both models answered tool calls in a live check.
   nvidia: {
     url: 'https://integrate.api.nvidia.com/v1/chat/completions',
     fast: 'nvidia/nemotron-3.5-lightning-30b-a3b',
@@ -36,3 +36,4 @@ export const MODELS: Record<Provider, { url: string; fast: string; smart: string
 
 export const AGENT_LIMITS = { maxSteps: 24, historyMessages: 16, toolResultChars: 12_000 };
 export const COOLDOWN_MS = 60_000;
+export const REQUEST_TIMEOUT_MS = 45_000; // a provider that hangs longer than this counts as failed
