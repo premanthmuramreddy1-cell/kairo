@@ -4,6 +4,7 @@ import type { Profile } from './forms/profile.js';
 import type { Application } from './service.js';
 import type { Reminder, Watch } from './radar.js';
 import type { Skill } from './skills.js';
+import type { IntegrationStatus } from './integrations.js';
 import type { Thread, ThreadSummary } from './store.js';
 
 export interface KeyStatus {
@@ -36,4 +37,10 @@ export interface KairoAPI {
   removeRadar(id: string): Promise<void>;
   listSkills(): Promise<Skill[]>; // Skill Forge: Settings list + command palette
   removeSkill(id: string): Promise<void>;
+  // Settings → Connections. Secrets go in, only status comes out.
+  integrationStatus(): Promise<IntegrationStatus>;
+  googleConnect(clientId: string, clientSecret: string): Promise<{ url: string }>; // the UI opens url in the browser
+  googleDisconnect(): Promise<void>;
+  githubConnect(token: string): Promise<string>; // GitHub login
+  githubDisconnect(): Promise<void>;
 }

@@ -281,3 +281,7 @@ a { color: var(--accent); }
 .toast { display: grid; grid-template-columns: 1fr auto; gap: 4px var(--s-1); padding: var(--s-2); border-radius: var(--r-card); background: var(--surface); border: 1px solid var(--border); box-shadow: 0 8px 30px rgb(0 0 0 / 0.25); }
 .toast > span, .toast > a { grid-column: 1; }
 .toast > button { grid-column: 2; grid-row: 1; align-self: start; }
+/* Settings → Connections */
+.connection h3 { font-size: var(--t-base); margin: var(--s-2) 0 var(--s-1); color: var(--muted); }
+.conn-status { display: flex; align-items: center; gap: var(--s-1); flex-wrap: wrap; margin: 0; }
+.conn-status button { margin-left: auto; min-height: 44px; }

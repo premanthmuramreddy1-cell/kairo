@@ -24,15 +24,27 @@ export function timeline(steps: KairoEvent[], shots: Shot[] = []): Frame[] {
       return f;
     };
     if (s.type === 'start') add('Started');
-    else if (s.type === 'plan' && !frames.some((f) => f.label.startsWith('Plan:'))) add(`Plan: ${s.steps.length} steps`);
+    else if (s.type === 'plan' && !frames.some((f) => f.label.startsWith('Plan:')))
+      add(`Plan: ${s.steps.length} steps`);
     else if (s.type === 'tool:start') byTool.set(s.id, add(s.label));
     else if (s.type === 'tool:end') {
       const f = byTool.get(s.id);
-      if (f) Object.assign(f, s.ok ? { tone: 'ok' } : { tone: 'bad', label: `${f.label}: ${s.summary}` });
+      if (f)
+        Object.assign(
+          f,
+          s.ok ? { tone: 'ok' } : { tone: 'bad', label: `${f.label}: ${s.summary}` },
+        );
     } else if (s.type === 'file') add(`Made ${s.file.name}`, 'ok');
-    else if (s.type === 'form') add(`Form page ${Math.max(1, s.page)}: ${s.fields.filter((f) => f.status === 'green' || f.status === 'amber').length}/${s.fields.length} fields`);
+    else if (s.type === 'form')
+      add(
+        `Form page ${Math.max(1, s.page)}: ${s.fields.filter((f) => f.status === 'green' || f.status === 'amber').length}/${s.fields.length} fields`,
+      );
     else if (s.type === 'wait') add(`Waiting for you: ${s.title}`, 'wait');
-    else if (s.type === 'wait:end') add(s.answer === 'approved' ? 'You approved' : 'You declined', s.answer === 'approved' ? 'ok' : 'bad');
+    else if (s.type === 'wait:end')
+      add(
+        s.answer === 'approved' ? 'You approved' : 'You declined',
+        s.answer === 'approved' ? 'ok' : 'bad',
+      );
     else if (s.type === 'error') add(s.message, 'bad');
     else if (s.type === 'final') add('Answered', 'ok');
   }

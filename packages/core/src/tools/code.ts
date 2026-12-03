@@ -40,7 +40,7 @@ const SOURCE_EXT: Record<Language, string[]> = {
 };
 
 // A path inside this chat's workspace; never lets "../" or an absolute path escape it.
-function inWorkspace(ctx: ToolContext, path: unknown) {
+export function inWorkspace(ctx: ToolContext, path: unknown) {
   need(isText(path), 'Give a path inside the project, like "Todo app/app.js".');
   need(
     !isAbsolute(path) && !path.startsWith('~'),

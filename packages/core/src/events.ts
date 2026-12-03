@@ -11,7 +11,7 @@ export interface FileCard {
   editId?: string; // edit: id for approve / discard
   status?: 'pending' | 'applied' | 'discarded'; // edit
 }
-export type WaitKind = 'submit' | 'handoff' | 'risk';
+export type WaitKind = 'submit' | 'handoff' | 'risk' | 'approve'; // approve: hold-to-confirm for outward actions (GitHub push)
 export interface FieldChip {
   id: string;
   label: string;

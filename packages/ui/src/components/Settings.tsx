@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import type { Application, KeyStatus, Profile, Provider, Reminder, Skill, Watch } from '@kairo/core';
+import { useEffect, useRef, useState } from 'react';
+import type { Application, IntegrationStatus, KeyStatus, Profile, Provider, Reminder, Skill, Watch } from '@kairo/core';
 import { PROFILE_FIELDS } from '@kairo/core/config';
 import { api } from '../api';
 
@@ -163,6 +163,7 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
         ) : (
           <p className="muted">No skills saved yet.</p>
         )}
+        <Connections />
         <h2>Look and feel</h2>
         <div className="toggles">
           <label>
@@ -174,5 +175,95 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
         </div>
       </section>
     </div>
+  );
+}
+
+// Settings → Connections: the user's own Google (drafts, calendar, Drive) and GitHub. Secrets go in; only status comes back.
+function Connections() {
+  const [st, setSt] = useState<IntegrationStatus>();
+  const [gid, setGid] = useState('');
+  const [gsecret, setGsecret] = useState('');
+  const [token, setToken] = useState('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const poll = useRef<ReturnType<typeof setInterval>>(undefined);
+  const load = () => api.integrationStatus().then(setSt, (e) => setError(e.message));
+  useEffect(() => {
+    load();
+    return () => clearInterval(poll.current);
+  }, []);
+  const act = (fn: () => Promise<unknown>) => async () => {
+    setError('');
+    setNote('');
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  const connectGoogle = act(async () => {
+    const { url } = await api.googleConnect(gid, gsecret);
+    window.open(url, '_blank', 'noopener');
+    setNote('Finish signing in to Google in your browser…');
+    clearInterval(poll.current);
+    const until = Date.now() + 5 * 60_000;
+    poll.current = setInterval(async () => {
+      const s = await api.integrationStatus().catch(() => undefined);
+      if (s?.google.connected || Date.now() > until) {
+        clearInterval(poll.current);
+        if (s) setSt(s);
+        setNote(s?.google.connected ? '' : 'Google sign-in timed out. Try Connect again.');
+        setGsecret('');
+      }
+    }, 2000);
+  });
+  return (
+    <>
+      <h2>Connections</h2>
+      <p className="muted">Let Kairo save Gmail drafts (never send), add calendar events, upload its files to Drive and push its projects to GitHub. Access stays encrypted on this device.</p>
+      <div className="connection">
+        <h3>Google</h3>
+        {st?.google.connected ? (
+          <p className="conn-status">
+            <span className="dot on" role="img" aria-label="Connected" /> Connected{st.google.email ? ` as ${st.google.email}` : ''}
+            <button onClick={act(async () => (await api.googleDisconnect(), await load()))}>Disconnect</button>
+          </p>
+        ) : (
+          <form className="profile-grid" onSubmit={(e) => (e.preventDefault(), connectGoogle())}>
+            <label>
+              <span>OAuth client ID</span>
+              <input value={gid} onChange={(e) => setGid(e.target.value)} autoComplete="off" placeholder="….apps.googleusercontent.com" />
+            </label>
+            <label>
+              <span>Client secret</span>
+              <input type="password" value={gsecret} onChange={(e) => setGsecret(e.target.value)} autoComplete="off" />
+            </label>
+            <div className="profile-save">
+              <button type="submit" className="primary" disabled={!gid || !gsecret}>Connect Google</button>
+              <a className="key-link" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Create a Desktop app client ↗</a>
+            </div>
+            <p className="muted small">In Google Cloud: enable the Gmail, Calendar and Drive APIs, create an OAuth client of type "Desktop app", and add your own email as a test user.</p>
+          </form>
+        )}
+      </div>
+      <div className="connection">
+        <h3>GitHub</h3>
+        {st?.github.connected ? (
+          <p className="conn-status">
+            <span className="dot on" role="img" aria-label="Connected" /> Connected as {st.github.login}
+            <button onClick={act(async () => (await api.githubDisconnect(), await load()))}>Disconnect</button>
+          </p>
+        ) : (
+          <form className="key-row" onSubmit={(e) => (e.preventDefault(), act(async () => (await api.githubConnect(token), setToken(''), await load()))())}>
+            <label htmlFor="gh-token">Token</label>
+            <input id="gh-token" type="password" autoComplete="off" placeholder="github_pat_…" value={token} onChange={(e) => setToken(e.target.value)} />
+            <button type="submit" disabled={!token}>Save</button>
+            <a className="key-link" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">Create a token (Contents + Administration: read and write) ↗</a>
+          </form>
+        )}
+      </div>
+      {note && <p className="muted small" role="status">{note}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </>
   );
 }

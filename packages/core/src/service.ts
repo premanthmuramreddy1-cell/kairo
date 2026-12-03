@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { transcribe } from './voice.js';
 import { createRadar } from './radar.js';
 import { createSkills } from './skills.js';
+import { createIntegrations } from './integrations.js';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
@@ -77,6 +78,7 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
   let portal: ReturnType<typeof startPortal> | undefined;
   const appsFile = join(opts.dataDir, 'applications.json');
   const radar = createRadar({ file: join(opts.dataDir, 'radar.enc'), cipher: opts.cipher, fetch: doFetch, alert: (a) => broadcast({ type: 'alert', runId: '', ...a }) });
+  const integrations = createIntegrations({ file: join(opts.dataDir, 'integrations.enc'), cipher: opts.cipher, fetch: doFetch });
   const skills = createSkills({ file: join(opts.dataDir, 'skills.enc'), cipher: opts.cipher });
   const readApps = (): Application[] => (existsSync(appsFile) ? JSON.parse(readFileSync(appsFile, 'utf8')) : []);
   // Form state and browser tab per chat, so a form survives an ask_user pause between messages.
@@ -107,19 +109,8 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
     return edit;
   };
 
-  const formsHost = (threadId: string, emit: (e: any) => void, signal: AbortSignal): FormsHost => {
-    let entry = formsByThread.get(threadId);
-    if (!entry) formsByThread.set(threadId, (entry = { state: { filled: new Map(), pages: 0 } }));
-    const e = entry;
-    return {
-      state: e.state,
-      async page() {
-        if (!e.page || e.page.isClosed()) e.page = await browser.newPage();
-        return e.page;
-      },
-      portalUrl: async (path) => (await (portal ??= startPortal())).url(path),
-      profile: profile.get,
-      waitForUser: (req) =>
+  // Waits only the user's own click can answer (submit, hand-off, risky site, approvals).
+  const waitFor = (emit: (e: any) => void, signal: AbortSignal) => (req: Parameters<FormsHost['waitForUser']>[0]): Promise<'approved' | 'declined'> =>
         new Promise((resolve) => {
           const id = randomUUID();
           const done = (answer: 'approved' | 'declined') => {
@@ -132,7 +123,21 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
           waiters.set(id, { kind: req.kind, resolve: done });
           signal.addEventListener('abort', stop, { once: true });
           emit({ type: 'wait', id, ...req });
-        }),
+        });
+
+  const formsHost = (threadId: string, emit: (e: any) => void, signal: AbortSignal): FormsHost => {
+    let entry = formsByThread.get(threadId);
+    if (!entry) formsByThread.set(threadId, (entry = { state: { filled: new Map(), pages: 0 } }));
+    const e = entry;
+    return {
+      state: e.state,
+      async page() {
+        if (!e.page || e.page.isClosed()) e.page = await browser.newPage();
+        return e.page;
+      },
+      portalUrl: async (path) => (await (portal ??= startPortal())).url(path),
+      profile: profile.get,
+      waitForUser: waitFor(emit, signal),
       async logApplication(entry) {
         mkdirSync(opts.dataDir, { recursive: true });
         writeFileSync(appsFile, JSON.stringify([...readApps(), { ...entry, at: Date.now() }], null, 2), { mode: 0o600 });
@@ -227,6 +232,8 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
               forms: formsHost(thread.id, emit, controller.signal),
               radar,
               skills,
+              integrations,
+              confirm: waitFor(emit, controller.signal),
             },
             emit,
             signal: controller.signal,
@@ -294,6 +301,11 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
     removeRadar: radar.remove,
     listSkills: skills.list,
     removeSkill: skills.remove,
+    integrationStatus: integrations.status,
+    googleConnect: integrations.googleConnect,
+    googleDisconnect: integrations.googleDisconnect,
+    githubConnect: integrations.githubConnect,
+    githubDisconnect: integrations.githubDisconnect,
 
     getProfile: profile.get,
     setProfile: profile.set,
@@ -301,6 +313,7 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
 
     async close() {
       radar.stop();
+      integrations.close();
       preview.close();
       (await portal)?.close();
       await browser.close();

@@ -5,11 +5,40 @@ import { elapsed, timeline } from '../packages/ui/src/timeline.ts';
 const T = 1_000_000;
 const steps = [
   { type: 'start', runId: 'r', threadId: 't', at: T },
-  { type: 'tool:start', runId: 'r', id: 'a', name: 'browser_open', label: 'Opening the form', at: T + 1000 },
+  {
+    type: 'tool:start',
+    runId: 'r',
+    id: 'a',
+    name: 'browser_open',
+    label: 'Opening the form',
+    at: T + 1000,
+  },
   { type: 'tool:end', runId: 'r', id: 'a', ok: true, summary: 'ok', at: T + 3000 },
-  { type: 'tool:start', runId: 'r', id: 'b', name: 'browser_fill', label: 'Filling 3 fields', at: T + 4000 },
-  { type: 'tool:end', runId: 'r', id: 'b', ok: false, summary: '"Maybe" is not a choice', at: T + 5000 },
-  { type: 'wait', runId: 'r', id: 'w', kind: 'submit', title: 'Submit the form?', detail: '', at: T + 6000 },
+  {
+    type: 'tool:start',
+    runId: 'r',
+    id: 'b',
+    name: 'browser_fill',
+    label: 'Filling 3 fields',
+    at: T + 4000,
+  },
+  {
+    type: 'tool:end',
+    runId: 'r',
+    id: 'b',
+    ok: false,
+    summary: '"Maybe" is not a choice',
+    at: T + 5000,
+  },
+  {
+    type: 'wait',
+    runId: 'r',
+    id: 'w',
+    kind: 'submit',
+    title: 'Submit the form?',
+    detail: '',
+    at: T + 6000,
+  },
   { type: 'wait:end', runId: 'r', id: 'w', answer: 'approved', at: T + 9000 },
   { type: 'final', runId: 'r', text: 'Done', at: T + 12_000 },
 ] as KairoEvent[];
@@ -33,7 +62,14 @@ describe('Time-Travel Log timeline', () => {
       { at: T + 2500, image: 'after-open' },
       { at: T + 4500, image: 'after-fill' },
     ]);
-    expect(f.map((x) => x.image)).toEqual([undefined, 'after-open', 'after-fill', 'after-fill', 'after-fill', 'after-fill']);
+    expect(f.map((x) => x.image)).toEqual([
+      undefined,
+      'after-open',
+      'after-fill',
+      'after-fill',
+      'after-fill',
+      'after-fill',
+    ]);
   });
 
   it('copes with old chats saved before steps had times', () => {

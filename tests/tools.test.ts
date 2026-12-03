@@ -5,9 +5,11 @@ import { toolCtx } from './helpers';
 const tool = (name: string) => TOOLS.find((t) => t.name === name)!;
 
 describe('tool registry', () => {
-  it('has no delete, email or payment tools', () => {
-    const names = TOOLS.map((t) => t.name).join(' ');
-    expect(names).not.toMatch(/delete|remove|email|send|pay/);
+  it('has no delete, send or payment tools (email only as Gmail drafts)', () => {
+    const names = TOOLS.map((t) => t.name);
+    // email_draft is the one email tool the spec allows: it saves a draft and never sends.
+    expect(names.filter((n) => n !== 'email_draft').join(' ')).not.toMatch(/delete|remove|email|send|pay/);
+    expect(names).not.toContain('email_send');
   });
 });
 

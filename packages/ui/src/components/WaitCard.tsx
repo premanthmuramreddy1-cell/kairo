@@ -20,7 +20,8 @@ export function WaitCard({ wait }: { wait: Wait }) {
     }
   };
 
-  if (wait.kind === 'submit') {
+  if (wait.kind === 'submit' || wait.kind === 'approve') {
+    const submit = wait.kind === 'submit';
     return (
       <div className="overlay approve-overlay">
         <section
@@ -46,10 +47,10 @@ export function WaitCard({ wait }: { wait: Wait }) {
           )}
           <div className="approve-actions">
             <button onClick={() => answer('declined')} disabled={busy}>
-              Don't submit
+              {submit ? "Don't submit" : 'Cancel'}
             </button>
             <HoldButton
-              label="Hold to submit"
+              label={submit ? 'Hold to submit' : 'Hold to approve'}
               disabled={busy}
               onConfirm={() => answer('approved')}
             />

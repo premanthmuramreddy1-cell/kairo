@@ -1,0 +1,230 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { createIntegrations, createKairo, GOOGLE_SCOPES, TOOLS } from '@kairo/core';
+import { buildServer } from '../apps/web/src/server.ts';
+import { tempDir, testCipher, toolCtx } from './helpers';
+
+const tool = (name: string) => TOOLS.find((t) => t.name === name)!;
+const CLIENT = '123-abc.apps.googleusercontent.com';
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+const idToken = (email: string) => `x.${Buffer.from(JSON.stringify({ email })).toString('base64url')}.y`;
+
+// A fake Google/GitHub on the other end of fetch; records every call.
+function fakeApis(handlers: Record<string, (init: RequestInit, url: string) => Response | Promise<Response>>) {
+  const calls: { url: string; method: string; body?: any }[] = [];
+  const fetch = (async (input: string, init: RequestInit = {}) => {
+    const url = String(input);
+    const method = init.method ?? 'GET';
+    const raw = init.body;
+    calls.push({ url, method, body: typeof raw === 'string' ? (raw.startsWith('{') ? JSON.parse(raw) : raw) : raw instanceof URLSearchParams ? Object.fromEntries(raw) : raw });
+    const key = Object.keys(handlers).filter((k) => `${method} ${url}`.startsWith(k)).sort((x, y) => y.length - x.length)[0]; // most specific
+    if (!key) throw new Error(`unexpected ${method} ${url}`);
+    return handlers[key](init, url);
+  }) as unknown as typeof globalThis.fetch;
+  return { fetch, calls };
+}
+
+async function connectedGoogle(extra: Parameters<typeof fakeApis>[0] = {}) {
+  const apis = fakeApis({
+    'POST https://oauth2.googleapis.com/token': (init) => {
+      const b = Object.fromEntries(init.body as URLSearchParams);
+      return b.grant_type === 'authorization_code'
+        ? json({ access_token: 'at-1', expires_in: 3600, refresh_token: 'rt-secret-1', id_token: idToken('asha@example.com') })
+        : json({ access_token: 'at-2', expires_in: 3600 });
+    },
+    ...extra,
+  });
+  const file = join(tempDir(), 'integrations.enc');
+  const cipher = testCipher();
+  const integrations = createIntegrations({ file, cipher, fetch: apis.fetch });
+  const { url } = await integrations.googleConnect(CLIENT, 'GOCSPX-secret-value');
+  const u = new URL(url);
+  const cb = new URL(u.searchParams.get('redirect_uri')!);
+  cb.searchParams.set('state', u.searchParams.get('state')!);
+  cb.searchParams.set('code', 'auth-code');
+  const res = await fetch(cb);
+  return { integrations, apis, file, cipher, url: u, callbackStatus: res.status, callbackText: await res.text() };
+}
+
+describe('Google connection', () => {
+  it('signs in with PKCE through a one-shot local callback and keeps the tokens encrypted', async () => {
+    const { integrations, apis, file, url, callbackStatus, callbackText } = await connectedGoogle();
+    expect(url.origin + url.pathname).toBe('https://accounts.google.com/o/oauth2/v2/auth');
+    expect(url.searchParams.get('scope')).toBe(GOOGLE_SCOPES.join(' '));
+    expect(GOOGLE_SCOPES.join(' ')).not.toMatch(/gmail\.send|auth\/drive(\s|$)|gmail\.modify/); // drafts and own files only
+    expect(url.searchParams.get('redirect_uri')).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+    expect(callbackStatus).toBe(200);
+    expect(callbackText).toContain('Google is connected');
+    const exchange = apis.calls.find((c) => c.body?.grant_type === 'authorization_code')!;
+    const challenge = createHash('sha256').update(exchange.body.code_verifier).digest('base64url');
+    expect(challenge).toBe(url.searchParams.get('code_challenge'));
+    expect(await integrations.status()).toEqual({ google: { configured: true, connected: true, email: 'asha@example.com' }, github: { connected: false } });
+    expect(readFileSync(file).toString()).not.toContain('rt-secret-1');
+  });
+
+  it('ignores a callback with the wrong state, and refuses bad client IDs in plain words', async () => {
+    const apis = fakeApis({});
+    const integrations = createIntegrations({ file: join(tempDir(), 'i.enc'), cipher: testCipher(), fetch: apis.fetch });
+    await expect(integrations.googleConnect('nope', 'GOCSPX-secret-value')).rejects.toThrow('.apps.googleusercontent.com');
+    const { url } = await integrations.googleConnect(CLIENT, 'GOCSPX-secret-value');
+    const cb = new URL(new URL(url).searchParams.get('redirect_uri')!);
+    cb.searchParams.set('state', 'forged');
+    cb.searchParams.set('code', 'stolen');
+    expect((await fetch(cb)).status).toBe(400);
+    expect(apis.calls).toEqual([]); // no token exchange
+    expect((await integrations.status()).google.connected).toBe(false);
+    integrations.close();
+  });
+
+  it('refreshes the access token once on 401 and explains revoked access', async () => {
+    let n = 0;
+    const { integrations } = await connectedGoogle({
+      'GET https://www.googleapis.com/ping': () => (n++ === 0 ? json({}, 401) : json({ ok: true })),
+    });
+    expect(await (await integrations.googleFetch('https://www.googleapis.com/ping')).json()).toEqual({ ok: true });
+
+    const revoked = await connectedGoogle({ 'GET https://www.googleapis.com/ping': () => json({}, 401) });
+    const t = revoked.apis.fetch;
+    // From now on Google rejects the refresh token.
+    const integrations2 = createIntegrations({
+      file: revoked.file,
+      cipher: revoked.cipher,
+      fetch: (async (u: any, i: any) => (String(u).includes('/token') ? json({ error: 'invalid_grant' }, 400) : t(u, i))) as any,
+    });
+    await expect(integrations2.googleFetch('https://www.googleapis.com/ping')).rejects.toThrow('Reconnect Google in Settings → Connections');
+  });
+});
+
+describe('Google tools', () => {
+  it('email_draft saves a Gmail draft (never sends) with a workspace attachment', async () => {
+    const { integrations, apis } = await connectedGoogle({
+      'POST https://gmail.googleapis.com/gmail/v1/users/me/drafts': () => json({ id: 'd1' }),
+    });
+    const { ctx } = toolCtx({ integrations });
+    writeFileSync(join(ctx.outDir, 'DBMS notes.pdf'), '%PDF-1.4 test');
+    const r = await tool('email_draft').run(
+      { to: ['prof@college.edu'], subject: 'Assignment – DBMS ✓\r\nBcc: evil@x.com', body: 'Please find my notes attached.', attachments: ['DBMS notes.pdf'] },
+      ctx,
+    );
+    expect(r.content).toContain('NOT sent');
+    const draft = apis.calls.find((c) => c.url.endsWith('/drafts'))!;
+    const raw = Buffer.from(draft.body.message.raw, 'base64url').toString();
+    expect(raw).toContain('To: prof@college.edu');
+    expect(raw).not.toMatch(/^Bcc:/m); // no header injection through the subject
+    expect(raw).toContain('=?UTF-8?B?');
+    expect(raw).toContain('filename="DBMS notes.pdf"');
+    expect(apis.calls.some((c) => /send/.test(c.url))).toBe(false);
+    await expect(tool('email_draft').run({ to: ['not-an-email'], subject: 's', body: 'b' }, ctx)).rejects.toThrow('not an email address');
+    await expect(tool('email_draft').run({ to: ['a@b.co'], subject: 's', body: 'b', attachments: ['../../etc/passwd'] }, ctx)).rejects.toThrow('inside the workspace');
+    await expect(tool('email_draft').run({ to: ['a@b.co'], subject: 's', body: 'b', attachments: ['/etc/passwd'] }, ctx)).rejects.toThrow('not in the workspace');
+  });
+
+  it('calendar_add adds timed (1 hour by default) and all-day events in the local time zone', async () => {
+    const { integrations, apis } = await connectedGoogle({
+      'POST https://www.googleapis.com/calendar/v3/calendars/primary/events': () => json({ htmlLink: 'https://calendar.google.com/e/1' }),
+    });
+    const { ctx } = toolCtx({ integrations });
+    const r = await tool('calendar_add').run({ title: 'DBMS exam', start: '2026-12-10T09:30', location: 'Hall B' }, ctx);
+    expect(r.content).toContain('https://calendar.google.com/e/1');
+    const ev = apis.calls.at(-1)!.body;
+    expect(ev.start).toEqual({ dateTime: '2026-12-10T09:30:00', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    expect(ev.end.dateTime).toBe('2026-12-10T10:30:00');
+    await tool('calendar_add').run({ title: 'Fee deadline', start: '2026-12-31' }, ctx);
+    expect(apis.calls.at(-1)!.body).toMatchObject({ start: { date: '2026-12-31' }, end: { date: '2027-01-01' } });
+    await expect(tool('calendar_add').run({ title: 'x', start: '2026-12-10T10:00', end: '2026-12-10T09:00' }, ctx)).rejects.toThrow('end after it starts');
+    await expect(tool('calendar_add').run({ title: 'x', start: 'next friday' }, ctx)).rejects.toThrow('not a date and time');
+  });
+
+  it('drive_upload sends a workspace file in a resumable upload and refuses folders', async () => {
+    const { integrations, apis } = await connectedGoogle({
+      'POST https://www.googleapis.com/upload/drive/v3/files': () => json({}, 200, { location: 'https://www.googleapis.com/upload/session/abc' }),
+      'PUT https://www.googleapis.com/upload/session/abc': () => json({ name: 'deck.pptx', webViewLink: 'https://drive.google.com/file/d/1' }),
+    });
+    const { ctx } = toolCtx({ integrations });
+    writeFileSync(join(ctx.outDir, 'deck.pptx'), 'pptx bytes');
+    mkdirSync(join(ctx.outDir, 'Todo app'));
+    expect((await tool('drive_upload').run({ path: 'deck.pptx' }, ctx)).content).toContain('https://drive.google.com/file/d/1');
+    expect(apis.calls.at(-1)!.body.toString()).toBe('pptx bytes');
+    await expect(tool('drive_upload').run({ path: 'Todo app' }, ctx)).rejects.toThrow('is a folder');
+    await expect(tool('drive_upload').run({ path: 'missing.pdf' }, ctx)).rejects.toThrow('no file');
+  });
+
+  it('every Google tool says how to connect when Google is not connected', async () => {
+    const integrations = createIntegrations({ file: join(tempDir(), 'n.enc'), cipher: testCipher() });
+    const { ctx } = toolCtx({ integrations });
+    await expect(tool('calendar_add').run({ title: 'x', start: '2026-12-10' }, ctx)).rejects.toThrow('Settings → Connections');
+  });
+});
+
+describe('GitHub', () => {
+  const gh = 'https://api.github.com';
+  function github(existing = false) {
+    return fakeApis({
+      [`GET ${gh}/user`]: () => json({ login: 'asha' }),
+      [`GET ${gh}/repos/asha/todo-app`]: () => (existing ? json({ private: true, default_branch: 'main' }) : json({ message: 'Not Found' }, 404)),
+      [`POST ${gh}/user/repos`]: () => json({ default_branch: 'main' }, 201),
+      [`GET ${gh}/repos/asha/todo-app/git/ref/heads/main`]: () => json({ object: { sha: 'c0' } }),
+      [`GET ${gh}/repos/asha/todo-app/git/commits/c0`]: () => json({ tree: { sha: 't0' } }),
+      [`POST ${gh}/repos/asha/todo-app/git/blobs`]: () => json({ sha: 'b' }, 201),
+      [`POST ${gh}/repos/asha/todo-app/git/trees`]: () => json({ sha: 't1' }, 201),
+      [`POST ${gh}/repos/asha/todo-app/git/commits`]: () => json({ sha: 'c1' }, 201),
+      [`PATCH ${gh}/repos/asha/todo-app/git/refs/heads/main`]: () => json({}),
+    });
+  }
+  async function project(answer: 'approved' | 'declined', existing = false) {
+    const apis = github(existing);
+    const integrations = createIntegrations({ file: join(tempDir(), 'g.enc'), cipher: testCipher(), fetch: apis.fetch });
+    expect(await integrations.githubConnect('github_pat_' + 'a'.repeat(30))).toBe('asha');
+    const cards: any[] = [];
+    const { ctx } = toolCtx({ integrations, confirm: async (req) => (cards.push(req), answer) });
+    const dir = join(ctx.outDir, 'Todo app');
+    mkdirSync(join(dir, 'node_modules', 'x'), { recursive: true });
+    writeFileSync(join(dir, 'index.html'), '<h1>Todo</h1>');
+    writeFileSync(join(dir, 'app.mjs'), 'export const add = (a, b) => a + b;');
+    writeFileSync(join(dir, '.env'), 'TOKEN=abc');
+    writeFileSync(join(dir, 'node_modules', 'x', 'i.js'), '');
+    return { apis, ctx, cards, dir };
+  }
+
+  it('asks first, then creates a private repo and pushes one commit without dependencies or hidden files', async () => {
+    const { apis, ctx, cards } = await project('approved');
+    const r = await tool('github_push').run({ path: 'Todo app', repo: 'todo-app' }, ctx);
+    expect(r.content).toContain('Pushed 2 files to https://github.com/asha/todo-app (private');
+    expect(cards[0]).toMatchObject({ kind: 'approve', title: 'Push to GitHub: asha/todo-app?' });
+    expect(cards[0].detail).toContain('new private repository with 2 files');
+    expect(apis.calls.find((c) => c.url.endsWith('/user/repos'))!.body).toMatchObject({ name: 'todo-app', private: true, auto_init: true });
+    expect(apis.calls.find((c) => c.url.endsWith('/git/trees'))!.body.tree.map((t: any) => t.path)).toEqual(['app.mjs', 'index.html']);
+    expect(apis.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { sha: 'c1' } });
+  });
+
+  it('pushes nothing when the user declines, or when a file holds a key', async () => {
+    const { apis, ctx } = await project('declined');
+    expect((await tool('github_push').run({ path: 'Todo app', repo: 'todo-app' }, ctx)).content).toContain('nothing was pushed');
+    expect(apis.calls.some((c) => c.method !== 'GET')).toBe(false);
+
+    const leaky = await project('approved');
+    writeFileSync(join(leaky.dir, 'config.js'), 'const key = "gsk_abcdefghijklmnopqrstuvwx";');
+    await expect(tool('github_push').run({ path: 'Todo app', repo: 'todo-app' }, leaky.ctx)).rejects.toThrow('"config.js" looks like it contains');
+    expect(leaky.cards).toEqual([]);
+    await expect(tool('github_push').run({ path: 'Todo app', repo: '../evil' }, leaky.ctx)).rejects.toThrow('Repository names');
+  });
+
+  it('refuses tokens that are not GitHub tokens', async () => {
+    const integrations = createIntegrations({ file: join(tempDir(), 'g.enc'), cipher: testCipher(), fetch: github().fetch });
+    await expect(integrations.githubConnect('hunter2')).rejects.toThrow('does not look like a GitHub token');
+  });
+});
+
+describe('Connections API', () => {
+  it('web shell reports status with the token and never returns secrets', async () => {
+    const app = buildServer('t0ken', createKairo({ dataDir: tempDir(), outRoot: tempDir(), cipher: testCipher(), background: false }));
+    const auth = { 'x-kairo-token': 't0ken' };
+    expect((await app.inject({ url: '/api/integrations' })).statusCode).toBe(401);
+    expect((await app.inject({ url: '/api/integrations', headers: auth })).json()).toEqual({ google: { configured: false, connected: false }, github: { connected: false } });
+    const bad = await app.inject({ method: 'POST', url: '/api/integrations/github', headers: auth, payload: { token: 'nope' } });
+    expect(bad.json().error).toContain('does not look like a GitHub token');
+  });
+});

@@ -4,6 +4,7 @@ import type { FormRead } from '../forms/page.js';
 import type { Profile } from '../forms/profile.js';
 import type { Radar } from '../radar.js';
 import type { Skills } from '../skills.js';
+import type { Integrations } from '../integrations.js';
 
 // What the form tools need from the service. State lives per chat, so a form survives an ask_user pause.
 export interface FormsHost {
@@ -27,6 +28,9 @@ export interface ToolContext {
   forms?: FormsHost;
   radar?: Pick<Radar, 'addReminder' | 'addWatch'>;
   skills?: Pick<Skills, 'save' | 'get'>;
+  integrations?: Pick<Integrations, 'googleFetch' | 'githubFetch' | 'githubLogin'>;
+  // Approval card only the user's own click answers (same as form submits).
+  confirm?(req: { kind: WaitKind; title: string; detail: string; fields?: { label: string; value: string }[] }): Promise<'approved' | 'declined'>;
 }
 export interface ToolResult {
   content: string; // what the model sees

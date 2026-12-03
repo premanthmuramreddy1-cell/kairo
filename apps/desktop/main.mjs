@@ -41,11 +41,12 @@ async function setupKairo(win) {
   handle('discardEdit', (id) => kairo.discardEdit(id));
   // A final form submit needs the hold-to-confirm in the UI and then Touch ID where the Mac has it.
   handle('answerWait', async (id, answer) => {
-    if (answer === 'approved' && kairo.waitKind(id) === 'submit' && process.platform === 'darwin' && systemPreferences.canPromptTouchID()) {
+    const kind = kairo.waitKind(id);
+    if (answer === 'approved' && (kind === 'submit' || kind === 'approve') && process.platform === 'darwin' && systemPreferences.canPromptTouchID()) {
       try {
-        await systemPreferences.promptTouchID('approve submitting this form');
+        await systemPreferences.promptTouchID(kind === 'submit' ? 'approve submitting this form' : 'approve this action');
       } catch {
-        throw new Error('Touch ID was not confirmed, so nothing was submitted. Hold again to retry.');
+        throw new Error(`Touch ID was not confirmed, so nothing was ${kind === 'submit' ? 'submitted' : 'done'}. Hold again to retry.`);
       }
     }
     return kairo.answerWait(id, answer);
@@ -58,6 +59,11 @@ async function setupKairo(win) {
   handle('removeRadar', (id) => kairo.removeRadar(id));
   handle('listSkills', () => kairo.listSkills());
   handle('removeSkill', (id) => kairo.removeSkill(id));
+  handle('integrationStatus', () => kairo.integrationStatus());
+  handle('googleConnect', (id, secret) => kairo.googleConnect(id, secret));
+  handle('googleDisconnect', () => kairo.googleDisconnect());
+  handle('githubConnect', (token) => kairo.githubConnect(token));
+  handle('githubDisconnect', () => kairo.githubDisconnect());
   handle('transcribe', (audio, mime) => kairo.transcribe(new Uint8Array(audio), mime));
   app.on('before-quit', () => void kairo.close());
   kairo.onEvent((e) => !win.isDestroyed() && win.webContents.send('kairo:event', e));

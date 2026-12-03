@@ -12,11 +12,15 @@ export function TimeTravel({ steps, shots = [] }: { steps: KairoEvent[]; shots?:
 
   useEffect(() => {
     if (!playing) return;
-    const t = setInterval(() => setPicked((p) => {
-      const next = (p ?? 0) + 1;
-      if (next >= last) setPlaying(false);
-      return Math.min(next, last);
-    }), 800);
+    const t = setInterval(
+      () =>
+        setPicked((p) => {
+          const next = (p ?? 0) + 1;
+          if (next >= last) setPlaying(false);
+          return Math.min(next, last);
+        }),
+      800,
+    );
     return () => clearInterval(t);
   }, [playing, last]);
 
@@ -29,12 +33,16 @@ export function TimeTravel({ steps, shots = [] }: { steps: KairoEvent[]; shots?:
         <img className="tt-view" src={f.image} alt={`Browser view after: ${f.label}`} />
       ) : browserTask ? (
         <p className="muted small tt-note">
-          {shots.length ? 'No browser view at this point yet.' : 'Browser pictures are kept only while Kairo is open, never saved.'}
+          {shots.length
+            ? 'No browser view at this point yet.'
+            : 'Browser pictures are kept only while Kairo is open, never saved.'}
         </p>
       ) : null}
       <div className="tt-controls">
         <button
-          onClick={() => (playing ? setPlaying(false) : (setPicked(i >= last ? 0 : i), setPlaying(true)))}
+          onClick={() =>
+            playing ? setPlaying(false) : (setPicked(i >= last ? 0 : i), setPlaying(true))
+          }
           aria-label={playing ? 'Pause replay' : 'Play replay'}
         >
           {playing ? '❚❚' : '▶'}

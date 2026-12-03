@@ -30,6 +30,11 @@ contextBridge.exposeInMainWorld('kairo', {
   removeRadar: (id) => call('removeRadar', id),
   listSkills: () => call('listSkills'),
   removeSkill: (id) => call('removeSkill', id),
+  integrationStatus: () => call('integrationStatus'),
+  googleConnect: (id, secret) => call('googleConnect', id, secret),
+  googleDisconnect: () => call('googleDisconnect'),
+  githubConnect: (token) => call('githubConnect', token),
+  githubDisconnect: () => call('githubDisconnect'),
   onEvent: (listener) => {
     const wrapped = (_e, event) => listener(event);
     ipcRenderer.on('kairo:event', wrapped);

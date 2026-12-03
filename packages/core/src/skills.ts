@@ -16,7 +16,7 @@ export interface Skill {
 const MAX_SKILLS = 100;
 const MAX_CHARS = 8000;
 // Never keep secrets in a skill: they would be replayed to models on every use.
-const SECRET =
+export const SECRET =
   /\b(sk-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|nvapi-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|xox[bp]-[A-Za-z0-9-]{10,})|\b(password|passcode|otp|pin|cvv)\s*[:=]\s*\S+/i;
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -58,7 +58,9 @@ export function createSkills(opts: { file: string; cipher: Cipher; now?: () => n
       if (!name) throw new Error('Give the skill a short name.');
       if (!instructions.trim()) throw new Error('Write the steps the skill should follow.');
       if (instructions.length > MAX_CHARS)
-        throw new Error(`Keep a skill under ${MAX_CHARS} characters; split it into smaller skills.`);
+        throw new Error(
+          `Keep a skill under ${MAX_CHARS} characters; split it into smaller skills.`,
+        );
       if (SECRET.test(`${description}\n${instructions}`))
         throw new Error(
           'That skill contains a password, code or key. Skills never keep secrets: use a {blank} instead.',

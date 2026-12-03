@@ -60,6 +60,11 @@ const httpApi: KairoAPI = {
   removeRadar: (id) => call(`/api/radar/${encodeURIComponent(id)}/remove`, {}),
   listSkills: () => call('/api/skills'),
   removeSkill: (id) => call(`/api/skills/${encodeURIComponent(id)}/remove`, {}),
+  integrationStatus: () => call('/api/integrations'),
+  googleConnect: (clientId, clientSecret) => call('/api/integrations/google', { clientId, clientSecret }),
+  googleDisconnect: () => call('/api/integrations/google/disconnect', {}),
+  githubConnect: (token) => call<{ login: string }>('/api/integrations/github', { token }).then((r) => r.login),
+  githubDisconnect: () => call('/api/integrations/github/disconnect', {}),
   async transcribe(audio, mime) {
     const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'content-type': mime, 'x-kairo-token': webToken() }, body: audio });
     const data = await res.json();
