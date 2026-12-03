@@ -93,6 +93,13 @@ export function buildServer(token: string, kairo: Kairo) {
       (e) => fail(reply, e),
     ),
   );
+  app.get('/api/skills', () => kairo.listSkills());
+  app.post<{ Params: { id: string } }>('/api/skills/:id/remove', (req, reply) =>
+    kairo.removeSkill(req.params.id).then(
+      () => ({ ok: true }),
+      (e) => fail(reply, e),
+    ),
+  );
   // Raw push-to-talk audio (audio/webm etc.) up to 20 MB.
   app.addContentTypeParser(/^audio\//, { parseAs: 'buffer', bodyLimit: 20 * 1024 * 1024 }, (_req, body, done) => done(null, body));
   app.post<{ Body: Buffer }>('/api/transcribe', (req, reply) =>

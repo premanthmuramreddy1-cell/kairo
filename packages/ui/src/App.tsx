@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APP_NAME } from '@kairo/core/config';
-import type { FileCard as File, KairoEvent, Thread, ThreadMessage, ThreadSummary } from '@kairo/core';
+import type { FileCard as File, KairoEvent, Skill, Thread, ThreadMessage, ThreadSummary } from '@kairo/core';
+import type { Shot } from './timeline';
 import { api } from './api';
 import { AskCard } from './components/AskCard';
 import { CommandPalette, type Command } from './components/CommandPalette';
@@ -49,6 +50,9 @@ export function App() {
   const [toasts, setToasts] = useState<(Extract<KairoEvent, { type: 'alert' }> & { key: number })[]>([]);
   const prefs = useRef({ speakReplies, alerts });
   prefs.current = { speakReplies, alerts };
+  // Time-Travel Log pictures: browser views per run, in memory only (they can show personal details).
+  const shots = useRef(new Map<string, Shot[]>());
+  const [skills, setSkills] = useState<Skill[]>([]);
   const runThread = useRef(new Map<string, string>()); // runId → threadId, for events that carry only the run
   const spokenAsk = useRef(false); // the last message was dictated, so the answer is spoken too
   const voice = useVoice({
@@ -133,6 +137,11 @@ export function App() {
             spokenAsk.current = false;
             speak(e.text);
           }
+          if (e.type === 'screenshot') {
+            const runs = shots.current;
+            runs.set(e.runId, [...(runs.get(e.runId) ?? []), { at: e.at ?? Date.now(), image: e.image }].slice(-30));
+            if (runs.size > 20) runs.delete(runs.keys().next().value!);
+          }
           // Keep only the newest live screenshot; they are large and never saved.
           const add = (steps: KairoEvent[]) => (e.type === 'screenshot' ? [...steps.filter((s) => s.type !== 'screenshot'), e] : [...steps, e]);
           setLive((l) => (l[e.runId] ? { ...l, [e.runId]: { ...l[e.runId], steps: add(l[e.runId].steps) } } : l));
@@ -182,6 +191,11 @@ export function App() {
     return () => removeEventListener('keydown', onKey);
   }, [stopSpeaking]);
 
+  // Skill Forge: fresh list each time the palette opens, for "Run skill" commands.
+  useEffect(() => {
+    if (overlay === 'palette') api.listSkills().then(setSkills, () => {});
+  }, [overlay]);
+
   const commands = useMemo<Command[]>(
     () => [
       { id: 'new', label: 'New chat', run: newChat },
@@ -190,9 +204,10 @@ export function App() {
       { id: 'voice', label: speakReplies ? 'Stop reading replies aloud' : 'Read replies aloud', run: () => setSpeakReplies((v) => !v) },
       { id: 'motion', label: motion ? 'Turn animations off' : 'Turn animations on', run: () => setMotion((m) => !m) },
       { id: 'sidebar', label: sidebarOpen ? 'Hide sidebar' : 'Show sidebar', run: () => setSidebarOpen((s) => !s) },
+      ...skills.map((s) => ({ id: `skill:${s.id}`, label: `Run skill: ${s.name}`, hint: s.description || 'skill', run: () => void send(`Use my skill "${s.name}".`) })),
       ...threads.map((t) => ({ id: t.id, label: t.title, hint: 'chat', run: () => setActiveId(t.id) })),
     ],
-    [theme, motion, sidebarOpen, threads, speakReplies],
+    [theme, motion, sidebarOpen, threads, speakReplies, skills],
   );
 
   const shownThreads = threads.filter((t) => t.title.toLowerCase().includes(search.toLowerCase()));
@@ -256,11 +271,11 @@ export function App() {
           </section>
         ) : (
           <section className="messages" aria-live="polite" aria-busy={running}>
-            {messages.map((m, i) => <Message key={i} m={m} onSettings={() => setOverlay('settings')} cards={cards} />)}
+            {messages.map((m, i) => <Message key={i} m={m} onSettings={() => setOverlay('settings')} cards={cards} shots={shots.current} />)}
             {pending && !messages.some((m) => m.role === 'user' && m.text === pending && m === messages.at(-1)) && <div className="bubble user">{pending}</div>}
             {activeLive && (
               <div className="reply">
-                <ThoughtStream steps={activeLive.steps} running startedAt={activeLive.startedAt} />
+                <ThoughtStream steps={activeLive.steps} running startedAt={activeLive.startedAt} shots={shots.current.get(activeLive.runId)} />
                 <Files files={liveFiles} {...cards} />
               </div>
             )}
@@ -279,7 +294,7 @@ export function App() {
       </main>
 
       {previewing && <PreviewPane project={previewing} onClose={() => setPreviewing(null)} />}
-      {showTask && formEvent && <TaskPanel form={formEvent} screenshot={screenshot} running={running} onClose={() => setTaskHidden(taskKey)} />}
+      {showTask && formEvent && <TaskPanel form={formEvent} screenshot={screenshot} running={running} steps={formSteps} shots={shots.current.get(formSteps[0]?.runId ?? '')} onClose={() => setTaskHidden(taskKey)} />}
       {toasts.length > 0 && (
         <div className="toasts" role="status" aria-live="polite">
           {toasts.map((t) => (
@@ -304,12 +319,12 @@ export function App() {
   );
 }
 
-function Message({ m, onSettings, cards }: { m: ThreadMessage; onSettings: () => void; cards: CardActions }) {
+function Message({ m, onSettings, cards, shots }: { m: ThreadMessage; onSettings: () => void; cards: CardActions; shots: Map<string, Shot[]> }) {
   if (m.role === 'user') return <div className="bubble user">{m.text}</div>;
   const failed = m.steps?.some((s) => s.type === 'error');
   return (
     <div className="reply">
-      {m.steps && <ThoughtStream steps={m.steps} running={false} durationMs={m.durationMs} />}
+      {m.steps && <ThoughtStream steps={m.steps} running={false} durationMs={m.durationMs} shots={shots.get(m.steps[0]?.runId ?? '')} />}
       <div className={failed ? 'error-reply' : ''}>
         <Markdown text={m.text} />
         {failed && /key|Settings/i.test(m.text) && <button onClick={onSettings}>Open settings</button>}

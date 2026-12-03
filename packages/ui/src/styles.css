@@ -239,6 +239,21 @@ a { color: var(--accent); }
 .chip-amber .chip-dot, .chip-dot.amber { background: var(--warn); }
 .chip-red .chip-dot, .chip-dot.red { background: var(--danger); }
 .legend { display: flex; gap: 6px; align-items: center; padding: 0 var(--s-2) var(--s-2); margin: 0; }
+/* Time-Travel Log */
+.link { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.time-travel { display: grid; gap: var(--s-1); padding: var(--s-1) 0; }
+.tt-view { width: 100%; border: 1px solid var(--border); border-radius: var(--r-control); background: var(--surface); }
+.tt-note { margin: 0; }
+.tt-controls { display: flex; align-items: center; gap: var(--s-1); }
+.tt-controls button { min-width: 44px; min-height: 44px; border-radius: var(--r-control); }
+.tt-controls input[type='range'] { flex: 1; min-height: 44px; accent-color: var(--accent); }
+.tt-pos { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tt-label { margin: 0; color: var(--text); }
+.tt-label.tone-ok::before { content: '✓ '; color: var(--ok); }
+.tt-label.tone-bad::before { content: '✕ '; color: var(--danger); }
+.tt-label.tone-wait::before { content: '⏸ '; color: var(--warn); }
+.tt-details { padding: 0 var(--s-2) var(--s-2); }
+.tt-details summary { cursor: pointer; padding: 12px 0; color: var(--accent); }
 .wait-card p { margin: 0; }
 .wait-card.risk { border-color: var(--danger); }
 .approve-overlay { place-items: center; padding-top: 0; }

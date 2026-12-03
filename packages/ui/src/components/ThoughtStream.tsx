@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { KairoEvent, PlanStep } from '@kairo/core';
+import type { Shot } from '../timeline';
+import { TimeTravel } from './TimeTravel';
 
 type Step = KairoEvent;
 
 // Glass-box timeline inside each reply: plan, every tool call, which model answered.
-export function ThoughtStream({ steps, running, startedAt, durationMs }: { steps: Step[]; running: boolean; startedAt?: number; durationMs?: number }) {
+export function ThoughtStream({ steps, running, startedAt, durationMs, shots }: { steps: Step[]; running: boolean; startedAt?: number; durationMs?: number; shots?: Shot[] }) {
   const [open, setOpen] = useState(running);
+  const [travel, setTravel] = useState(false);
   const [now, setNow] = useState(Date.now());
   useEffect(() => setOpen(running), [running]);
   useEffect(() => {
@@ -54,6 +57,18 @@ export function ThoughtStream({ steps, running, startedAt, durationMs }: { steps
             <li className="step meta">
               Answered by {lastModel.provider} · {lastModel.model}
               {lastModel.remaining !== undefined && ` · ${lastModel.remaining} requests left today`}
+            </li>
+          )}
+          {tools.length > 0 && (
+            <li className="step meta">
+              <button className="link" aria-expanded={travel} onClick={() => setTravel((t) => !t)}>
+                {travel ? 'Hide' : 'Open'} Time-Travel Log
+              </button>
+            </li>
+          )}
+          {travel && (
+            <li>
+              <TimeTravel steps={steps} shots={shots} />
             </li>
           )}
         </ol>

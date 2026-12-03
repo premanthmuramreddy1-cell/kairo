@@ -24,7 +24,7 @@ export interface PlanStep {
 }
 
 // Everything the UI is told while Kairo works (Thought Stream + file cards).
-export type KairoEvent =
+export type KairoEvent = (
   | { type: 'start'; runId: string; threadId: string }
   | { type: 'thinking'; runId: string }
   | { type: 'model'; runId: string; provider: Provider; model: string; remaining?: number }
@@ -44,7 +44,8 @@ export type KairoEvent =
   // Sent first to every (re)connecting client: runs still going, with what they emitted so far (incl. open approvals).
   // Deadline Radar: a reminder is due or a watched page changed (not tied to a run).
   | { type: 'alert'; runId: ''; kind: 'reminder' | 'watch'; title: string; body: string; url?: string }
-  | { type: 'snapshot'; runId: ''; runs: { runId: string; threadId: string; steps: KairoEvent[] }[] };
+  | { type: 'snapshot'; runId: ''; runs: { runId: string; threadId: string; steps: KairoEvent[] }[] }
+) & { at?: number }; // at: when it happened (ms), for the Time-Travel Log
 
 // Events without the runId, as tools and the agent produce them.
 export type Emit = (e: DistributiveOmit<KairoEvent, 'runId'>) => void;

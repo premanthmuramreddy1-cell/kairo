@@ -58,6 +58,8 @@ const httpApi: KairoAPI = {
   listApplications: () => call('/api/applications'),
   listRadar: () => call('/api/radar'),
   removeRadar: (id) => call(`/api/radar/${encodeURIComponent(id)}/remove`, {}),
+  listSkills: () => call('/api/skills'),
+  removeSkill: (id) => call(`/api/skills/${encodeURIComponent(id)}/remove`, {}),
   async transcribe(audio, mime) {
     const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'content-type': mime, 'x-kairo-token': webToken() }, body: audio });
     const data = await res.json();

@@ -3,6 +3,7 @@ import type { Emit, FileCard, PlanStep, WaitKind } from '../events.js';
 import type { FormRead } from '../forms/page.js';
 import type { Profile } from '../forms/profile.js';
 import type { Radar } from '../radar.js';
+import type { Skills } from '../skills.js';
 
 // What the form tools need from the service. State lives per chat, so a form survives an ask_user pause.
 export interface FormsHost {
@@ -25,6 +26,7 @@ export interface ToolContext {
   proposeEdit?(edit: { path: string; before: string; after: string }): string;
   forms?: FormsHost;
   radar?: Pick<Radar, 'addReminder' | 'addWatch'>;
+  skills?: Pick<Skills, 'save' | 'get'>;
 }
 export interface ToolResult {
   content: string; // what the model sees

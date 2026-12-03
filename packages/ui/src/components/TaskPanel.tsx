@@ -1,4 +1,6 @@
 import type { KairoEvent } from '@kairo/core';
+import type { Shot } from '../timeline';
+import { TimeTravel } from './TimeTravel';
 
 type FormEvent = Extract<KairoEvent, { type: 'form' }>;
 const STATUS_TEXT = {
@@ -13,11 +15,15 @@ export function TaskPanel({
   form,
   screenshot,
   running,
+  steps,
+  shots,
   onClose,
 }: {
   form: FormEvent;
   screenshot?: string;
   running: boolean;
+  steps: KairoEvent[];
+  shots?: Shot[];
   onClose: () => void;
 }) {
   const done = form.fields.filter((f) => f.status === 'green' || f.status === 'amber').length;
@@ -76,6 +82,10 @@ export function TaskPanel({
         <span className="chip-dot amber" aria-hidden /> guessed{' '}
         <span className="chip-dot red" aria-hidden /> missing
       </p>
+      <details className="tt-details">
+        <summary>Time-Travel Log</summary>
+        <TimeTravel steps={steps} shots={shots} />
+      </details>
     </aside>
   );
 }

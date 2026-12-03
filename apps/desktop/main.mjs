@@ -56,6 +56,8 @@ async function setupKairo(win) {
   handle('snapshot', () => kairo.snapshot());
   handle('listRadar', () => kairo.listRadar());
   handle('removeRadar', (id) => kairo.removeRadar(id));
+  handle('listSkills', () => kairo.listSkills());
+  handle('removeSkill', (id) => kairo.removeSkill(id));
   handle('transcribe', (audio, mime) => kairo.transcribe(new Uint8Array(audio), mime));
   app.on('before-quit', () => void kairo.close());
   kairo.onEvent((e) => !win.isDestroyed() && win.webContents.send('kairo:event', e));

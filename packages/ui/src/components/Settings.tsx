@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Application, KeyStatus, Profile, Provider, Reminder, Watch } from '@kairo/core';
+import type { Application, KeyStatus, Profile, Provider, Reminder, Skill, Watch } from '@kairo/core';
 import { PROFILE_FIELDS } from '@kairo/core/config';
 import { api } from '../api';
 
@@ -20,12 +20,15 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
   const [apps, setApps] = useState<Application[]>([]);
   const [radar, setRadar] = useState<{ reminders: Reminder[]; watches: Watch[] }>({ reminders: [], watches: [] });
   const loadRadar = () => api.listRadar().then(setRadar, (e) => setError(e.message));
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const loadSkills = () => api.listSkills().then(setSkills, (e) => setError(e.message));
 
   useEffect(() => {
     api.listKeys().then(setStatus, (e) => setError(e.message));
     api.getProfile().then(setProfile, (e) => setError(e.message));
     api.listApplications().then(setApps, () => {});
     loadRadar();
+    loadSkills();
   }, []);
 
   async function saveProfile() {
@@ -144,6 +147,21 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
           </ul>
         ) : (
           <p className="muted">No reminders or watched pages yet.</p>
+        )}
+        <h2>Skills</h2>
+        <p className="muted">Say "remember how to do this as a skill" after a task. Run a skill from the command palette (⌘K) or by asking.</p>
+        {skills.length ? (
+          <ul className="apps">
+            {skills.map((s) => (
+              <li key={s.id}>
+                <span>{s.name}</span>
+                <span className="muted small">{s.description}</span>
+                <button onClick={() => api.removeSkill(s.id).then(loadSkills, (e) => setError(e.message))}>Remove</button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">No skills saved yet.</p>
         )}
         <h2>Look and feel</h2>
         <div className="toggles">

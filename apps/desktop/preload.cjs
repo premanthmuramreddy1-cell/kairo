@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('kairo', {
   transcribe: (audio, mime) => call('transcribe', audio, mime),
   listRadar: () => call('listRadar'),
   removeRadar: (id) => call('removeRadar', id),
+  listSkills: () => call('listSkills'),
+  removeSkill: (id) => call('removeSkill', id),
   onEvent: (listener) => {
     const wrapped = (_e, event) => listener(event);
     ipcRenderer.on('kairo:event', wrapped);

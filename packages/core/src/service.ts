@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { transcribe } from './voice.js';
 import { createRadar } from './radar.js';
+import { createSkills } from './skills.js';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
@@ -76,6 +77,7 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
   let portal: ReturnType<typeof startPortal> | undefined;
   const appsFile = join(opts.dataDir, 'applications.json');
   const radar = createRadar({ file: join(opts.dataDir, 'radar.enc'), cipher: opts.cipher, fetch: doFetch, alert: (a) => broadcast({ type: 'alert', runId: '', ...a }) });
+  const skills = createSkills({ file: join(opts.dataDir, 'skills.enc'), cipher: opts.cipher });
   const readApps = (): Application[] => (existsSync(appsFile) ? JSON.parse(readFileSync(appsFile, 'utf8')) : []);
   // Form state and browser tab per chat, so a form survives an ask_user pause between messages.
   const formsByThread = new Map<string, { state: FormsHost['state']; page?: Page }>();
@@ -199,7 +201,7 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
       const steps: KairoEvent[] = [];
       active.set(runId, { threadId: thread.id, steps });
       const emit = (e: any) => {
-        const ev = { ...e, runId } as KairoEvent;
+        const ev = { ...e, runId, at: Date.now() } as KairoEvent; // at: Time-Travel Log timeline
         if (ev.type !== 'thinking' && ev.type !== 'screenshot') steps.push(ev);
         broadcast(ev);
       };
@@ -224,10 +226,12 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
               },
               forms: formsHost(thread.id, emit, controller.signal),
               radar,
+              skills,
             },
             emit,
             signal: controller.signal,
             tier: form?.read ? 'smart' : undefined,
+            skills: await skills.list().catch(() => []),
           });
           for (const f of result.files) if (f.editId && decided.has(f.editId)) f.status = decided.get(f.editId);
           reply = { role: 'assistant', text: result.text, files: result.files, at: Date.now() };
@@ -288,6 +292,8 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
 
     listRadar: radar.list,
     removeRadar: radar.remove,
+    listSkills: skills.list,
+    removeSkill: skills.remove,
 
     getProfile: profile.get,
     setProfile: profile.set,

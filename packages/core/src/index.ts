@@ -19,3 +19,4 @@ export { matchProfileKey, createProfileStore, type Profile } from './forms/profi
 export { startPortal } from './forms/portal.js';
 export { transcribe, TRANSCRIBE_URL } from './voice.js';
 export { createRadar, type Reminder, type Watch, type RadarAlert } from './radar.js';
+export { createSkills, type Skill } from './skills.js';
