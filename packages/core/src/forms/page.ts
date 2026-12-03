@@ -63,7 +63,8 @@ const READER = String.raw`(() => {
   // when their visible label or wrapper is. Inputs inside hidden sections still fail, since those are hidden too.
   const choiceVis = (el) => vis(el) || vis(el.closest('label')) || (!!el.id && vis(document.querySelector('label[for="' + CSS.escape(el.id) + '"]'))) || vis(el.parentElement);
   const clean = (t) => (t || '').replace(/\s+/g, ' ').trim().slice(0, 160);
-  const byIds = (ids) => clean((ids || '').split(/\s+/).map((i) => document.getElementById(i)?.innerText || '').join(' '));
+  // Microsoft Forms also points labels at a hidden question-type hint ("Single choice."): drop it.
+  const byIds = (ids) => clean((ids || '').split(/\s+/).map((i) => document.getElementById(i)?.innerText || '').join(' ')).replace(/\s*\b(single line text|multiple lines? text|single choice|multiple choices?|rating|date|ranking|likert|number|file upload|net promoter score)\.?$/i, '');
   const container = (el) => el.closest('[role=listitem],fieldset,.question,[data-automation-id=questionItem],[role=radiogroup],[role=group]');
   const question = (el) => {
     const g = el.closest('[role=radiogroup],[role=group]');
@@ -173,9 +174,17 @@ export async function readForm(page: Page): Promise<FormRead> {
     buttons: { id: string; text: string; type: string }[];
   };
   for (const f of raw.fields.filter((x) => x.kind === 'dropdown')) {
-    await page.locator(`[data-kairo-id="${f.id}"]`).first().click({ timeout: 3000 }).catch(() => {});
-    const texts = await popupOptions(page).allInnerTexts().catch(() => [] as string[]);
-    f.options = texts.map((t) => t.replace(/\s+/g, ' ').trim()).filter((t) => t && !/^(select|choose)\b/i.test(t));
+    await page
+      .locator(`[data-kairo-id="${f.id}"]`)
+      .first()
+      .click({ timeout: 3000 })
+      .catch(() => {});
+    const texts = await popupOptions(page)
+      .allInnerTexts()
+      .catch(() => [] as string[]);
+    f.options = texts
+      .map((t) => t.replace(/\s+/g, ' ').trim())
+      .filter((t) => t && !/^(select|choose)\b/i.test(t));
     await page.keyboard.press('Escape').catch(() => {});
   }
   return {
@@ -243,16 +252,28 @@ export async function fillField(page: Page, f: FormField, value: string, files?:
       await choose(opt, true);
       // Record the answer only if the page really took it.
       const took = await opt
-        .evaluate((o) => (o as unknown as { checked?: boolean }).checked === true || ['aria-checked', 'aria-selected'].some((a) => (o as unknown as { getAttribute(n: string): string | null }).getAttribute(a) === 'true'))
+        .evaluate(
+          (o) =>
+            (o as unknown as { checked?: boolean }).checked === true ||
+            ['aria-checked', 'aria-selected'].some(
+              (a) =>
+                (o as unknown as { getAttribute(n: string): string | null }).getAttribute(a) ===
+                'true',
+            ),
+        )
         .catch(() => false);
-      if (!took) throw new Error(`The page did not take "${f.options![i]}". Read the form again and retry.`);
+      if (!took)
+        throw new Error(`The page did not take "${f.options![i]}". Read the form again and retry.`);
       break;
     }
     case 'checkboxes': {
       const want = value.split(/\s*,\s*/).filter(Boolean);
       for (const [i, o] of f.options!.entries()) {
         const box = page.locator(`[data-kairo-id="${f.id}:${i}"]`).first();
-        await choose(box, want.some((w) => pick([o], w) === 0));
+        await choose(
+          box,
+          want.some((w) => pick([o], w) === 0),
+        );
       }
       break;
     }
@@ -279,14 +300,22 @@ export async function fillField(page: Page, f: FormField, value: string, files?:
 }
 
 // The options of an open popup dropdown: a visible list that is not one of the form's own (tagged) lists.
-const popupOptions = (page: Page) => page.locator('[role=listbox]:not([data-kairo-id]) [role=option]:visible');
+const popupOptions = (page: Page) =>
+  page.locator('[role=listbox]:not([data-kairo-id]) [role=option]:visible');
 
 // Ticks or unticks a choice the way a person can: directly, else through its label (styled controls
 // often cover the real input), else forced. Native inputs are checked afterwards.
 async function choose(box: ReturnType<Page['locator']>, on: boolean) {
-  const native = await box.evaluate((e) => (e as unknown as { tagName: string }).tagName === 'INPUT').catch(() => false);
+  const native = await box
+    .evaluate((e) => (e as unknown as { tagName: string }).tagName === 'INPUT')
+    .catch(() => false);
   if (!native) {
-    const now = await box.evaluate((e) => ['aria-checked', 'aria-selected'].some((a) => (e as unknown as { getAttribute(n: string): string | null }).getAttribute(a) === 'true'));
+    const now = await box.evaluate((e) =>
+      ['aria-checked', 'aria-selected'].some(
+        (a) =>
+          (e as unknown as { getAttribute(n: string): string | null }).getAttribute(a) === 'true',
+      ),
+    );
     if (now !== on) await box.click();
     return;
   }
