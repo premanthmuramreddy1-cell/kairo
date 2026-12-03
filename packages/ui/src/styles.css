@@ -1,0 +1,62 @@
+/* Design tokens from docs/MASTER_PROMPT.md (dark default). */
+:root {
+  --bg: #0b0b10;
+  --surface: #14141c;
+  --border: #26263a;
+  --text: #fafaf7;
+  --muted: #a1a1b5;
+  --accent: #7c6cff;
+  --ok: #34d399;
+  --danger: #f87171;
+  --r-card: 14px;
+  --r-control: 10px;
+  --s-1: 8px;
+  --s-2: 16px;
+  --s-3: 24px;
+  --s-4: 32px;
+  color-scheme: dark;
+  font: 15px/1.6 Inter, 'SF Pro Text', system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+button, input { font: inherit; color: inherit; }
+button {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  padding: var(--s-1) var(--s-2);
+  min-height: 44px;
+  cursor: pointer;
+}
+button:hover { border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.app { min-height: 100vh; display: flex; flex-direction: column; }
+.topbar { display: flex; justify-content: space-between; align-items: center; padding: var(--s-2) var(--s-3); }
+.logo { font-weight: 600; letter-spacing: 0.02em; }
+.center { flex: 1; display: grid; place-items: center; padding: var(--s-3); }
+.greeting { font-size: 1.5rem; color: var(--muted); }
+.card {
+  width: min(560px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  padding: var(--s-4);
+}
+.card h1 { margin: 0 0 var(--s-1); font-size: 1.25rem; }
+.muted { color: var(--muted); margin: 0 0 var(--s-3); }
+.key-row { display: grid; grid-template-columns: 12px 96px 1fr auto; gap: var(--s-2); align-items: center; margin-bottom: var(--s-2); }
+.key-row input {
+  min-width: 0;
+  min-height: 44px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  padding: var(--s-1) var(--s-2);
+}
+.dot { width: 12px; height: 12px; border-radius: 50%; background: var(--border); }
+.dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.error { color: var(--danger); margin: var(--s-2) 0 0; }
+@media (max-width: 480px) {
+  .key-row { grid-template-columns: 12px 1fr; }
+  .key-row input, .key-row button { grid-column: 1 / -1; }
+}

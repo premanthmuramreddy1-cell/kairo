@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+.env.*
+.remember/
+.DS_Store
+.claude-flow/
+.swarm/

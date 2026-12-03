@@ -1,0 +1,9 @@
+{
+  "name": "@kairo/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js",
+    "./config": "./dist/config.js"
+  }
+}
