@@ -1,4 +1,4 @@
-import type { KairoAPI } from '@kairo/core';
+import type { KairoAPI, KairoEvent } from '@kairo/core';
 
 declare global {
   interface Window {
@@ -27,9 +27,31 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
   return data;
 }
 
+const download = (path: string) => {
+  const a = document.createElement('a');
+  a.href = `/api/file?token=${webToken()}&path=${encodeURIComponent(path)}`;
+  a.click();
+};
+
 const httpApi: KairoAPI = {
+  platform: 'web',
   listKeys: () => call('/api/keys'),
   setKey: (provider, key) => call('/api/keys', { provider, key }),
+  listThreads: () => call('/api/threads'),
+  getThread: (id) => call(`/api/threads/${encodeURIComponent(id)}`),
+  send: (threadId, text) => call('/api/send', { threadId, text }),
+  stop: (runId) => call('/api/stop', { runId }),
+  onEvent(listener) {
+    // EventSource reconnects by itself if the local server restarts.
+    const es = new EventSource(`/api/events?token=${webToken()}`);
+    es.onmessage = (m) => listener(JSON.parse(m.data) as KairoEvent);
+    return () => es.close();
+  },
+  openFile: async (path) => download(path),
+  exportFile: async (path) => download(path),
+  showInFolder: async () => {
+    throw new Error('Show in folder works in the desktop app. In the browser, use Export.');
+  },
 };
 
 export const api: KairoAPI = window.kairo ?? httpApi;

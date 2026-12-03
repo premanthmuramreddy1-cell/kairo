@@ -1,7 +1,26 @@
 // Exposes the same KairoAPI the web shell serves over HTTP, here over IPC.
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Strip Electron's "Error invoking remote method ..." prefix so the UI shows plain messages.
+const call = (name, ...args) =>
+  ipcRenderer.invoke(`kairo:${name}`, ...args).catch((e) => {
+    throw new Error(String(e.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+  });
+
 contextBridge.exposeInMainWorld('kairo', {
-  listKeys: () => ipcRenderer.invoke('kairo:listKeys'),
-  setKey: (provider, key) => ipcRenderer.invoke('kairo:setKey', provider, key),
+  platform: 'desktop',
+  listKeys: () => call('listKeys'),
+  setKey: (provider, key) => call('setKey', provider, key),
+  listThreads: () => call('listThreads'),
+  getThread: (id) => call('getThread', id),
+  send: (threadId, text) => call('send', threadId, text),
+  stop: (runId) => call('stop', runId),
+  openFile: (path) => call('openFile', path),
+  showInFolder: (path) => call('showInFolder', path),
+  exportFile: (path) => call('exportFile', path),
+  onEvent: (listener) => {
+    const wrapped = (_e, event) => listener(event);
+    ipcRenderer.on('kairo:event', wrapped);
+    return () => ipcRenderer.removeListener('kairo:event', wrapped);
+  },
 });

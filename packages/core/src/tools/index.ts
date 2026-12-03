@@ -1,0 +1,22 @@
+import { askUserTool } from './ask.js';
+import { documentTool } from './document.js';
+import { pdfTool } from './pdf.js';
+import { planTool, planUpdateTool } from './plan.js';
+import { presentationTool } from './presentation.js';
+import { spreadsheetTool } from './spreadsheet.js';
+import type { Tool } from './types.js';
+import { fetchPageTool, webSearchTool } from './web.js';
+
+// Deliberately missing: deleting files, sending email/messages, payments. Those tools must not exist.
+export const TOOLS: Tool[] = [
+  planTool,
+  planUpdateTool,
+  askUserTool,
+  webSearchTool,
+  fetchPageTool,
+  presentationTool,
+  documentTool,
+  pdfTool,
+  spreadsheetTool,
+];
+export type { Tool, ToolContext, ToolResult } from './types.js';

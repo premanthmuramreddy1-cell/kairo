@@ -1,78 +1,228 @@
-import { useEffect, useState } from 'react';
-import { APP_NAME, type Provider } from '@kairo/core/config';
-import type { KeyStatus } from '@kairo/core';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { APP_NAME } from '@kairo/core/config';
+import type { FileCard as File, KairoEvent, Thread, ThreadMessage, ThreadSummary } from '@kairo/core';
 import { api } from './api';
+import { AskCard } from './components/AskCard';
+import { CommandPalette, type Command } from './components/CommandPalette';
+import { Composer } from './components/Composer';
+import { FileCard } from './components/FileCard';
+import { Markdown } from './components/Markdown';
+import { Orb } from './components/Orb';
+import { Settings } from './components/Settings';
+import { ThoughtStream } from './components/ThoughtStream';
 
-const LABELS: Record<Provider, string> = { gemini: 'Gemini', groq: 'Groq', openrouter: 'OpenRouter' };
+interface Live {
+  runId: string;
+  threadId: string;
+  steps: KairoEvent[];
+  startedAt: number;
+}
+
+const CHIPS = [
+  { label: 'Make a PPT', prompt: 'Make a 6-slide PPT on photosynthesis' },
+  { label: 'Fill a form', prompt: 'Can you fill an online form for me?' },
+  { label: 'Build an app', prompt: 'Build me a simple to-do web app' },
+  { label: 'Research something', prompt: 'What are the newest free AI models for students this month? Cite sources.' },
+];
 
 export function App() {
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [thread, setThread] = useState<Thread | null>(null);
+  const [pending, setPending] = useState<string | null>(null);
+  const [live, setLive] = useState<Record<string, Live>>({});
+  const [error, setError] = useState('');
+  const [overlay, setOverlay] = useState<'none' | 'palette' | 'settings'>('none');
+  const [theme, setTheme] = useState(() => localStorage.getItem('kairo-theme') ?? 'dark');
+  const [motion, setMotion] = useState(() => localStorage.getItem('kairo-motion') !== 'off');
+  const [sidebarOpen, setSidebarOpen] = useState(() => innerWidth > 720); // overlay on phones, so start closed
+  const [search, setSearch] = useState('');
+  const activeRef = useRef(activeId);
+  activeRef.current = activeId;
+  const endRef = useRef<HTMLDivElement>(null);
+
+  const refreshThreads = useCallback(() => api.listThreads().then(setThreads, (e) => setError(e.message)), []);
+  const loadThread = useCallback(async (id: string) => {
+    const t = await api.getThread(id).catch((e) => (setError(e.message), null));
+    if (activeRef.current === id) setThread(t);
+  }, []);
+
+  useEffect(() => void refreshThreads(), [refreshThreads]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('kairo-theme', theme);
+  }, [theme]);
+  useEffect(() => {
+    document.documentElement.dataset.motion = motion ? 'on' : 'off';
+    localStorage.setItem('kairo-motion', motion ? 'on' : 'off');
+  }, [motion]);
+  useEffect(() => {
+    setError('');
+    if (activeId) loadThread(activeId);
+    else setThread(null);
+  }, [activeId, loadThread]);
+
+  // One event stream for every run; events are routed to their thread by runId.
+  useEffect(
+    () =>
+      api.onEvent((e) => {
+        if (e.type === 'start') {
+          setLive((l) => ({ ...l, [e.runId]: { runId: e.runId, threadId: e.threadId, steps: [], startedAt: Date.now() } }));
+          refreshThreads();
+        } else if (e.type === 'done') {
+          const drop = () => setLive(({ [e.runId]: _, ...rest }) => rest);
+          if (e.threadId === activeRef.current) loadThread(e.threadId).finally(drop);
+          else drop();
+          refreshThreads();
+        } else setLive((l) => (l[e.runId] ? { ...l, [e.runId]: { ...l[e.runId], steps: [...l[e.runId].steps, e] } } : l));
+      }),
+    [loadThread, refreshThreads],
+  );
+
+  const activeLive = Object.values(live).find((l) => l.threadId === activeId);
+  const running = Boolean(activeLive);
+  const messages = thread?.messages ?? [];
+  const empty = !messages.length && !pending;
+
+  // Braces matter: newer browsers return a Promise from scrollIntoView, which React would treat as a cleanup.
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: motion ? 'smooth' : 'auto', block: 'end' });
+  }, [messages.length, pending, activeLive?.steps.length, motion]);
+
+  const send = async (text: string) => {
+    setError('');
+    setPending(text);
+    try {
+      const { threadId } = await api.send(activeId, text);
+      activeRef.current = threadId; // so loadThread accepts the new chat before React re-renders
+      setActiveId(threadId);
+      await loadThread(threadId);
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    } finally {
+      setPending(null);
+    }
+  };
+  const newChat = () => setActiveId(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setOverlay((o) => (o === 'palette' ? 'none' : 'palette'));
+      }
+      if (e.key === 'Escape') setOverlay('none');
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, []);
+
+  const commands = useMemo<Command[]>(
+    () => [
+      { id: 'new', label: 'New chat', run: newChat },
+      { id: 'theme', label: `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`, run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
+      { id: 'settings', label: 'Open settings', hint: 'API keys', run: () => setOverlay('settings') },
+      { id: 'motion', label: motion ? 'Turn animations off' : 'Turn animations on', run: () => setMotion((m) => !m) },
+      { id: 'sidebar', label: sidebarOpen ? 'Hide sidebar' : 'Show sidebar', run: () => setSidebarOpen((s) => !s) },
+      ...threads.map((t) => ({ id: t.id, label: t.title, hint: 'chat', run: () => setActiveId(t.id) })),
+    ],
+    [theme, motion, sidebarOpen, threads],
+  );
+
+  const shownThreads = threads.filter((t) => t.title.toLowerCase().includes(search.toLowerCase()));
+  const last = messages.at(-1);
+  const askEvent = !running && last?.role === 'assistant' ? (last.steps?.find((s) => s.type === 'ask') as Extract<KairoEvent, { type: 'ask' }> | undefined) : undefined;
+  const liveFiles = (activeLive?.steps.filter((s) => s.type === 'file') ?? []).map((s) => (s as Extract<KairoEvent, { type: 'file' }>).file);
+
   return (
-    <div className="app">
-      <header className="topbar">
-        <span className="logo">{APP_NAME}</span>
-        <button onClick={() => setSettingsOpen((o) => !o)} aria-expanded={settingsOpen}>
-          Settings
-        </button>
-      </header>
-      <main className="center">
-        {settingsOpen ? <Settings /> : <p className="greeting">Hey, what should we do?</p>}
+    <div className={`app ${sidebarOpen ? '' : 'no-sidebar'}`}>
+      {sidebarOpen && (
+        <nav className="sidebar" aria-label="Chats">
+          <div className="side-head">
+            <span className="logo">{APP_NAME}</span>
+            <button className="ghost" onClick={() => setSidebarOpen(false)} aria-label="Hide sidebar">⟨</button>
+          </div>
+          <button className="new-chat" onClick={newChat}>+ New chat</button>
+          <label htmlFor="thread-search" className="sr-only">Search chats</label>
+          <input id="thread-search" className="search" placeholder="Search chats" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <ul className="threads">
+            {shownThreads.map((t) => (
+              <li key={t.id}>
+                <button className={t.id === activeId ? 'active' : ''} aria-current={t.id === activeId} onClick={() => setActiveId(t.id)}>
+                  {Object.values(live).some((l) => l.threadId === t.id) && <span className="live-dot" aria-label="working" />}
+                  {t.title}
+                </button>
+              </li>
+            ))}
+            {!shownThreads.length && <li className="muted small">{threads.length ? 'No matching chats' : 'Your chats appear here'}</li>}
+          </ul>
+          <button className="ghost side-foot" onClick={() => setOverlay('settings')}>⚙ Settings</button>
+        </nav>
+      )}
+
+      <main className="main">
+        <header className="chat-head">
+          {!sidebarOpen && <button className="ghost" onClick={() => setSidebarOpen(true)} aria-label="Show sidebar">☰</button>}
+          {!empty && <Orb size={28} state={running ? 'thinking' : 'idle'} />}
+          <span className="chat-title">{empty ? '' : thread?.title ?? pending?.slice(0, 48)}</span>
+          <button className="ghost" onClick={() => setOverlay('palette')} aria-label="Command palette">⌘K</button>
+        </header>
+
+        {empty ? (
+          <section className="empty">
+            <Orb size={160} state="idle" />
+            <h1 className="greeting">Hey, what should we do?</h1>
+            <div className="chips">
+              {CHIPS.map((c) => (
+                <button key={c.label} onClick={() => send(c.prompt)}>{c.label}</button>
+              ))}
+            </div>
+          </section>
+        ) : (
+          <section className="messages" aria-live="polite" aria-busy={running}>
+            {messages.map((m, i) => <Message key={i} m={m} onSettings={() => setOverlay('settings')} />)}
+            {pending && !messages.some((m) => m.role === 'user' && m.text === pending && m === messages.at(-1)) && <div className="bubble user">{pending}</div>}
+            {activeLive && (
+              <div className="reply">
+                <ThoughtStream steps={activeLive.steps} running startedAt={activeLive.startedAt} />
+                <Files files={liveFiles} />
+              </div>
+            )}
+            {askEvent && <AskCard key={last!.at} questions={askEvent.questions} onAnswer={send} />}
+            <div ref={endRef} />
+          </section>
+        )}
+
+        {error && (
+          <p className="error banner" role="alert">
+            {error} {/key|Settings/i.test(error) && <button onClick={() => setOverlay('settings')}>Open settings</button>}
+          </p>
+        )}
+        <Composer onSend={send} onStop={() => activeLive && api.stop(activeLive.runId)} running={running} focusKey={activeId ?? 'new'} />
       </main>
+
+      {overlay === 'palette' && <CommandPalette commands={commands} onClose={() => setOverlay('none')} />}
+      {overlay === 'settings' && <Settings theme={theme} setTheme={setTheme} motion={motion} setMotion={setMotion} onClose={() => setOverlay('none')} />}
     </div>
   );
 }
 
-// API keys: saved encrypted by the shell; the UI only ever sees whether each key is set.
-function Settings() {
-  const [status, setStatus] = useState<KeyStatus[]>([]);
-  const [drafts, setDrafts] = useState<Partial<Record<Provider, string>>>({});
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    api.listKeys().then(setStatus, (e) => setError(e.message));
-  }, []);
-
-  async function save(provider: Provider) {
-    setError('');
-    try {
-      setStatus(await api.setKey(provider, drafts[provider] ?? ''));
-      setDrafts((d) => ({ ...d, [provider]: '' }));
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-
+function Message({ m, onSettings }: { m: ThreadMessage; onSettings: () => void }) {
+  if (m.role === 'user') return <div className="bubble user">{m.text}</div>;
+  const failed = m.steps?.some((s) => s.type === 'error');
   return (
-    <section className="card" aria-labelledby="settings-title">
-      <h1 id="settings-title">API keys</h1>
-      <p className="muted">Stored encrypted on this device. Leave empty and save to remove a key.</p>
-      {status.map(({ provider, set }) => (
-        <form
-          key={provider}
-          className="key-row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            save(provider);
-          }}
-        >
-          <span className={`dot ${set ? 'on' : ''}`} role="img" aria-label={set ? 'Key saved' : 'No key'} />
-          <label htmlFor={`key-${provider}`}>{LABELS[provider]}</label>
-          <input
-            id={`key-${provider}`}
-            type="password"
-            autoComplete="off"
-            placeholder={set ? 'Saved — paste to replace' : 'Paste key'}
-            value={drafts[provider] ?? ''}
-            onChange={(e) => setDrafts((d) => ({ ...d, [provider]: e.target.value }))}
-          />
-          <button type="submit">Save</button>
-        </form>
-      ))}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-    </section>
+    <div className="reply">
+      {m.steps && <ThoughtStream steps={m.steps} running={false} durationMs={m.durationMs} />}
+      <div className={failed ? 'error-reply' : ''}>
+        <Markdown text={m.text} />
+        {failed && /key|Settings/i.test(m.text) && <button onClick={onSettings}>Open settings</button>}
+      </div>
+      <Files files={m.files ?? []} />
+    </div>
   );
 }
+
+const Files = ({ files }: { files: File[] }) =>
+  files.length ? <div className="files">{files.map((f, i) => <FileCard key={f.path} file={f} index={i} />)}</div> : null;

@@ -3,16 +3,20 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
-import { aesCipher, createKeystore } from '@kairo/core';
+import { aesCipher, createKairo } from '@kairo/core';
 import { buildServer } from './server.ts';
 
 const API_PORT = 4317;
 const dataDir = join(homedir(), '.kairo');
 const token = randomBytes(24).toString('hex');
-const keystore = createKeystore(join(dataDir, 'keys.enc'), aesCipher(join(dataDir, 'device.key')));
+const kairo = createKairo({
+  dataDir,
+  outRoot: join(homedir(), 'Documents', 'Kairo'),
+  cipher: aesCipher(join(dataDir, 'device.key')),
+});
 
 // API listens on localhost only; Vite serves the shared UI on 5173 and proxies /api to it.
-await buildServer(token, keystore).listen({ host: '127.0.0.1', port: API_PORT });
+await buildServer(token, kairo).listen({ host: '127.0.0.1', port: API_PORT });
 
 const vite = await createServer({
   root: fileURLToPath(new URL('../../../packages/ui', import.meta.url)),

@@ -1,12 +1,23 @@
 import type { Provider } from './config.js';
+import type { KairoEvent } from './events.js';
+import type { Thread, ThreadSummary } from './store.js';
 
 export interface KeyStatus {
   provider: Provider;
   set: boolean;
 }
 
-// The one interface the UI talks to. Electron implements it over IPC, the web shell over HTTP.
+// The one interface the UI talks to. Electron implements it over IPC, the web shell over HTTP + SSE.
 export interface KairoAPI {
+  platform: 'desktop' | 'web';
   listKeys(): Promise<KeyStatus[]>;
   setKey(provider: Provider, key: string): Promise<KeyStatus[]>;
+  listThreads(): Promise<ThreadSummary[]>;
+  getThread(id: string): Promise<Thread | null>;
+  send(threadId: string | null, text: string): Promise<{ threadId: string; runId: string }>;
+  stop(runId: string): Promise<void>;
+  onEvent(listener: (e: KairoEvent) => void): () => void;
+  openFile(path: string): Promise<void>; // web: downloads it
+  showInFolder(path: string): Promise<void>; // desktop only
+  exportFile(path: string): Promise<void>; // desktop: save dialog; web: download
 }

@@ -1,0 +1,72 @@
+import { useEffect, useState } from 'react';
+import type { KeyStatus, Provider } from '@kairo/core';
+import { api } from '../api';
+
+const LABELS: Record<Provider, { name: string; url: string }> = {
+  gemini: { name: 'Gemini', url: 'https://aistudio.google.com/apikey' },
+  groq: { name: 'Groq', url: 'https://console.groq.com/keys' },
+  openrouter: { name: 'OpenRouter', url: 'https://openrouter.ai/keys' },
+};
+
+// Settings sheet: API keys (encrypted by the shell; the UI only sees set/unset), theme, motion.
+export function Settings(props: { theme: string; setTheme: (t: string) => void; motion: boolean; setMotion: (m: boolean) => void; onClose: () => void }) {
+  const [status, setStatus] = useState<KeyStatus[]>([]);
+  const [drafts, setDrafts] = useState<Partial<Record<Provider, string>>>({});
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    api.listKeys().then(setStatus, (e) => setError(e.message));
+  }, []);
+
+  async function save(provider: Provider) {
+    setError('');
+    try {
+      setStatus(await api.setKey(provider, drafts[provider] ?? ''));
+      setDrafts((d) => ({ ...d, [provider]: '' }));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  return (
+    <div className="overlay" onMouseDown={props.onClose}>
+      <section className="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title" onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === 'Escape' && props.onClose()}>
+        <div className="sheet-head">
+          <h1 id="settings-title">Settings</h1>
+          <button onClick={props.onClose} aria-label="Close settings">✕</button>
+        </div>
+        <h2>API keys</h2>
+        <p className="muted">
+          Free keys work. Kairo tries Gemini, then Groq, then OpenRouter, and switches silently if one fails. Keys stay encrypted on this device;
+          leave a box empty and save to remove a key.
+        </p>
+        {status.map(({ provider, set }) => (
+          <form key={provider} className="key-row" onSubmit={(e) => (e.preventDefault(), save(provider))}>
+            <span className={`dot ${set ? 'on' : ''}`} role="img" aria-label={set ? 'Key saved' : 'No key'} />
+            <label htmlFor={`key-${provider}`}>{LABELS[provider].name}</label>
+            <input
+              id={`key-${provider}`}
+              type="password"
+              autoComplete="off"
+              placeholder={set ? 'Saved — paste to replace' : 'Paste key'}
+              value={drafts[provider] ?? ''}
+              onChange={(e) => setDrafts((d) => ({ ...d, [provider]: e.target.value }))}
+            />
+            <button type="submit">Save</button>
+            <a className="key-link" href={LABELS[provider].url} target="_blank" rel="noreferrer">Get a free {LABELS[provider].name} key ↗</a>
+          </form>
+        ))}
+        {error && <p className="error" role="alert">{error}</p>}
+        <h2>Look and feel</h2>
+        <div className="toggles">
+          <label>
+            <input type="checkbox" checked={props.theme === 'light'} onChange={(e) => props.setTheme(e.target.checked ? 'light' : 'dark')} /> Light theme
+          </label>
+          <label>
+            <input type="checkbox" checked={props.motion} onChange={(e) => props.setMotion(e.target.checked)} /> Animations
+          </label>
+        </div>
+      </section>
+    </div>
+  );
+}

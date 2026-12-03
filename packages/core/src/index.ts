@@ -1,3 +1,12 @@
 export * from './config.js';
 export * from './api.js';
 export * from './keystore.js';
+export * from './events.js';
+export * from './router.js';
+export * from './agent.js';
+export * from './store.js';
+export * from './service.js';
+export { TOOLS } from './tools/index.js';
+export type { Tool, ToolContext, ToolResult } from './tools/index.js';
+export { isPublicHttpUrl, htmlToText } from './tools/web.js';
+export { checkSlides } from './tools/presentation.js';

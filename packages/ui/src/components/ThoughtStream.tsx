@@ -1,0 +1,78 @@
+import { useEffect, useState } from 'react';
+import type { KairoEvent, PlanStep } from '@kairo/core';
+
+type Step = KairoEvent;
+
+// Glass-box timeline inside each reply: plan, every tool call, which model answered.
+export function ThoughtStream({ steps, running, startedAt, durationMs }: { steps: Step[]; running: boolean; startedAt?: number; durationMs?: number }) {
+  const [open, setOpen] = useState(running);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => setOpen(running), [running]);
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [running]);
+
+  const plan = [...steps].reverse().find((s): s is Extract<Step, { type: 'plan' }> => s.type === 'plan')?.steps;
+  const ends = new Map(steps.filter((s) => s.type === 'tool:end').map((s: any) => [s.id, s]));
+  const tools = steps.filter((s): s is Extract<Step, { type: 'tool:start' }> => s.type === 'tool:start');
+  const models = steps.filter((s): s is Extract<Step, { type: 'model' }> => s.type === 'model');
+  const errors = steps.filter((s): s is Extract<Step, { type: 'error' }> => s.type === 'error');
+  const lastModel = models.at(-1);
+  if (!running && !tools.length && !plan && !lastModel) return null;
+
+  const seconds = Math.max(1, Math.round((running ? now - (startedAt ?? now) : durationMs ?? 0) / 1000));
+  const count = tools.length + (plan ? 1 : 0);
+  const title = running ? `Working… ${seconds}s` : `Worked for ${seconds} s · ${count} step${count === 1 ? '' : 's'}`;
+
+  return (
+    <div className={`thought ${running ? 'running' : ''}`}>
+      <button className="thought-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span className="chev" aria-hidden>{open ? '▾' : '▸'}</span> {title}
+      </button>
+      {open && (
+        <ol className="thought-body">
+          {plan && <PlanList steps={plan} />}
+          {tools.map((t) => {
+            const end = ends.get(t.id) as Extract<Step, { type: 'tool:end' }> | undefined;
+            return (
+              <li key={t.id} className="step">
+                <span className={`icon ${end ? (end.ok ? 'ok' : 'bad') : 'spin'}`} aria-label={end ? (end.ok ? 'done' : 'failed') : 'working'} />
+                <span>
+                  {t.label}
+                  {end && !end.ok && <span className="step-note"> — {end.summary}</span>}
+                </span>
+              </li>
+            );
+          })}
+          {running && <li className="step shimmer" aria-hidden />}
+          {errors.map((e, i) => (
+            <li key={`e${i}`} className="step error">{e.message}</li>
+          ))}
+          {lastModel && (
+            <li className="step meta">
+              Answered by {lastModel.provider} · {lastModel.model}
+              {lastModel.remaining !== undefined && ` · ${lastModel.remaining} requests left today`}
+            </li>
+          )}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+function PlanList({ steps }: { steps: PlanStep[] }) {
+  return (
+    <li className="plan">
+      <ul>
+        {steps.map((s, i) => (
+          <li key={i} className={`plan-${s.status}`}>
+            <span aria-hidden>{s.status === 'done' ? '✓' : s.status === 'doing' ? '◐' : '○'}</span> {s.text}
+            <span className="sr-only"> ({s.status})</span>
+          </li>
+        ))}
+      </ul>
+    </li>
+  );
+}
