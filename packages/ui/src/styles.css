@@ -285,3 +285,11 @@ a { color: var(--accent); }
 .connection h3 { font-size: var(--t-base); margin: var(--s-2) 0 var(--s-1); color: var(--muted); }
 .conn-status { display: flex; align-items: center; gap: var(--s-1); flex-wrap: wrap; margin: 0; }
 .conn-status button { margin-left: auto; min-height: 44px; }
+
+.setup-steps { margin: var(--s-2) 0 0; padding-left: 1.4em; display: grid; gap: var(--s-2); }
+.setup-steps li { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); }
+.setup .primary { margin-top: var(--s-2); }
+.token-row { display: grid; grid-template-columns: auto 1fr auto; gap: var(--s-1); align-items: center; }
+.token-row input { min-width: 0; }
+.device-code { font-family: ui-monospace, monospace; font-size: var(--t-lg); letter-spacing: .12em; padding: 0 var(--s-1); border: 1px solid var(--border); border-radius: var(--r-control); }
+@media (max-width: 720px) { .token-row { grid-template-columns: 1fr; } }

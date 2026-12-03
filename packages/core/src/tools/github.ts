@@ -8,7 +8,15 @@ import { isText, need } from './util.js';
 const MAX_FILES = 300;
 const MAX_FILE = 5 * 1024 * 1024;
 const MAX_TOTAL = 50 * 1024 * 1024;
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '__pycache__', '.venv', 'venv']);
+const SKIP_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  '__pycache__',
+  '.venv',
+  'venv',
+]);
 
 // Every file of a project folder that belongs in a repo: no dependencies, links, or hidden files (.env and friends).
 export function projectFiles(root: string) {
@@ -22,9 +30,15 @@ export function projectFiles(root: string) {
         if (!SKIP_DIRS.has(name)) walk(full);
         continue;
       }
-      need(st.size <= MAX_FILE, `"${relative(root, full)}" is over 5 MB; keep big files out of the repo.`);
+      need(
+        st.size <= MAX_FILE,
+        `"${relative(root, full)}" is over 5 MB; keep big files out of the repo.`,
+      );
       out.push({ path: relative(root, full).split(sep).join('/'), full, size: st.size });
-      need(out.length <= MAX_FILES, `That project has more than ${MAX_FILES} files; Kairo pushes smaller projects only.`);
+      need(
+        out.length <= MAX_FILES,
+        `That project has more than ${MAX_FILES} files; Kairo pushes smaller projects only.`,
+      );
     }
   };
   walk(root);
@@ -51,30 +65,53 @@ export const githubPushTool: Tool = {
   async run(a, ctx) {
     const gh = ctx.integrations;
     need(gh && ctx.confirm, 'GitHub is not available here.');
-    need(isText(a.repo) && /^[A-Za-z0-9._-]{1,100}$/.test(a.repo.trim()) && !/^\.+$/.test(a.repo.trim()), 'Repository names use letters, numbers, dots, dashes and underscores only.');
+    need(
+      isText(a.repo) &&
+        /^[A-Za-z0-9._-]{1,100}$/.test(a.repo.trim()) &&
+        !/^\.+$/.test(a.repo.trim()),
+      'Repository names use letters, numbers, dots, dashes and underscores only.',
+    );
     const repo = a.repo.trim();
     const root = inWorkspace(ctx, a.path);
-    need(lstatSync(root, { throwIfNoEntry: false })?.isDirectory(), `There is no project folder "${String(a.path)}" in this chat's workspace.`);
+    need(
+      lstatSync(root, { throwIfNoEntry: false })?.isDirectory(),
+      `There is no project folder "${String(a.path)}" in this chat's workspace.`,
+    );
     const files = projectFiles(root);
     const leak = files.find((f) => SECRET.test(readFileSync(f.full, 'latin1')));
-    need(!leak, `"${leak?.path}" looks like it contains a password or API key. Remove it from the file before pushing.`);
+    need(
+      !leak,
+      `"${leak?.path}" looks like it contains a password or API key. Remove it from the file before pushing.`,
+    );
     const login = await gh.githubLogin();
     need(login, 'GitHub is not connected. Add a token in Settings → Connections first.');
 
     const api = async (path: string, init?: RequestInit) => {
-      const res = await gh.githubFetch(path, init && { ...init, headers: { 'content-type': 'application/json' } });
+      const res = await gh.githubFetch(
+        path,
+        init && { ...init, headers: { 'content-type': 'application/json' } },
+      );
       const body = (await res.json().catch(() => ({}))) as any;
       if (!res.ok) {
-        if (res.status === 401) throw new Error('GitHub no longer accepts the saved token. Add a new one in Settings → Connections.');
-        if (res.status === 403 || res.status === 404) throw new Error(`GitHub refused (${body.message ?? res.status}). The token needs "Contents" and "Administration" read/write access to your repositories.`);
+        if (res.status === 401)
+          throw new Error(
+            'GitHub no longer accepts the saved token. Add a new one in Settings → Connections.',
+          );
+        if (res.status === 403 || res.status === 404)
+          throw new Error(
+            `GitHub refused (${body.message ?? res.status}). Reconnect GitHub in Settings → Connections and allow access to your repositories.`,
+          );
         throw new Error(`GitHub said: ${body.message ?? res.status}.`);
       }
       return body;
     };
     const existing = await gh.githubFetch(`/repos/${login}/${repo}`);
     const exists = existing.ok;
-    if (!exists && existing.status !== 404) throw new Error(`GitHub said ${existing.status} when checking the repository. Try again.`);
-    const info = exists ? ((await existing.json()) as { private: boolean; default_branch: string }) : undefined;
+    if (!exists && existing.status !== 404)
+      throw new Error(`GitHub said ${existing.status} when checking the repository. Try again.`);
+    const info = exists
+      ? ((await existing.json()) as { private: boolean; default_branch: string })
+      : undefined;
     const isPrivate = info ? info.private : a.public !== true;
 
     const answer = await ctx.confirm({
@@ -84,27 +121,61 @@ export const githubPushTool: Tool = {
       fields: [
         { label: 'Repository', value: `github.com/${login}/${repo}` },
         { label: 'Visibility', value: isPrivate ? 'Private' : 'Public' },
-        { label: 'Files', value: files.slice(0, 12).map((f) => f.path).join(', ') + (files.length > 12 ? `, and ${files.length - 12} more` : '') },
+        {
+          label: 'Files',
+          value:
+            files
+              .slice(0, 12)
+              .map((f) => f.path)
+              .join(', ') + (files.length > 12 ? `, and ${files.length - 12} more` : ''),
+        },
       ],
     });
-    if (answer !== 'approved') return { content: 'The user declined, so nothing was pushed to GitHub.' };
+    if (answer !== 'approved')
+      return { content: 'The user declined, so nothing was pushed to GitHub.' };
 
     // New repos start with a README commit, because GitHub's Git API cannot write to an empty repository.
-    const meta = info ?? (await api('/user/repos', { method: 'POST', body: JSON.stringify({ name: repo, private: isPrivate, auto_init: true, description: 'Made with Kairo' }) }));
+    const meta =
+      info ??
+      (await api('/user/repos', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: repo,
+          private: isPrivate,
+          auto_init: true,
+          description: 'Made with Kairo',
+        }),
+      }));
     const branch = meta.default_branch || 'main';
     const ref = await api(`/repos/${login}/${repo}/git/ref/heads/${branch}`);
     const parent = await api(`/repos/${login}/${repo}/git/commits/${ref.object.sha}`);
     const tree = [];
     for (const f of files) {
-      const blob = await api(`/repos/${login}/${repo}/git/blobs`, { method: 'POST', body: JSON.stringify({ content: readFileSync(f.full).toString('base64'), encoding: 'base64' }) });
+      const blob = await api(`/repos/${login}/${repo}/git/blobs`, {
+        method: 'POST',
+        body: JSON.stringify({
+          content: readFileSync(f.full).toString('base64'),
+          encoding: 'base64',
+        }),
+      });
       tree.push({ path: f.path, mode: '100644', type: 'blob', sha: blob.sha });
     }
-    const newTree = await api(`/repos/${login}/${repo}/git/trees`, { method: 'POST', body: JSON.stringify({ base_tree: parent.tree.sha, tree }) });
+    const newTree = await api(`/repos/${login}/${repo}/git/trees`, {
+      method: 'POST',
+      body: JSON.stringify({ base_tree: parent.tree.sha, tree }),
+    });
     const commit = await api(`/repos/${login}/${repo}/git/commits`, {
       method: 'POST',
-      body: JSON.stringify({ message: isText(a.message) ? a.message.trim() : `Add ${String(a.path)} (from Kairo)`, tree: newTree.sha, parents: [ref.object.sha] }),
+      body: JSON.stringify({
+        message: isText(a.message) ? a.message.trim() : `Add ${String(a.path)} (from Kairo)`,
+        tree: newTree.sha,
+        parents: [ref.object.sha],
+      }),
     });
-    await api(`/repos/${login}/${repo}/git/refs/heads/${branch}`, { method: 'PATCH', body: JSON.stringify({ sha: commit.sha }) });
+    await api(`/repos/${login}/${repo}/git/refs/heads/${branch}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sha: commit.sha }),
+    });
     return {
       content: `Pushed ${files.length} files to https://github.com/${login}/${repo} (${isPrivate ? 'private' : 'public'}, branch ${branch}). Files removed from the project earlier stay in the repo until deleted on GitHub.`,
     };

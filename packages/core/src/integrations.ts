@@ -12,7 +12,19 @@ interface Data {
 export interface IntegrationStatus {
   google: { configured: boolean; connected: boolean; email?: string };
   github: { connected: boolean; login?: string };
+  oneClick: { google: boolean; github: boolean }; // Kairo's own OAuth apps are set up: plain Connect buttons
 }
+// Kairo's own OAuth apps (public client IDs, not user secrets). Set once per install or build; empty = users bring their own.
+export interface OAuthApps {
+  googleClientId?: string;
+  googleClientSecret?: string; // Google's "Desktop app" secret is not confidential by design
+  githubClientId?: string; // GitHub OAuth App with Device Flow enabled
+}
+const envApps = (): OAuthApps => ({
+  googleClientId: process.env.KAIRO_GOOGLE_CLIENT_ID,
+  googleClientSecret: process.env.KAIRO_GOOGLE_CLIENT_SECRET,
+  githubClientId: process.env.KAIRO_GITHUB_CLIENT_ID,
+});
 
 // Least access that does the job: Gmail drafts, calendar events, and only Drive files Kairo itself uploads.
 export const GOOGLE_SCOPES = [
@@ -29,8 +41,10 @@ const GH = 'https://api.github.com';
 
 const b64url = (b: Buffer) => b.toString('base64url');
 
-export function createIntegrations(opts: { file: string; cipher: Cipher; fetch?: typeof fetch }) {
+export function createIntegrations(opts: { file: string; cipher: Cipher; fetch?: typeof fetch; apps?: OAuthApps }) {
   const doFetch = opts.fetch ?? fetch;
+  const apps = opts.apps ?? envApps();
+  let device: { cancel: () => void } | undefined; // GitHub device sign-in in progress
   let cache: Promise<Data> | undefined;
   const load = () =>
     (cache ??= existsSync(opts.file)
@@ -63,18 +77,28 @@ export function createIntegrations(opts: { file: string; cipher: Cipher; fetch?:
     const j = (await res.json().catch(() => ({}))) as any;
     if (!res.ok) {
       if (j.error === 'invalid_grant')
-        throw new Error('Google access was removed or expired. Reconnect Google in Settings → Connections.');
+        throw new Error(
+          'Google access was removed or expired. Reconnect Google in Settings → Connections.',
+        );
       if (j.error === 'invalid_client')
-        throw new Error('Google did not accept that client ID and secret. Check them in Settings → Connections.');
+        throw new Error(
+          'Google did not accept that client ID and secret. Check them in Settings → Connections.',
+        );
       throw new Error(`Google sign-in failed (${j.error_description || j.error || res.status}).`);
     }
-    return j as { access_token: string; expires_in: number; refresh_token?: string; id_token?: string };
+    return j as {
+      access_token: string;
+      expires_in: number;
+      refresh_token?: string;
+      id_token?: string;
+    };
   }
 
   async function accessToken() {
     if (access && access.until > Date.now()) return access.token;
     const g = (await load()).google;
-    if (!g?.refreshToken) throw new Error('Google is not connected. Connect it in Settings → Connections first.');
+    if (!g?.refreshToken)
+      throw new Error('Google is not connected. Connect it in Settings → Connections first.');
     const t = await tokenRequest({
       grant_type: 'refresh_token',
       refresh_token: g.refreshToken,
@@ -89,7 +113,9 @@ export function createIntegrations(opts: { file: string; cipher: Cipher; fetch?:
     const j = (await res.json().catch(() => ({}))) as any;
     const msg = j.error?.message || j.error_description || res.statusText;
     if (res.status === 403)
-      return new Error(`Google refused (${msg}). Reconnect Google in Settings → Connections and allow every permission it asks for.`);
+      return new Error(
+        `Google refused (${msg}). Reconnect Google in Settings → Connections and allow every permission it asks for.`,
+      );
     return new Error(`Google said: ${msg} (${res.status}).`);
   };
 
@@ -97,15 +123,27 @@ export function createIntegrations(opts: { file: string; cipher: Cipher; fetch?:
     async status(): Promise<IntegrationStatus> {
       const d = await load();
       return {
-        google: { configured: !!d.google, connected: !!d.google?.refreshToken, email: d.google?.email },
+        google: {
+          configured: !!d.google,
+          connected: !!d.google?.refreshToken,
+          email: d.google?.email,
+        },
         github: { connected: !!d.github, login: d.github?.login },
+        oneClick: { google: !!(apps.googleClientId && apps.googleClientSecret), github: !!apps.githubClientId },
       };
     },
 
     // Desktop-app OAuth with PKCE: a one-shot callback on 127.0.0.1 catches the code; the user signs in in their own browser.
-    async googleConnect(clientId: unknown, clientSecret: unknown) {
-      if (typeof clientId !== 'string' || !/^[\w-]+\.apps\.googleusercontent\.com$/.test(clientId.trim()))
-        throw new Error('That does not look like a Google client ID (it ends in .apps.googleusercontent.com).');
+    async googleConnect(clientId: unknown = apps.googleClientId, clientSecret: unknown = apps.googleClientSecret) {
+      if (clientId === undefined && clientSecret === undefined)
+        throw new Error('One-click Google is not set up in this Kairo. Use the three steps below instead.');
+      if (
+        typeof clientId !== 'string' ||
+        !/^[\w-]+\.apps\.googleusercontent\.com$/.test(clientId.trim())
+      )
+        throw new Error(
+          'That does not look like a Google client ID (it ends in .apps.googleusercontent.com).',
+        );
       if (typeof clientSecret !== 'string' || clientSecret.trim().length < 10)
         throw new Error('Paste the client secret that belongs to that client ID.');
       const id = clientId.trim();
@@ -116,21 +154,42 @@ export function createIntegrations(opts: { file: string; cipher: Cipher; fetch?:
       const server = createServer();
       await new Promise<void>((ok, bad) => server.once('error', bad).listen(0, '127.0.0.1', ok));
       const redirect = `http://127.0.0.1:${(server.address() as { port: number }).port}/callback`;
-      const page = (text: string) => `<!doctype html><meta charset="utf-8"><title>Kairo</title><body style="font:16px system-ui;padding:40px">${text}</body>`;
+      const page = (text: string) =>
+        `<!doctype html><meta charset="utf-8"><title>Kairo</title><body style="font:16px system-ui;padding:40px">${text}</body>`;
       server.on('request', async (req, res) => {
         const u = new URL(req.url ?? '/', redirect);
         if (u.pathname !== '/callback') return void res.writeHead(404).end();
-        const reply = (code: number, text: string) => res.writeHead(code, { 'content-type': 'text/html; charset=utf-8' }).end(page(text));
-        if (u.searchParams.get('state') !== state) return reply(400, 'This sign-in link is not the one Kairo started. Start again from Kairo.');
+        const reply = (code: number, text: string) =>
+          res.writeHead(code, { 'content-type': 'text/html; charset=utf-8' }).end(page(text));
+        if (u.searchParams.get('state') !== state)
+          return reply(
+            400,
+            'This sign-in link is not the one Kairo started. Start again from Kairo.',
+          );
         stopPending();
         const code = u.searchParams.get('code');
         if (!code) return reply(400, 'Google sign-in was cancelled. You can close this tab.');
         try {
-          const t = await tokenRequest({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirect, client_id: id, client_secret: secret });
-          if (!t.refresh_token) throw new Error('Google sent no refresh token. Remove Kairo at myaccount.google.com/permissions and connect again.');
-          const email = t.id_token ? JSON.parse(Buffer.from(t.id_token.split('.')[1], 'base64url').toString()).email : undefined;
+          const t = await tokenRequest({
+            grant_type: 'authorization_code',
+            code,
+            code_verifier: verifier,
+            redirect_uri: redirect,
+            client_id: id,
+            client_secret: secret,
+          });
+          if (!t.refresh_token)
+            throw new Error(
+              'Google sent no refresh token. Remove Kairo at myaccount.google.com/permissions and connect again.',
+            );
+          const email = t.id_token
+            ? JSON.parse(Buffer.from(t.id_token.split('.')[1], 'base64url').toString()).email
+            : undefined;
           access = { token: t.access_token, until: Date.now() + (t.expires_in - 60) * 1000 };
-          await save({ ...(await load()), google: { clientId: id, clientSecret: secret, refreshToken: t.refresh_token, email } });
+          await save({
+            ...(await load()),
+            google: { clientId: id, clientSecret: secret, refreshToken: t.refresh_token, email },
+          });
           reply(200, 'Google is connected to Kairo. You can close this tab.');
         } catch (e) {
           reply(500, (e as Error).message);
@@ -161,12 +220,22 @@ export function createIntegrations(opts: { file: string; cipher: Cipher; fetch?:
       const token = d.google?.refreshToken;
       access = undefined;
       await save({ ...d, google: undefined });
-      if (token) await doFetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, { method: 'POST' }).catch(() => {});
+      if (token)
+        await doFetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, {
+          method: 'POST',
+        }).catch(() => {});
     },
 
     // Authorised call to a Google API; errors come back in plain words.
     async googleFetch(url: string, init: RequestInit = {}) {
-      const call = async () => doFetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${await accessToken()}` } });
+      const call = async () =>
+        doFetch(url, {
+          ...init,
+          headers: {
+            ...(init.headers as Record<string, string>),
+            authorization: `Bearer ${await accessToken()}`,
+          },
+        });
       let res = await call();
       if (res.status === 401) {
         access = undefined; // token revoked or expired early: refresh once
@@ -178,29 +247,84 @@ export function createIntegrations(opts: { file: string; cipher: Cipher; fetch?:
 
     async githubConnect(token: unknown) {
       if (typeof token !== 'string' || !/^(ghp_|github_pat_)[A-Za-z0-9_]{20,}$/.test(token.trim()))
-        throw new Error('That does not look like a GitHub token (it starts with github_pat_ or ghp_).');
-      const res = await doFetch(`${GH}/user`, { headers: { authorization: `Bearer ${token.trim()}`, accept: 'application/vnd.github+json' } });
-      if (!res.ok) throw new Error(res.status === 401 ? 'GitHub did not accept that token. Check it has not expired.' : `GitHub said ${res.status}. Try again.`);
+        throw new Error(
+          'That does not look like a GitHub token (it starts with github_pat_ or ghp_).',
+        );
+      const res = await doFetch(`${GH}/user`, {
+        headers: { authorization: `Bearer ${token.trim()}`, accept: 'application/vnd.github+json' },
+      });
+      if (!res.ok)
+        throw new Error(
+          res.status === 401
+            ? 'GitHub did not accept that token. Check it has not expired.'
+            : `GitHub said ${res.status}. Try again.`,
+        );
       const { login } = (await res.json()) as { login: string };
       await save({ ...(await load()), github: { token: token.trim(), login } });
       return login;
     },
+
+    // One-click GitHub (OAuth device flow): the user enters a short code on github.com; no token to copy.
+    async githubDeviceStart() {
+      if (!apps.githubClientId) throw new Error('One-click GitHub is not set up in this Kairo. Create a token instead.');
+      device?.cancel();
+      const res = await doFetch('https://github.com/login/device/code', {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: JSON.stringify({ client_id: apps.githubClientId, scope: 'repo' }),
+      });
+      const d = (await res.json().catch(() => ({}))) as any;
+      if (!res.ok || !d.device_code) throw new Error(`GitHub could not start sign-in (${d.error_description || d.error || res.status}).`);
+      let stopped = false;
+      let wait = Math.max(5, d.interval ?? 5) * 1000;
+      const until = Date.now() + (d.expires_in ?? 900) * 1000;
+      device = { cancel: () => void (stopped = true) };
+      const poll = async (): Promise<void> => {
+        while (!stopped && Date.now() < until) {
+          await new Promise((r) => setTimeout(r, wait));
+          if (stopped) return;
+          const t = (await (
+            await doFetch('https://github.com/login/oauth/access_token', {
+              method: 'POST',
+              headers: { accept: 'application/json', 'content-type': 'application/json' },
+              body: JSON.stringify({ client_id: apps.githubClientId, device_code: d.device_code, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }),
+            }).catch(() => undefined)
+          )?.json().catch(() => ({}))) as any;
+          if (t?.access_token) {
+            const u = await doFetch(`${GH}/user`, { headers: { authorization: `Bearer ${t.access_token}`, accept: 'application/vnd.github+json' } });
+            if (u.ok) await save({ ...(await load()), github: { token: t.access_token, login: ((await u.json()) as { login: string }).login } });
+            return;
+          }
+          if (t?.error === 'slow_down') wait += 5000;
+          else if (t?.error && t.error !== 'authorization_pending') return; // denied or expired: the UI times out
+        }
+      };
+      void poll().finally(() => device?.cancel());
+      return { code: d.user_code as string, url: (d.verification_uri as string) || 'https://github.com/login/device' };
+    },
     async githubDisconnect() {
+      device?.cancel();
       await save({ ...(await load()), github: undefined });
     },
 
     // Authorised GitHub API call; path like /user/repos.
     async githubFetch(path: string, init: RequestInit = {}) {
       const gh = (await load()).github;
-      if (!gh) throw new Error('GitHub is not connected. Add a token in Settings → Connections first.');
+      if (!gh)
+        throw new Error('GitHub is not connected. Add a token in Settings → Connections first.');
       return doFetch(`${GH}${path}`, {
         ...init,
-        headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${gh.token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' },
+        headers: {
+          ...(init.headers as Record<string, string>),
+          authorization: `Bearer ${gh.token}`,
+          accept: 'application/vnd.github+json',
+          'x-github-api-version': '2022-11-28',
+        },
       });
     },
     githubLogin: async () => (await load()).github?.login,
 
-    close: stopPending,
+    close: () => (stopPending(), device?.cancel()),
   };
 }
 export type Integrations = ReturnType<typeof createIntegrations>;

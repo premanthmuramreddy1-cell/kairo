@@ -305,6 +305,7 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
     googleConnect: integrations.googleConnect,
     googleDisconnect: integrations.googleDisconnect,
     githubConnect: integrations.githubConnect,
+    githubDeviceStart: integrations.githubDeviceStart,
     githubDisconnect: integrations.githubDisconnect,
 
     getProfile: profile.get,

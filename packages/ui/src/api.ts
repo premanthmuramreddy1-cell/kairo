@@ -64,6 +64,7 @@ const httpApi: KairoAPI = {
   googleConnect: (clientId, clientSecret) => call('/api/integrations/google', { clientId, clientSecret }),
   googleDisconnect: () => call('/api/integrations/google/disconnect', {}),
   githubConnect: (token) => call<{ login: string }>('/api/integrations/github', { token }).then((r) => r.login),
+  githubDeviceStart: () => call('/api/integrations/github/device', {}),
   githubDisconnect: () => call('/api/integrations/github/disconnect', {}),
   async transcribe(audio, mime) {
     const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'content-type': mime, 'x-kairo-token': webToken() }, body: audio });

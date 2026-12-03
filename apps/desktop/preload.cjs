@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('kairo', {
   googleConnect: (id, secret) => call('googleConnect', id, secret),
   googleDisconnect: () => call('googleDisconnect'),
   githubConnect: (token) => call('githubConnect', token),
+  githubDeviceStart: () => call('githubDeviceStart'),
   githubDisconnect: () => call('githubDisconnect'),
   onEvent: (listener) => {
     const wrapped = (_e, event) => listener(event);

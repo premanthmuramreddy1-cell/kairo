@@ -105,6 +105,7 @@ export function buildServer(token: string, kairo: Kairo) {
   app.post<{ Body: { clientId?: unknown; clientSecret?: unknown } }>('/api/integrations/google', (req, reply) => done(kairo.googleConnect(req.body?.clientId, req.body?.clientSecret), reply));
   app.post('/api/integrations/google/disconnect', (_req, reply) => done(kairo.googleDisconnect(), reply));
   app.post<{ Body: { token?: unknown } }>('/api/integrations/github', (req, reply) => done(kairo.githubConnect(req.body?.token).then((login) => ({ login })), reply));
+  app.post('/api/integrations/github/device', (_req, reply) => done(kairo.githubDeviceStart(), reply));
   app.post('/api/integrations/github/disconnect', (_req, reply) => done(kairo.githubDisconnect(), reply));
   // Raw push-to-talk audio (audio/webm etc.) up to 20 MB.
   app.addContentTypeParser(/^audio\//, { parseAs: 'buffer', bodyLimit: 20 * 1024 * 1024 }, (_req, body, done) => done(null, body));

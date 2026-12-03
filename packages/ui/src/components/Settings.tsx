@@ -184,6 +184,7 @@ function Connections() {
   const [gid, setGid] = useState('');
   const [gsecret, setGsecret] = useState('');
   const [token, setToken] = useState('');
+  const [code, setCode] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const poll = useRef<ReturnType<typeof setInterval>>(undefined);
@@ -201,22 +202,36 @@ function Connections() {
       setError((e as Error).message);
     }
   };
-  const connectGoogle = act(async () => {
-    const { url } = await api.googleConnect(gid, gsecret);
-    window.open(url, '_blank', 'noopener');
-    setNote('Finish signing in to Google in your browser…');
+  // Poll until a browser sign-in finishes (or give up after 5 minutes).
+  const waitUntil = (done: (s: IntegrationStatus) => boolean, timeout: string) => {
     clearInterval(poll.current);
     const until = Date.now() + 5 * 60_000;
     poll.current = setInterval(async () => {
       const s = await api.integrationStatus().catch(() => undefined);
-      if (s?.google.connected || Date.now() > until) {
+      if ((s && done(s)) || Date.now() > until) {
         clearInterval(poll.current);
         if (s) setSt(s);
-        setNote(s?.google.connected ? '' : 'Google sign-in timed out. Try Connect again.');
+        setNote(s && done(s) ? '' : timeout);
+        setCode('');
         setGsecret('');
       }
     }, 2000);
+  };
+  const connectGoogle = act(async () => {
+    const { url } = st?.oneClick.google ? await api.googleConnect() : await api.googleConnect(gid, gsecret);
+    window.open(url, '_blank', 'noopener');
+    setNote('Finish signing in to Google in your browser…');
+    waitUntil((s) => s.google.connected, 'Google sign-in timed out. Try Connect again.');
   });
+  const connectGithub = act(async () => {
+    const d = await api.githubDeviceStart();
+    setCode(d.code);
+    window.open(d.url, '_blank', 'noopener');
+    setNote('Paste this code on the GitHub page that just opened, then press Authorize.');
+    waitUntil((s) => s.github.connected, 'GitHub sign-in timed out. Try Connect again.');
+  });
+  const saveToken = (t: string) => act(async () => (await api.githubConnect(t), setToken(''), await load()))();
+  const open = (url: string) => () => window.open(url, '_blank', 'noopener');
   return (
     <>
       <h2>Connections</h2>
@@ -228,21 +243,35 @@ function Connections() {
             <span className="dot on" role="img" aria-label="Connected" /> Connected{st.google.email ? ` as ${st.google.email}` : ''}
             <button onClick={act(async () => (await api.googleDisconnect(), await load()))}>Disconnect</button>
           </p>
+        ) : st?.oneClick.google ? (
+          <button className="primary" onClick={connectGoogle}>Connect Google</button>
         ) : (
-          <form className="profile-grid" onSubmit={(e) => (e.preventDefault(), connectGoogle())}>
-            <label>
-              <span>OAuth client ID</span>
-              <input value={gid} onChange={(e) => setGid(e.target.value)} autoComplete="off" placeholder="….apps.googleusercontent.com" />
-            </label>
-            <label>
-              <span>Client secret</span>
-              <input type="password" value={gsecret} onChange={(e) => setGsecret(e.target.value)} autoComplete="off" />
-            </label>
-            <div className="profile-save">
-              <button type="submit" className="primary" disabled={!gid || !gsecret}>Connect Google</button>
-              <a className="key-link" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Create a Desktop app client ↗</a>
+          <form className="setup" onSubmit={(e) => (e.preventDefault(), connectGoogle())}>
+            <ol className="setup-steps">
+              <li>
+                <span>Turn on Gmail, Calendar and Drive</span>
+                <button type="button" onClick={open('https://console.cloud.google.com/flows/enableapi?apiid=gmail.googleapis.com,calendar-json.googleapis.com,drive.googleapis.com')}>Open ↗</button>
+              </li>
+              <li>
+                <span>Add your own email as a test user</span>
+                <button type="button" onClick={open('https://console.cloud.google.com/auth/audience')}>Open ↗</button>
+              </li>
+              <li>
+                <span>Create a client, type "Desktop app"</span>
+                <button type="button" onClick={open('https://console.cloud.google.com/auth/clients/create')}>Open ↗</button>
+              </li>
+            </ol>
+            <div className="profile-grid">
+              <label>
+                <span>Client ID</span>
+                <input value={gid} onChange={(e) => setGid(e.target.value)} autoComplete="off" placeholder="….apps.googleusercontent.com" />
+              </label>
+              <label>
+                <span>Client secret</span>
+                <input type="password" value={gsecret} onChange={(e) => setGsecret(e.target.value)} autoComplete="off" />
+              </label>
             </div>
-            <p className="muted small">In Google Cloud: enable the Gmail, Calendar and Drive APIs, create an OAuth client of type "Desktop app", and add your own email as a test user.</p>
+            <button type="submit" className="primary" disabled={!gid || !gsecret}>Connect Google</button>
           </form>
         )}
       </div>
@@ -253,13 +282,33 @@ function Connections() {
             <span className="dot on" role="img" aria-label="Connected" /> Connected as {st.github.login}
             <button onClick={act(async () => (await api.githubDisconnect(), await load()))}>Disconnect</button>
           </p>
+        ) : st?.oneClick.github ? (
+          code ? (
+            <p className="conn-status">
+              Your code: <code className="device-code">{code}</code>
+              <button onClick={() => navigator.clipboard.writeText(code)}>Copy</button>
+            </p>
+          ) : (
+            <button className="primary" onClick={connectGithub}>Connect GitHub</button>
+          )
         ) : (
-          <form className="key-row" onSubmit={(e) => (e.preventDefault(), act(async () => (await api.githubConnect(token), setToken(''), await load()))())}>
-            <label htmlFor="gh-token">Token</label>
-            <input id="gh-token" type="password" autoComplete="off" placeholder="github_pat_…" value={token} onChange={(e) => setToken(e.target.value)} />
-            <button type="submit" disabled={!token}>Save</button>
-            <a className="key-link" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">Create a token (Contents + Administration: read and write) ↗</a>
-          </form>
+          <div className="token-row">
+            <button type="button" onClick={open('https://github.com/settings/tokens/new?scopes=repo&description=Kairo')}>Create a token ↗</button>
+            <label htmlFor="gh-token" className="sr-only">Token</label>
+            <input
+              id="gh-token"
+              type="password"
+              autoComplete="off"
+              placeholder="Paste the ghp_… token here"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              onPaste={(e) => {
+                const t = e.clipboardData.getData('text').trim();
+                if (/^(ghp_|github_pat_)/.test(t)) (e.preventDefault(), setToken(t), saveToken(t));
+              }}
+            />
+            <button type="button" disabled={!token} onClick={() => saveToken(token)}>Connect</button>
+          </div>
         )}
       </div>
       {note && <p className="muted small" role="status">{note}</p>}

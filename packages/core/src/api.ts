@@ -39,7 +39,8 @@ export interface KairoAPI {
   removeSkill(id: string): Promise<void>;
   // Settings → Connections. Secrets go in, only status comes out.
   integrationStatus(): Promise<IntegrationStatus>;
-  googleConnect(clientId: string, clientSecret: string): Promise<{ url: string }>; // the UI opens url in the browser
+  googleConnect(clientId?: string, clientSecret?: string): Promise<{ url: string }>; // no args = Kairo's built-in client; the UI opens url
+  githubDeviceStart(): Promise<{ code: string; url: string }>; // one-click GitHub: user enters code at url
   googleDisconnect(): Promise<void>;
   githubConnect(token: string): Promise<string>; // GitHub login
   githubDisconnect(): Promise<void>;

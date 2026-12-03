@@ -63,6 +63,7 @@ async function setupKairo(win) {
   handle('googleConnect', (id, secret) => kairo.googleConnect(id, secret));
   handle('googleDisconnect', () => kairo.googleDisconnect());
   handle('githubConnect', (token) => kairo.githubConnect(token));
+  handle('githubDeviceStart', () => kairo.githubDeviceStart());
   handle('githubDisconnect', () => kairo.githubDisconnect());
   handle('transcribe', (audio, mime) => kairo.transcribe(new Uint8Array(audio), mime));
   app.on('before-quit', () => void kairo.close());
