@@ -46,6 +46,7 @@ export function App() {
   const [speakReplies, setSpeakReplies] = useState(() => localStorage.getItem('kairo-speak') === 'on');
   const [alerts, setAlerts] = useState(() => localStorage.getItem('kairo-alerts') === 'on');
   const [draft, setDraft] = useState<{ text: string } | null>(null);
+  const [toasts, setToasts] = useState<(Extract<KairoEvent, { type: 'alert' }> & { key: number })[]>([]);
   const prefs = useRef({ speakReplies, alerts });
   prefs.current = { speakReplies, alerts };
   const runThread = useRef(new Map<string, string>()); // runId → threadId, for events that carry only the run
@@ -91,6 +92,18 @@ export function App() {
   useEffect(
     () =>
       api.onEvent((e) => {
+        if (e.type === 'alert') {
+          // Deadline Radar: toast in the app, desktop notification, and a spoken line if alerts are on.
+          const key = Date.now() + Math.random();
+          setToasts((t) => [...t.slice(-3), { ...e, key }]);
+          setTimeout(() => setToasts((t) => t.filter((x) => x.key !== key)), 15_000);
+          if ('Notification' in window) {
+            if (Notification.permission === 'granted') new Notification(e.title, { body: e.body });
+            else if (Notification.permission === 'default') void Notification.requestPermission();
+          }
+          if (prefs.current.alerts) speak(`${e.title}. ${e.body}`);
+          return;
+        }
         if (e.type === 'snapshot') {
           // (Re)connected: the service's list of running tasks replaces whatever this page thought.
           runThread.current = new Map(e.runs.map((r) => [r.runId, r.threadId]));
@@ -267,6 +280,24 @@ export function App() {
 
       {previewing && <PreviewPane project={previewing} onClose={() => setPreviewing(null)} />}
       {showTask && formEvent && <TaskPanel form={formEvent} screenshot={screenshot} running={running} onClose={() => setTaskHidden(taskKey)} />}
+      {toasts.length > 0 && (
+        <div className="toasts" role="status" aria-live="polite">
+          {toasts.map((t) => (
+            <div key={t.key} className="toast">
+              <strong>{t.title}</strong>
+              <span>{t.body}</span>
+              {t.url && (
+                <a href={t.url} target="_blank" rel="noreferrer">
+                  Open page ↗
+                </a>
+              )}
+              <button className="ghost" aria-label="Dismiss" onClick={() => setToasts((x) => x.filter((y) => y.key !== t.key))}>
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {overlay === 'palette' && <CommandPalette commands={commands} onClose={() => setOverlay('none')} />}
       {overlay === 'settings' && <Settings theme={theme} setTheme={setTheme} motion={motion} setMotion={setMotion} speak={speakReplies} setSpeak={setSpeakReplies} alerts={alerts} setAlerts={setAlerts} onClose={() => setOverlay('none')} />}
     </div>

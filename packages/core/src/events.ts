@@ -42,6 +42,8 @@ export type KairoEvent =
   | { type: 'error'; runId: string; message: string }
   | { type: 'done'; runId: string; threadId: string }
   // Sent first to every (re)connecting client: runs still going, with what they emitted so far (incl. open approvals).
+  // Deadline Radar: a reminder is due or a watched page changed (not tied to a run).
+  | { type: 'alert'; runId: ''; kind: 'reminder' | 'watch'; title: string; body: string; url?: string }
   | { type: 'snapshot'; runId: ''; runs: { runId: string; threadId: string; steps: KairoEvent[] }[] };
 
 // Events without the runId, as tools and the agent produce them.

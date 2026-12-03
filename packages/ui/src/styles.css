@@ -260,3 +260,9 @@ a { color: var(--accent); }
 .apps li { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); }
 .apps li span:first-child { flex: 1; }
 @media (max-width: 720px) { .profile-grid { grid-template-columns: 1fr; } }
+
+/* Deadline Radar alerts */
+.toasts { position: fixed; top: var(--s-2); right: var(--s-2); display: grid; gap: var(--s-1); z-index: 50; width: min(360px, calc(100vw - 2 * var(--s-2))); }
+.toast { display: grid; grid-template-columns: 1fr auto; gap: 4px var(--s-1); padding: var(--s-2); border-radius: var(--r-card); background: var(--surface); border: 1px solid var(--border); box-shadow: 0 8px 30px rgb(0 0 0 / 0.25); }
+.toast > span, .toast > a { grid-column: 1; }
+.toast > button { grid-column: 2; grid-row: 1; align-self: start; }

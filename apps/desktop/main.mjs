@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, safeStorage, shell, systemPreferences, Tray } from 'electron';
 import { copyFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +54,8 @@ async function setupKairo(win) {
   handle('setProfile', (profile) => kairo.setProfile(profile));
   handle('listApplications', () => kairo.listApplications());
   handle('snapshot', () => kairo.snapshot());
+  handle('listRadar', () => kairo.listRadar());
+  handle('removeRadar', (id) => kairo.removeRadar(id));
   handle('transcribe', (audio, mime) => kairo.transcribe(new Uint8Array(audio), mime));
   app.on('before-quit', () => void kairo.close());
   kairo.onEvent((e) => !win.isDestroyed() && win.webContents.send('kairo:event', e));
@@ -72,7 +74,25 @@ app.whenReady().then(async () => {
   });
   await setupKairo(win);
   win.loadFile(join(here, '../../packages/ui/dist/index.html'));
+
+  // Closing the window keeps Kairo in the tray, so reminders and site watchers keep running.
+  let quitting = false;
+  app.on('before-quit', () => (quitting = true));
+  win.on('close', (e) => {
+    if (!quitting) (e.preventDefault(), win.hide());
+  });
+  const show = () => (win.show(), win.focus());
+  app.on('activate', show); // macOS Dock click
+  tray = new Tray(join(here, 'trayTemplate.png')); // kept in a module variable so it is not garbage-collected
+  tray.setToolTip(APP_NAME);
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: `Open ${APP_NAME}`, click: show }, { type: 'separator' }, { label: `Quit ${APP_NAME}`, click: () => app.quit() }]));
+  tray.on('click', show);
+  // Cmd/Ctrl+Shift+Space summons Kairo from anywhere (and hides it again when it is in front).
+  if (!globalShortcut.register('CommandOrControl+Shift+Space', () => (win.isVisible() && win.isFocused() ? win.hide() : show())))
+    console.warn('[kairo] Cmd/Ctrl+Shift+Space is taken by another app; the global shortcut is off.');
 });
+let tray;
+app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', () => app.quit());
 // Preview pages may open links: send them to the real browser, never a new Electron window.
 app.on('web-contents-created', (_e, contents) => contents.setWindowOpenHandler(({ url }) => (url.startsWith('http') && shell.openExternal(url), { action: 'deny' })));

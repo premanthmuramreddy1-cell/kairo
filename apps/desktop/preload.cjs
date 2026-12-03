@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('kairo', {
   setProfile: (profile) => call('setProfile', profile),
   listApplications: () => call('listApplications'),
   transcribe: (audio, mime) => call('transcribe', audio, mime),
+  listRadar: () => call('listRadar'),
+  removeRadar: (id) => call('removeRadar', id),
   onEvent: (listener) => {
     const wrapped = (_e, event) => listener(event);
     ipcRenderer.on('kairo:event', wrapped);

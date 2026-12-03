@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { transcribe } from './voice.js';
+import { createRadar } from './radar.js';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
@@ -57,7 +58,7 @@ export interface Application {
   at: number;
 }
 
-export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Cipher; fetch?: typeof fetch; headlessBrowser?: boolean }) {
+export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Cipher; fetch?: typeof fetch; headlessBrowser?: boolean; background?: boolean }) {
   const doFetch = opts.fetch ?? fetch;
   const keystore = createKeystore(join(opts.dataDir, 'keys.enc'), opts.cipher);
   const threads = createThreadStore(join(opts.dataDir, 'threads'), opts.cipher);
@@ -74,6 +75,7 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
   const browser = createBrowser({ profileDir: join(opts.dataDir, 'browser'), headless: opts.headlessBrowser });
   let portal: ReturnType<typeof startPortal> | undefined;
   const appsFile = join(opts.dataDir, 'applications.json');
+  const radar = createRadar({ file: join(opts.dataDir, 'radar.enc'), cipher: opts.cipher, fetch: doFetch, alert: (a) => broadcast({ type: 'alert', runId: '', ...a }) });
   const readApps = (): Application[] => (existsSync(appsFile) ? JSON.parse(readFileSync(appsFile, 'utf8')) : []);
   // Form state and browser tab per chat, so a form survives an ask_user pause between messages.
   const formsByThread = new Map<string, { state: FormsHost['state']; page?: Page }>();
@@ -145,6 +147,8 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
       }
     }
   };
+
+  if (opts.background !== false) radar.start(); // reminders and watchers run while Kairo is open
 
   return {
     listKeys: keystore.listKeys,
@@ -219,6 +223,7 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
                 return id;
               },
               forms: formsHost(thread.id, emit, controller.signal),
+              radar,
             },
             emit,
             signal: controller.signal,
@@ -281,11 +286,15 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
     },
     waitKind: (id: string) => waiters.get(id)?.kind,
 
+    listRadar: radar.list,
+    removeRadar: radar.remove,
+
     getProfile: profile.get,
     setProfile: profile.set,
     listApplications: async () => readApps().reverse(),
 
     async close() {
+      radar.stop();
       preview.close();
       (await portal)?.close();
       await browser.close();

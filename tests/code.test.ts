@@ -147,11 +147,17 @@ describe('run_code', () => {
       const secret = join(homedir(), `kairo-sandbox-secret-${Date.now()}.txt`);
       writeFileSync(secret, 'zebra-77-secret');
       try {
-        const read = await tool('run_code').run({ language: 'python', code: `print(open(${JSON.stringify(secret)}).read())` }, ctx);
+        const read = await tool('run_code').run(
+          { language: 'python', code: `print(open(${JSON.stringify(secret)}).read())` },
+          ctx,
+        );
         expect(read.content).toContain('PermissionError');
         expect(read.content).not.toContain('zebra-77-secret');
         const net = await tool('run_code').run(
-          { language: 'python', code: 'import socket\nsocket.create_connection(("1.1.1.1", 80), timeout=3)\nprint("CONNECTED")' },
+          {
+            language: 'python',
+            code: 'import socket\nsocket.create_connection(("1.1.1.1", 80), timeout=3)\nprint("CONNECTED")',
+          },
           ctx,
         );
         expect(net.content).not.toContain('CONNECTED');
@@ -208,10 +214,18 @@ describe('edit_code and read_code', () => {
     writeFileSync(outside, 'untouched');
     symlinkSync(outside, join(ctx.outDir, 'Todo app', 'link.txt'));
     symlinkSync(dirname(outside), join(ctx.outDir, 'Todo app', 'linkdir'));
-    for (const path of ['Todo app/link.txt', 'Todo app/linkdir/outside.txt', 'Todo app/linkdir/new.txt']) {
-      await expect(tool('edit_code').run({ path, content: 'pwned' }, ctx)).rejects.toThrow('leads outside the workspace');
+    for (const path of [
+      'Todo app/link.txt',
+      'Todo app/linkdir/outside.txt',
+      'Todo app/linkdir/new.txt',
+    ]) {
+      await expect(tool('edit_code').run({ path, content: 'pwned' }, ctx)).rejects.toThrow(
+        'leads outside the workspace',
+      );
     }
-    await expect(tool('read_code').run({ path: 'Todo app/link.txt' }, ctx)).rejects.toThrow('leads outside the workspace');
+    await expect(tool('read_code').run({ path: 'Todo app/link.txt' }, ctx)).rejects.toThrow(
+      'leads outside the workspace',
+    );
     expect(readFileSync(outside, 'utf8')).toBe('untouched');
     expect(existsSync(join(dirname(outside), 'new.txt'))).toBe(false);
   });

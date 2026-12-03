@@ -2,6 +2,7 @@ import type { Provider } from './config.js';
 import type { KairoEvent } from './events.js';
 import type { Profile } from './forms/profile.js';
 import type { Application } from './service.js';
+import type { Reminder, Watch } from './radar.js';
 import type { Thread, ThreadSummary } from './store.js';
 
 export interface KeyStatus {
@@ -29,5 +30,7 @@ export interface KairoAPI {
   getProfile(): Promise<Profile>;
   setProfile(profile: Profile): Promise<Profile>;
   listApplications(): Promise<Application[]>;
-  transcribe(audio: ArrayBuffer, mime: string): Promise<string>; // push-to-talk speech to text
+  transcribe(audio: ArrayBuffer, mime: string): Promise<string>;
+  listRadar(): Promise<{ reminders: Reminder[]; watches: Watch[] }>; // Deadline Radar in Settings
+  removeRadar(id: string): Promise<void>; // push-to-talk speech to text
 }

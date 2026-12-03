@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Application, KeyStatus, Profile, Provider } from '@kairo/core';
+import type { Application, KeyStatus, Profile, Provider, Reminder, Watch } from '@kairo/core';
 import { PROFILE_FIELDS } from '@kairo/core/config';
 import { api } from '../api';
 
@@ -18,11 +18,14 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
   const [profile, setProfile] = useState<Profile>({});
   const [profileNote, setProfileNote] = useState('');
   const [apps, setApps] = useState<Application[]>([]);
+  const [radar, setRadar] = useState<{ reminders: Reminder[]; watches: Watch[] }>({ reminders: [], watches: [] });
+  const loadRadar = () => api.listRadar().then(setRadar, (e) => setError(e.message));
 
   useEffect(() => {
     api.listKeys().then(setStatus, (e) => setError(e.message));
     api.getProfile().then(setProfile, (e) => setError(e.message));
     api.listApplications().then(setApps, () => {});
+    loadRadar();
   }, []);
 
   async function saveProfile() {
@@ -117,9 +120,31 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
                 if (e.target.checked && 'Notification' in window && Notification.permission === 'default') void Notification.requestPermission();
               }}
             />{' '}
-            Tell me when a task finishes while I'm in another app
+            Speak reminders and alerts, and tell me when a task finishes while I'm in another app
           </label>
         </div>
+        <h2>Deadline Radar</h2>
+        <p className="muted">Ask Kairo to remind you about a deadline or to watch a page for new notices. Kairo checks while it is open (in the tray when you close the window).</p>
+        {radar.reminders.length + radar.watches.length ? (
+          <ul className="apps">
+            {radar.reminders.map((r) => (
+              <li key={r.id}>
+                <span>⏰ {r.text}</span>
+                <span className="muted small">{new Date(r.at).toLocaleString()}</span>
+                <button onClick={() => api.removeRadar(r.id).then(loadRadar, (e) => setError(e.message))}>Remove</button>
+              </li>
+            ))}
+            {radar.watches.map((w) => (
+              <li key={w.id}>
+                <span>👁 {w.label}</span>
+                <span className="muted small">every {w.everyMin} min{w.changedAt ? ` · changed ${new Date(w.changedAt).toLocaleString()}` : ''}</span>
+                <button onClick={() => api.removeRadar(w.id).then(loadRadar, (e) => setError(e.message))}>Stop</button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">No reminders or watched pages yet.</p>
+        )}
         <h2>Look and feel</h2>
         <div className="toggles">
           <label>

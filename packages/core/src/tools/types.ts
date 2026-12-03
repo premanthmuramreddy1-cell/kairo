@@ -2,6 +2,7 @@ import type { Page } from 'playwright-core';
 import type { Emit, FileCard, PlanStep, WaitKind } from '../events.js';
 import type { FormRead } from '../forms/page.js';
 import type { Profile } from '../forms/profile.js';
+import type { Radar } from '../radar.js';
 
 // What the form tools need from the service. State lives per chat, so a form survives an ask_user pause.
 export interface FormsHost {
@@ -23,6 +24,7 @@ export interface ToolContext {
   // Holds a change to one of the user's own files until they approve it; returns its id.
   proposeEdit?(edit: { path: string; before: string; after: string }): string;
   forms?: FormsHost;
+  radar?: Pick<Radar, 'addReminder' | 'addWatch'>;
 }
 export interface ToolResult {
   content: string; // what the model sees

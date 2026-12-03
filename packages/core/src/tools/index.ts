@@ -5,6 +5,7 @@ import { FORM_TOOLS } from './forms.js';
 import { pdfTool } from './pdf.js';
 import { planTool, planUpdateTool } from './plan.js';
 import { presentationTool } from './presentation.js';
+import { setReminderTool, watchSiteTool } from './radar.js';
 import { spreadsheetTool } from './spreadsheet.js';
 import type { Tool } from './types.js';
 import { fetchPageTool, webSearchTool } from './web.js';
@@ -26,5 +27,7 @@ export const TOOLS: Tool[] = [
   editCodeTool,
   exportFileTool,
   ...FORM_TOOLS,
+  setReminderTool,
+  watchSiteTool,
 ];
 export type { FormsHost, Tool, ToolContext, ToolResult } from './types.js';

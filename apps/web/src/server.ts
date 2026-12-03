@@ -86,6 +86,13 @@ export function buildServer(token: string, kairo: Kairo) {
     kairo.setProfile(req.body).catch((e) => fail(reply, e)),
   );
   app.get('/api/applications', () => kairo.listApplications());
+  app.get('/api/radar', () => kairo.listRadar());
+  app.post<{ Params: { id: string } }>('/api/radar/:id/remove', (req, reply) =>
+    kairo.removeRadar(req.params.id).then(
+      () => ({ ok: true }),
+      (e) => fail(reply, e),
+    ),
+  );
   // Raw push-to-talk audio (audio/webm etc.) up to 20 MB.
   app.addContentTypeParser(/^audio\//, { parseAs: 'buffer', bodyLimit: 20 * 1024 * 1024 }, (_req, body, done) => done(null, body));
   app.post<{ Body: Buffer }>('/api/transcribe', (req, reply) =>
