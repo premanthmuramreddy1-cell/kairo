@@ -29,4 +29,5 @@ export interface KairoAPI {
   getProfile(): Promise<Profile>;
   setProfile(profile: Profile): Promise<Profile>;
   listApplications(): Promise<Application[]>;
+  transcribe(audio: ArrayBuffer, mime: string): Promise<string>; // push-to-talk speech to text
 }

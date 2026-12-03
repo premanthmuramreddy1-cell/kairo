@@ -11,7 +11,7 @@ const LABELS: Record<Provider, { name: string; url: string }> = {
 };
 
 // Settings sheet: API keys (encrypted by the shell; the UI only sees set/unset), theme, motion.
-export function Settings(props: { theme: string; setTheme: (t: string) => void; motion: boolean; setMotion: (m: boolean) => void; onClose: () => void }) {
+export function Settings(props: { theme: string; setTheme: (t: string) => void; motion: boolean; setMotion: (m: boolean) => void; speak: boolean; setSpeak: (v: boolean) => void; alerts: boolean; setAlerts: (v: boolean) => void; onClose: () => void }) {
   const [status, setStatus] = useState<KeyStatus[]>([]);
   const [drafts, setDrafts] = useState<Partial<Record<Provider, string>>>({});
   const [error, setError] = useState('');
@@ -102,6 +102,24 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
         ) : (
           <p className="muted">Forms Kairo submits for you are listed here with their proof.</p>
         )}
+        <h2>Voice</h2>
+        <p className="muted">Hold the mic button or Space to talk; Kairo writes down what you say with your Groq key and sends it. Answers to spoken questions are always read aloud.</p>
+        <div className="toggles">
+          <label>
+            <input type="checkbox" checked={props.speak} onChange={(e) => props.setSpeak(e.target.checked)} /> Read every reply aloud
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={props.alerts}
+              onChange={(e) => {
+                props.setAlerts(e.target.checked);
+                if (e.target.checked && 'Notification' in window && Notification.permission === 'default') void Notification.requestPermission();
+              }}
+            />{' '}
+            Tell me when a task finishes while I'm in another app
+          </label>
+        </div>
         <h2>Look and feel</h2>
         <div className="toggles">
           <label>

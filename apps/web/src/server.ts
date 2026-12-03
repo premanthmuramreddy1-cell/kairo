@@ -85,6 +85,14 @@ export function buildServer(token: string, kairo: Kairo) {
     kairo.setProfile(req.body).catch((e) => fail(reply, e)),
   );
   app.get('/api/applications', () => kairo.listApplications());
+  // Raw push-to-talk audio (audio/webm etc.) up to 20 MB.
+  app.addContentTypeParser(/^audio\//, { parseAs: 'buffer', bodyLimit: 20 * 1024 * 1024 }, (_req, body, done) => done(null, body));
+  app.post<{ Body: Buffer }>('/api/transcribe', (req, reply) =>
+    kairo.transcribe(new Uint8Array(req.body ?? []), String(req.headers['content-type'] ?? '')).then(
+      (text) => ({ text }),
+      (e) => fail(reply, e),
+    ),
+  );
 
   // Downloads a file Kairo made (only from its output folder); project folders come as a .zip.
   app.get<{ Querystring: { path?: string } }>('/api/file', async (req, reply) => {

@@ -13,6 +13,7 @@ import { Settings } from './components/Settings';
 import { TaskPanel } from './components/TaskPanel';
 import { WaitCard } from './components/WaitCard';
 import { ThoughtStream } from './components/ThoughtStream';
+import { useVoice } from './voice';
 
 interface Live {
   runId: string;
@@ -42,6 +43,21 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => innerWidth > 720); // overlay on phones, so start closed
   const [search, setSearch] = useState('');
   const [taskHidden, setTaskHidden] = useState('');
+  const [speakReplies, setSpeakReplies] = useState(() => localStorage.getItem('kairo-speak') === 'on');
+  const [alerts, setAlerts] = useState(() => localStorage.getItem('kairo-alerts') === 'on');
+  const [draft, setDraft] = useState<{ text: string } | null>(null);
+  const prefs = useRef({ speakReplies, alerts });
+  prefs.current = { speakReplies, alerts };
+  const runThread = useRef(new Map<string, string>()); // runId → threadId, for events that carry only the run
+  const spokenAsk = useRef(false); // the last message was dictated, so the answer is spoken too
+  const voice = useVoice({
+    onText: async (text) => {
+      spokenAsk.current = true;
+      if (!(await send(text))) setDraft({ text });
+    },
+    onError: setError,
+  });
+  const { speak, stopSpeaking } = voice;
   const activeRef = useRef(activeId);
   activeRef.current = activeId;
   const endRef = useRef<HTMLDivElement>(null);
@@ -62,6 +78,10 @@ export function App() {
     localStorage.setItem('kairo-motion', motion ? 'on' : 'off');
   }, [motion]);
   useEffect(() => {
+    localStorage.setItem('kairo-speak', speakReplies ? 'on' : 'off');
+    localStorage.setItem('kairo-alerts', alerts ? 'on' : 'off');
+  }, [speakReplies, alerts]);
+  useEffect(() => {
     setError('');
     if (activeId) loadThread(activeId);
     else setThread(null);
@@ -72,9 +92,16 @@ export function App() {
     () =>
       api.onEvent((e) => {
         if (e.type === 'start') {
+          runThread.current.set(e.runId, e.threadId);
           setLive((l) => ({ ...l, [e.runId]: { runId: e.runId, threadId: e.threadId, steps: [], startedAt: Date.now() } }));
           refreshThreads();
         } else if (e.type === 'done') {
+          runThread.current.delete(e.runId);
+          // Voice + desktop alert for a task that finished while Kairo was in the background.
+          if (prefs.current.alerts && (document.hidden || !document.hasFocus())) {
+            if ('Notification' in window && Notification.permission === 'granted') new Notification(APP_NAME, { body: 'Your task is done.' });
+            if (!prefs.current.speakReplies) speak('Your task is done.');
+          }
           const drop = () => setLive(({ [e.runId]: _, ...rest }) => rest);
           if (e.threadId === activeRef.current) loadThread(e.threadId).finally(drop);
           else drop();
@@ -82,12 +109,17 @@ export function App() {
         } else {
           // export_file asked for a save dialog (desktop) or download (web); the dialog is the approval.
           if (e.type === 'export') api.exportFile(e.path).catch((err) => setError(err.message));
+          // Spoken replies start with the first sentence the moment the answer arrives.
+          if (e.type === 'final' && runThread.current.get(e.runId) === activeRef.current && (prefs.current.speakReplies || spokenAsk.current)) {
+            spokenAsk.current = false;
+            speak(e.text);
+          }
           // Keep only the newest live screenshot; they are large and never saved.
           const add = (steps: KairoEvent[]) => (e.type === 'screenshot' ? [...steps.filter((s) => s.type !== 'screenshot'), e] : [...steps, e]);
           setLive((l) => (l[e.runId] ? { ...l, [e.runId]: { ...l[e.runId], steps: add(l[e.runId].steps) } } : l));
         }
       }),
-    [loadThread, refreshThreads],
+    [loadThread, refreshThreads, speak],
   );
 
   const activeLive = Object.values(live).find((l) => l.threadId === activeId);
@@ -101,6 +133,7 @@ export function App() {
   }, [messages.length, pending, activeLive?.steps.length, motion]);
 
   const send = async (text: string) => {
+    stopSpeaking();
     setError('');
     setPending(text);
     try {
@@ -124,22 +157,23 @@ export function App() {
         e.preventDefault();
         setOverlay((o) => (o === 'palette' ? 'none' : 'palette'));
       }
-      if (e.key === 'Escape') setOverlay('none');
+      if (e.key === 'Escape') (setOverlay('none'), stopSpeaking());
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
-  }, []);
+  }, [stopSpeaking]);
 
   const commands = useMemo<Command[]>(
     () => [
       { id: 'new', label: 'New chat', run: newChat },
       { id: 'theme', label: `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`, run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
       { id: 'settings', label: 'Open settings', hint: 'API keys', run: () => setOverlay('settings') },
+      { id: 'voice', label: speakReplies ? 'Stop reading replies aloud' : 'Read replies aloud', run: () => setSpeakReplies((v) => !v) },
       { id: 'motion', label: motion ? 'Turn animations off' : 'Turn animations on', run: () => setMotion((m) => !m) },
       { id: 'sidebar', label: sidebarOpen ? 'Hide sidebar' : 'Show sidebar', run: () => setSidebarOpen((s) => !s) },
       ...threads.map((t) => ({ id: t.id, label: t.title, hint: 'chat', run: () => setActiveId(t.id) })),
     ],
-    [theme, motion, sidebarOpen, threads],
+    [theme, motion, sidebarOpen, threads, speakReplies],
   );
 
   const shownThreads = threads.filter((t) => t.title.toLowerCase().includes(search.toLowerCase()));
@@ -155,6 +189,7 @@ export function App() {
   const waiting = (activeLive?.steps ?? []).filter((s): s is Extract<KairoEvent, { type: 'wait' }> => s.type === 'wait' && !answered.has(s.id)).at(-1);
   const taskKey = formEvent ? `${activeId}:${formEvent.url}` : '';
   const showTask = Boolean(formEvent && !previewing && taskHidden !== taskKey);
+  const orbState = voice.listening ? 'listening' : voice.speaking ? 'speaking' : running ? 'thinking' : 'idle';
 
   return (
     <div className={`app ${sidebarOpen ? '' : 'no-sidebar'} ${previewing || showTask ? 'with-preview' : ''}`}>
@@ -185,14 +220,14 @@ export function App() {
       <main className="main">
         <header className="chat-head">
           {!sidebarOpen && <button className="ghost" onClick={() => setSidebarOpen(true)} aria-label="Show sidebar">☰</button>}
-          {!empty && <Orb size={28} state={running ? 'thinking' : 'idle'} />}
+          {!empty && <Orb size={28} state={orbState} level={voice.level} />}
           <span className="chat-title">{empty ? '' : thread?.title ?? pending?.slice(0, 48)}</span>
           <button className="ghost" onClick={() => setOverlay('palette')} aria-label="Command palette">⌘K</button>
         </header>
 
         {empty ? (
           <section className="empty">
-            <Orb size={160} state="idle" />
+            <Orb size={160} state={orbState} level={voice.level} />
             <h1 className="greeting">Hey, what should we do?</h1>
             <div className="chips">
               {CHIPS.map((c) => (
@@ -221,13 +256,13 @@ export function App() {
             {error} {/key|Settings/i.test(error) && <button onClick={() => setOverlay('settings')}>Open settings</button>}
           </p>
         )}
-        <Composer onSend={send} onStop={() => activeLive && api.stop(activeLive.runId)} running={running} focusKey={activeId ?? 'new'} />
+        <Composer onSend={send} onStop={() => activeLive && api.stop(activeLive.runId)} running={running} focusKey={activeId ?? 'new'} voice={voice} draft={draft} />
       </main>
 
       {previewing && <PreviewPane project={previewing} onClose={() => setPreviewing(null)} />}
       {showTask && formEvent && <TaskPanel form={formEvent} screenshot={screenshot} running={running} onClose={() => setTaskHidden(taskKey)} />}
       {overlay === 'palette' && <CommandPalette commands={commands} onClose={() => setOverlay('none')} />}
-      {overlay === 'settings' && <Settings theme={theme} setTheme={setTheme} motion={motion} setMotion={setMotion} onClose={() => setOverlay('none')} />}
+      {overlay === 'settings' && <Settings theme={theme} setTheme={setTheme} motion={motion} setMotion={setMotion} speak={speakReplies} setSpeak={setSpeakReplies} alerts={alerts} setAlerts={setAlerts} onClose={() => setOverlay('none')} />}
     </div>
   );
 }

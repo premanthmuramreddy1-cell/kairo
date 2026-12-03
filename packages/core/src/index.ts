@@ -17,3 +17,4 @@ export { checkSite, formKind } from './forms/site.js';
 export { classifyButton, readForm, type FormRead } from './forms/page.js';
 export { matchProfileKey, createProfileStore, type Profile } from './forms/profile.js';
 export { startPortal } from './forms/portal.js';
+export { transcribe, TRANSCRIBE_URL } from './voice.js';

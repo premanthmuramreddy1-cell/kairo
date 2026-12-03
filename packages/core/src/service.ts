@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { transcribe } from './voice.js';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
@@ -147,6 +148,8 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
   return {
     listKeys: keystore.listKeys,
     setKey: keystore.setKey,
+    // Push-to-talk audio from either shell; the UI never calls the speech model itself.
+    transcribe: (audio: Uint8Array, mime: string) => transcribe(audio, mime, { getKey: keystore.getKey, fetch: doFetch }),
     listThreads: threads.list,
     getThread: (id: string) => threads.get(id),
 

@@ -56,6 +56,12 @@ const httpApi: KairoAPI = {
   getProfile: () => call('/api/profile'),
   setProfile: (profile) => call('/api/profile', profile),
   listApplications: () => call('/api/applications'),
+  async transcribe(audio, mime) {
+    const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'content-type': mime, 'x-kairo-token': webToken() }, body: audio });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error ?? 'Voice did not work. Try again, or type instead.');
+    return data.text;
+  },
   showInFolder: async () => {
     throw new Error('Show in folder works in the desktop app. In the browser, use Export.');
   },
