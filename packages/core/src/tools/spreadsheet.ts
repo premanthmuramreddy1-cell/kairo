@@ -46,8 +46,10 @@ export const spreadsheetTool: Tool = {
     for (const [i, s] of sheets.entries()) {
       need(Array.isArray(s?.columns) && s.columns.length && Array.isArray(s.rows), `sheet ${i + 1} needs columns and rows`);
       // Excel sheet names: max 31 chars, no []:*?/\ and unique.
-      let name = (isText(s.name) ? s.name : `Sheet ${i + 1}`).replace(/[[\]:*?/\\]/g, ' ').slice(0, 31).trim() || `Sheet ${i + 1}`;
-      while (used.has(name.toLowerCase())) name = `${name.slice(0, 28)} ${i + 1}`;
+      const base = (isText(s.name) ? s.name : `Sheet ${i + 1}`).replace(/[[\]:*?/\\]/g, ' ').slice(0, 31).trim() || `Sheet ${i + 1}`;
+      let name = base;
+      // A new suffix on every clash, trimmed so the name stays within 31 chars.
+      for (let k = 2; used.has(name.toLowerCase()); k++) name = `${base.slice(0, 30 - String(k).length).trim()} ${k}`;
       used.add(name.toLowerCase());
       const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
       ws.addRow(s.columns.map(String));

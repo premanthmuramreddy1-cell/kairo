@@ -42,8 +42,9 @@ const NAV = /^\s*(next|continue|back|previous|prev|save( and)? (next|continue)|g
 const SUBMIT =
   /\b(submit|apply|send|register|confirm|pay|finish|complete|book|place order|delete|deactivate|withdraw)\b/i;
 // Buttons that send, pay or destroy need the user's hold-to-confirm; Next/Back do not.
+// Final-action words win over a Next/Continue prefix ("Continue and submit" sends the form).
 export const classifyButton = (text: string, type: string): FormButton['kind'] =>
-  NAV.test(text) ? 'nav' : SUBMIT.test(text) || type === 'submit' ? 'submit' : 'other';
+  SUBMIT.test(text) ? 'submit' : NAV.test(text) ? 'nav' : type === 'submit' ? 'submit' : 'other';
 
 // Runs inside the page (core has no DOM types, so it is plain JS). Tags every visible control
 // with data-kairo-id and returns what a person would read. Hidden text never reaches the model.
@@ -75,6 +76,8 @@ const READER = String.raw`(() => {
   };
   const optLabel = (el) => clean(el.getAttribute('aria-label') || el.closest('label')?.innerText || (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]')?.innerText) || el.getAttribute('data-value') || el.innerText || el.value);
   const isReq = (el, label) => el.required || el.getAttribute('aria-required') === 'true' || /\*\s*$/.test(label) || !!container(el)?.querySelector('[aria-label="Required question"],.required');
+  // Ids restart at k0 on every reading: drop the old tags so hidden steps can't shadow current fields.
+  for (const old of document.querySelectorAll('[data-kairo-id]')) old.removeAttribute('data-kairo-id');
   let n = 0;
   const tag = (el, id) => { el.setAttribute('data-kairo-id', id); return id; };
   const fields = [], buttons = [], groups = new Map();
@@ -112,12 +115,11 @@ const READER = String.raw`(() => {
   for (const grp of document.querySelectorAll('[role=radiogroup],[role=listbox]')) {
     if (!vis(grp) || grp.querySelector('input')) continue;
     const isList = grp.getAttribute('role') === 'listbox';
-    const opts = [...grp.querySelectorAll(isList ? '[role=option]' : '[role=radio]')];
+    const opts = [...grp.querySelectorAll(isList ? '[role=option]' : '[role=radio]')].filter((o) => !(isList && /^(choose|select)\b/i.test(optLabel(o))));
     if (!opts.length) continue;
     const label = byIds(grp.getAttribute('aria-labelledby')) || clean(grp.getAttribute('aria-label')) || question(grp);
     const f = { id: tag(grp, 'k' + n++), kind: isList ? 'listbox' : 'radio', label, required: isReq(grp, label), options: [], value: '' };
     opts.forEach((o, i) => { tag(o, f.id + ':' + i); const t = optLabel(o); f.options.push(t); if (o.getAttribute('aria-checked') === 'true' || o.getAttribute('aria-selected') === 'true') f.value = t; });
-    if (isList) f.options = f.options.filter((o) => o && !/^choose$/i.test(o));
     fields.push(f);
   }
   for (const el of document.querySelectorAll('[role=checkbox]')) {
@@ -206,7 +208,13 @@ export async function fillField(page: Page, f: FormField, value: string, files?:
     case 'listbox': {
       const i = pickOrThrow(f, value);
       if (f.kind === 'listbox') await el.click();
-      await page.locator(`[data-kairo-id="${f.id}:${i}"]`).first().click();
+      const opt = page.locator(`[data-kairo-id="${f.id}:${i}"]`).first();
+      await opt.click();
+      // Record the answer only if the page really took it.
+      const took = await opt
+        .evaluate((o) => (o as unknown as { checked?: boolean }).checked === true || ['aria-checked', 'aria-selected'].some((a) => (o as unknown as { getAttribute(n: string): string | null }).getAttribute(a) === 'true'))
+        .catch(() => false);
+      if (!took) throw new Error(`The page did not take "${f.options![i]}". Read the form again and retry.`);
       break;
     }
     case 'checkboxes': {

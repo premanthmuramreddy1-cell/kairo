@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import {
   basename,
@@ -51,6 +51,23 @@ function inWorkspace(ctx: ToolContext, path: unknown) {
     full.startsWith(resolve(ctx.outDir) + sep),
     'Paths must stay inside the workspace (no "..").',
   );
+  // Run code can leave symlinks behind: check where the path really lands, not just how it is spelled.
+  const LINK = 'That path goes through a link that leads outside the workspace, so Kairo will not touch it.';
+  const there = (p: string) => {
+    try {
+      return lstatSync(p);
+    } catch {
+      return undefined;
+    }
+  };
+  need(!there(full)?.isSymbolicLink(), LINK);
+  const real = (p: string) => {
+    while (!there(p)) p = dirname(p); // deepest part that exists already
+    return realpathSync(p);
+  };
+  const root = real(resolve(ctx.outDir));
+  const landing = real(full);
+  need(landing === root || landing.startsWith(root + sep), LINK);
   return full;
 }
 

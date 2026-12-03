@@ -65,6 +65,7 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
   const listeners = new Set<(e: KairoEvent) => void>();
   const runs = new Map<string, AbortController>();
   const busy = new Set<string>(); // threads with a run in progress
+  const active = new Map<string, { threadId: string; steps: KairoEvent[] }>(); // for clients that reconnect mid-run
   const outRoot = resolve(opts.outRoot);
   const preview = createPreviewServer(outRoot);
   const pendingEdits = new Map<string, PendingEdit>(); // in memory: a restart expires unapproved edits
@@ -158,6 +159,8 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
       return () => void listeners.delete(listener);
     },
 
+    snapshot: (): KairoEvent => ({ type: 'snapshot', runId: '', runs: [...active].map(([runId, r]) => ({ runId, threadId: r.threadId, steps: [...r.steps] })) }),
+
     async stop(runId: string) {
       runs.get(runId)?.abort();
     },
@@ -165,10 +168,15 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
     async send(threadId: unknown, text: unknown) {
       if (typeof text !== 'string' || !text.trim()) throw new Error('Type a message first.');
       if (text.length > MAX_MESSAGE_CHARS) throw new Error('That message is too long. Attach it as a file instead.');
-      if (runs.size >= MAX_PARALLEL_RUNS) throw new Error('Kairo is already on 3 tasks. Stop one or wait a moment.');
       const thread = typeof threadId === 'string' ? await threads.get(threadId) : threads.create(text);
       if (!thread) throw new Error('That chat no longer exists.');
+      // Check and reserve with no await in between, so two quick sends can't both pass.
       if (busy.has(thread.id)) throw new Error('Still working in this chat. Wait or press Stop.');
+      if (runs.size >= MAX_PARALLEL_RUNS) throw new Error('Kairo is already on 3 tasks. Stop one or wait a moment.');
+      const runId = randomUUID();
+      const controller = new AbortController();
+      runs.set(runId, controller);
+      busy.add(thread.id);
 
       const history = thread.messages.map(toChat);
       // A form is mid-way in this chat (e.g. after ask_user): keep the strong model and say where we are.
@@ -177,13 +185,15 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
         history.push({ role: 'user', content: `(Kairo status, not from the user) A form is open in the browser on page ${form.pages}: "${form.read.title}". Continue it: call browser_read_form, fill the user's answers, and do not reopen it.` });
       thread.messages.push({ role: 'user', text, at: Date.now() });
       thread.updatedAt = Date.now();
-      await threads.save(thread);
-
-      const runId = randomUUID();
-      const controller = new AbortController();
-      runs.set(runId, controller);
-      busy.add(thread.id);
+      try {
+        await threads.save(thread);
+      } catch (e) {
+        runs.delete(runId);
+        busy.delete(thread.id);
+        throw e;
+      }
       const steps: KairoEvent[] = [];
+      active.set(runId, { threadId: thread.id, steps });
       const emit = (e: any) => {
         const ev = { ...e, runId } as KairoEvent;
         if (ev.type !== 'thinking' && ev.type !== 'screenshot') steps.push(ev);
@@ -228,6 +238,7 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
         await threads.save(thread).catch((e) => emit({ type: 'error', message: `Could not save this chat: ${e.message}` }));
         runs.delete(runId);
         busy.delete(thread.id);
+        active.delete(runId);
         emit({ type: 'done', threadId: thread.id });
       })();
 

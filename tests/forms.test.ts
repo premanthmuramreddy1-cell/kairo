@@ -58,6 +58,8 @@ describe('form rules', () => {
     expect(classifyButton('Pay ₹500', 'submit')).toBe('submit');
     expect(classifyButton('Delete account', 'button')).toBe('submit');
     expect(classifyButton('Show more', 'button')).toBe('other');
+    expect(classifyButton('Continue and submit', 'button')).toBe('submit'); // final words beat a Next-style prefix
+    expect(classifyButton('Save and continue', 'submit')).toBe('nav');
   });
 
   it('keeps the profile encrypted and rejects unknown fields', async () => {
@@ -263,6 +265,7 @@ describe('form engine on the bundled portal', () => {
     );
     expect(out.content).toMatch(/^Filled 4/);
     expect(await page.getAttribute('[aria-label=Python]', 'aria-checked')).toBe('true');
+    expect(await page.getAttribute('[role=option][data-value="2nd"]', 'aria-selected')).toBe('true'); // not shifted to 1st by the Choose placeholder
     const next = (await tool('browser_click').run({ id: button(r, 'Next') }, ctx)).content;
     expect(next).toContain('"Your college"'); // the "Yes" branch
     expect(next).toMatch(/"Submit" \(final submit/);
@@ -290,5 +293,30 @@ describe('form engine on the bundled portal', () => {
     const again = (await tool('browser_open').run({ url: 'demo' }, ctx)).content;
     expect(again).toContain('already open');
     expect(page.url()).toContain('/academics');
+  });
+
+  it('re-tags fields on every reading, so a hidden earlier step never shadows the current one', async () => {
+    const { ctx, page } = await setup();
+    await page.setContent('<div id=s1><label>Name <input id=a></label></div><div id=s2 hidden><label>City <input id=b></label></div>');
+    await tool('browser_read_form').run({}, ctx);
+    await page.evaluate(`document.getElementById('s1').hidden = true; document.getElementById('s2').hidden = false;`);
+    const r = (await tool('browser_read_form').run({}, ctx)).content;
+    expect(r).toMatch(/- k0 \[text\] "City"/);
+    expect((await tool('browser_fill').run({ fills: [{ id: 'k0', value: 'Pune', source: 'user' }] }, ctx)).content).toMatch(/^Filled 1/);
+    expect(await page.inputValue('#b')).toBe('Pune');
+    expect(await page.inputValue('#a')).toBe('');
+  });
+
+  it('never shows the model saved details, codes or payment values, even when the page echoes them', async () => {
+    const { ctx, page } = await setup();
+    await page.setContent(`<h1>Thanks, we will write to ${PROFILE.email}</h1><label>Email <input id=e value="${PROFILE.email}"></label><label>OTP <input autocomplete="one-time-code" value="482913"></label>`);
+    const r = (await tool('browser_read_form').run({}, ctx)).content;
+    expect(r).not.toContain(PROFILE.email);
+    expect(r).not.toContain('482913');
+    expect(r).toContain('[hidden]');
+    await page.setContent('<h1>Pay now</h1><label>Card number <input autocomplete="cc-number" value="4111111111111111"></label><label>Name on card <input value="ASHA R K"></label>');
+    const pay = (await tool('browser_read_form').run({}, ctx)).content;
+    expect(pay).not.toContain('4111111111111111');
+    expect(pay).not.toContain('ASHA R K');
   });
 });

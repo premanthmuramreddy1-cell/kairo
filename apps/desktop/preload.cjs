@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('kairo', {
   onEvent: (listener) => {
     const wrapped = (_e, event) => listener(event);
     ipcRenderer.on('kairo:event', wrapped);
+    call('snapshot').then(listener, () => {}); // after subscribing, so nothing falls between
     return () => ipcRenderer.removeListener('kairo:event', wrapped);
   },
 });

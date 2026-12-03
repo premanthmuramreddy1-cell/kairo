@@ -18,11 +18,17 @@ export function createBrowser(opts: { profileDir: string; headless?: boolean }) 
         context = undefined;
         throw new Error(`Could not open the browser: ${(e as Error).message.split('\n')[0]}`);
       }));
+  const taken = new WeakSet<Page>(); // tabs already handed to a chat
   return {
     async newPage(): Promise<Page> {
       const c = await open();
-      const blank = c.pages().find((p) => p.url() === 'about:blank');
-      return blank ?? c.newPage();
+      // Find and reserve in one synchronous step so two chats never share the startup tab.
+      const blank = c.pages().find((p) => p.url() === 'about:blank' && !taken.has(p));
+      if (blank) return taken.add(blank), blank;
+      const page = await c.newPage();
+      if (taken.has(page)) return this.newPage(); // another chat grabbed it while it opened
+      taken.add(page);
+      return page;
     },
     async close() {
       if (context) await (await context.catch(() => undefined))?.close();

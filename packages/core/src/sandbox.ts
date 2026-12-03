@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { delimiter } from 'node:path';
+import { homedir } from 'node:os';
+import { delimiter, join } from 'node:path';
 
 const OUTPUT_CAP = 8_000;
 // Where Homebrew, python.org and nvm usually put runtimes, for apps opened from Finder with a short PATH.
@@ -19,11 +20,20 @@ export interface RunResult {
   timedOut: boolean;
 }
 
-// On macOS, code may only write inside its own folder (plus temp dirs). Reading and network stay open.
-// shortcut: no write sandbox on Windows/Linux yet, the folder + clean env + timeout still apply; add one before those betas.
-function macProfile(dir: string) {
+// macOS sandbox for generated code: no network at all, writes only in its own folder (plus temp),
+// and no reading of personal files: everything under /Users and /Volumes is closed except the
+// project folder and the per-user places language runtimes live (nvm, pyenv, pip --user, ...).
+const RUNTIME_DIRS = ['.nvm', '.volta', '.pyenv', '.local', '.cargo', '.rustup', '.sdkman', '.jdks', 'Library/Python', 'Library/Java'];
+export function macProfile(dir: string, home = homedir()) {
   const q = (p: string) => JSON.stringify(p);
-  return `(version 1)(allow default)(deny file-write*)(allow file-write* (subpath ${q(dir)}) (subpath "/private/var/folders") (subpath "/private/tmp") (subpath "/dev"))`;
+  const runtimes = RUNTIME_DIRS.map((d) => `(subpath ${q(join(home, d))})`).join(' ');
+  return [
+    '(version 1)(allow default)',
+    '(deny network*)',
+    `(deny file-write*)(allow file-write* (subpath ${q(dir)}) (subpath "/private/var/folders") (subpath "/private/tmp") (subpath "/dev"))`,
+    '(deny file-read-data (subpath "/Users") (subpath "/Volumes") (subpath "/private/var/root"))',
+    `(allow file-read-data (subpath ${q(dir)}) ${runtimes})`,
+  ].join('');
 }
 
 // Runs one program in `cwd` with no secrets in its environment, a hard timeout and capped output.
@@ -48,10 +58,10 @@ export function runSandboxed(
     LANG: 'en_US.UTF-8',
     ...opts.env,
   };
-  const [bin, argv] =
-    process.platform === 'darwin'
-      ? ['/usr/bin/sandbox-exec', ['-p', macProfile(cwd), cmd, ...args]]
-      : [cmd, args];
+  // shortcut: only macOS has an isolation profile; Windows/Linux refuse to run code until one is added (e.g. bwrap / AppContainer).
+  if (process.platform !== 'darwin')
+    return Promise.resolve({ code: null, stdout: '', stderr: 'Running code needs the macOS sandbox, which this computer does not have. Kairo wrote the files; run them yourself.', timedOut: false });
+  const [bin, argv] = ['/usr/bin/sandbox-exec', ['-p', macProfile(cwd), cmd, ...args]];
   return new Promise((resolve) => {
     const child = spawn(bin, argv, { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';

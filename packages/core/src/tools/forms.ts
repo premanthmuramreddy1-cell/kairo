@@ -74,6 +74,12 @@ async function describe(ctx: ToolContext, page: Page) {
   });
   await shot(ctx, page);
 
+  // Saved details, payment fields and codes never reach the model, even when the page shows them back.
+  const secret = (f: FormField) => Boolean(f.sensitive || read.flags.payment);
+  const hidden = [...Object.values(profile), ...read.fields.filter(secret).map((f) => f.value)]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length >= 3)
+    .sort((a, b) => b.length - a.length);
+  const redact = (t: string) => hidden.reduce((out, v) => out.split(v).join('[hidden]'), t);
   const lines = read.fields.map((f) => {
     const key = matchProfileKey(f);
     const src = key ? ` → profile:${key} (${profile[key] ? 'saved' : 'not saved'})` : '';
@@ -81,7 +87,7 @@ async function describe(ctx: ToolContext, page: Page) {
     const now = h.state.filled.has(`${read.url}#${f.id}`)
       ? ' (filled)'
       : f.value
-        ? ` current: "${f.value}"`
+        ? secret(f) || hidden.includes(f.value) ? ' (already has a value, hidden)' : ` current: "${redact(f.value)}"`
         : ' NOT FILLED YET';
     const s = f.sensitive ? ` [${f.sensitive}: the user types this themselves]` : '';
     return `- ${f.id} [${f.kind}${f.required ? ', required' : ''}] "${f.label}"${opts}${src}${now}${s}`;
@@ -107,7 +113,7 @@ async function describe(ctx: ToolContext, page: Page) {
     ...warn,
     untrusted(
       read.url,
-      `Fields:\n${lines.join('\n') || '(none)'}\nButtons:\n${buttons.join('\n') || '(none)'}\nPage text:\n${read.text}`,
+      `Fields:\n${lines.join('\n') || '(none)'}\nButtons:\n${buttons.join('\n') || '(none)'}\nPage text:\n${redact(read.text)}`,
     ),
   ].join('\n');
 }

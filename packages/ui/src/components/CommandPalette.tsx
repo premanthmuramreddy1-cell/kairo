@@ -27,12 +27,12 @@ export function CommandPalette({ commands, onClose }: { commands: Command[]; onC
             if (e.key === 'Escape') onClose();
             if (e.key === 'ArrowDown') (e.preventDefault(), setSel((s) => Math.min(s + 1, shown.length - 1)));
             if (e.key === 'ArrowUp') (e.preventDefault(), setSel((s) => Math.max(s - 1, 0)));
-            if (e.key === 'Enter' && shown[sel]) (shown[sel].run(), onClose());
+            if (e.key === 'Enter' && shown[sel]) (onClose(), shown[sel].run());
           }}
         />
         <ul role="listbox" aria-label="Commands">
           {shown.map((c, i) => (
-            <li key={c.id} role="option" aria-selected={i === sel} className={i === sel ? 'sel' : ''} onMouseEnter={() => setSel(i)} onClick={() => (c.run(), onClose())}>
+            <li key={c.id} role="option" aria-selected={i === sel} className={i === sel ? 'sel' : ''} onMouseEnter={() => setSel(i)} onClick={() => (onClose(), c.run())}>
               {c.label}
               {c.hint && <span className="muted">{c.hint}</span>}
             </li>

@@ -89,6 +89,19 @@ describe('make_document / make_pdf / make_spreadsheet', () => {
     expect(ws.getRow(1).font?.bold).toBe(true);
   });
 
+  it('gives clashing sheet names a fresh number instead of looping forever', async () => {
+    const { ctx } = toolCtx();
+    const long = 'A'.repeat(28);
+    const sheet = (name: string) => ({ name, columns: ['x'], rows: [[1]] });
+    // The old loop kept producing the taken "AAA… 3" for the third sheet and froze.
+    const r = await tool('make_spreadsheet').run({ title: 'Clash', sheets: [sheet(long), sheet(`${long} 3`), sheet(long), sheet(long)] }, ctx);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(r.file!.path);
+    const names = wb.worksheets.map((w) => w.name);
+    expect(new Set(names.map((n) => n.toLowerCase())).size).toBe(4);
+    expect(names.every((n) => n.length <= 31)).toBe(true);
+  });
+
   it('rejects empty sections and missing sheets', async () => {
     const { ctx } = toolCtx();
     await expect(tool('make_document').run({ title: 'x', sections: [] }, ctx)).rejects.toThrow('non-empty');

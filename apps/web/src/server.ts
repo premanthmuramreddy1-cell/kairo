@@ -46,6 +46,7 @@ export function buildServer(token: string, kairo: Kairo) {
       connection: 'keep-alive',
     });
     reply.raw.write(': connected\n\n');
+    reply.raw.write(`data: ${JSON.stringify(kairo.snapshot())}\n\n`); // a refreshed page gets its runs and approvals back
     const off = kairo.onEvent((e) => reply.raw.write(`data: ${JSON.stringify(e)}\n\n`));
     const ping = setInterval(() => reply.raw.write(': ping\n\n'), 25_000);
     req.raw.on('close', () => {

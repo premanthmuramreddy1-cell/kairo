@@ -40,7 +40,9 @@ export type KairoEvent =
   | { type: 'export'; runId: string; path: string } // opens the save dialog (desktop) or a download (web)
   | { type: 'final'; runId: string; text: string }
   | { type: 'error'; runId: string; message: string }
-  | { type: 'done'; runId: string; threadId: string };
+  | { type: 'done'; runId: string; threadId: string }
+  // Sent first to every (re)connecting client: runs still going, with what they emitted so far (incl. open approvals).
+  | { type: 'snapshot'; runId: ''; runs: { runId: string; threadId: string; steps: KairoEvent[] }[] };
 
 // Events without the runId, as tools and the agent produce them.
 export type Emit = (e: DistributiveOmit<KairoEvent, 'runId'>) => void;

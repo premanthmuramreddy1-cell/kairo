@@ -91,7 +91,13 @@ export function App() {
   useEffect(
     () =>
       api.onEvent((e) => {
-        if (e.type === 'start') {
+        if (e.type === 'snapshot') {
+          // (Re)connected: the service's list of running tasks replaces whatever this page thought.
+          runThread.current = new Map(e.runs.map((r) => [r.runId, r.threadId]));
+          setLive(Object.fromEntries(e.runs.map((r) => [r.runId, { runId: r.runId, threadId: r.threadId, steps: r.steps, startedAt: Date.now() }])));
+          refreshThreads();
+          if (activeRef.current) loadThread(activeRef.current);
+        } else if (e.type === 'start') {
           runThread.current.set(e.runId, e.threadId);
           setLive((l) => ({ ...l, [e.runId]: { runId: e.runId, threadId: e.threadId, steps: [], startedAt: Date.now() } }));
           refreshThreads();

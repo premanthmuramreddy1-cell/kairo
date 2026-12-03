@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { TOOLS } from '@kairo/core';
 import { tempDir, toolCtx } from './helpers';
@@ -140,6 +140,29 @@ describe('run_code', () => {
     },
   );
 
+  it.runIf(process.platform === 'darwin')(
+    'keeps code away from personal files and the network',
+    async () => {
+      const { ctx } = toolCtx();
+      const secret = join(homedir(), `kairo-sandbox-secret-${Date.now()}.txt`);
+      writeFileSync(secret, 'zebra-77-secret');
+      try {
+        const read = await tool('run_code').run({ language: 'python', code: `print(open(${JSON.stringify(secret)}).read())` }, ctx);
+        expect(read.content).toContain('PermissionError');
+        expect(read.content).not.toContain('zebra-77-secret');
+        const net = await tool('run_code').run(
+          { language: 'python', code: 'import socket\nsocket.create_connection(("1.1.1.1", 80), timeout=3)\nprint("CONNECTED")' },
+          ctx,
+        );
+        expect(net.content).not.toContain('CONNECTED');
+        expect(net.content).toMatch(/PermissionError|Operation not permitted/);
+      } finally {
+        rmSync(secret);
+      }
+    },
+    30_000,
+  );
+
   it.runIf(!hasJdk)('says plainly when Java is not installed', async () => {
     const { ctx } = toolCtx();
     await expect(
@@ -176,6 +199,21 @@ describe('edit_code and read_code', () => {
     expect(readFileSync(join(ctx.outDir, 'Todo app', 'todo.mjs'), 'utf8')).toContain(
       'at: Date.now()',
     );
+  });
+
+  it('refuses workspace paths that a symlink points outside the workspace', async () => {
+    const { ctx } = toolCtx();
+    await tool('write_project').run(todo, ctx);
+    const outside = join(tempDir(), 'outside.txt');
+    writeFileSync(outside, 'untouched');
+    symlinkSync(outside, join(ctx.outDir, 'Todo app', 'link.txt'));
+    symlinkSync(dirname(outside), join(ctx.outDir, 'Todo app', 'linkdir'));
+    for (const path of ['Todo app/link.txt', 'Todo app/linkdir/outside.txt', 'Todo app/linkdir/new.txt']) {
+      await expect(tool('edit_code').run({ path, content: 'pwned' }, ctx)).rejects.toThrow('leads outside the workspace');
+    }
+    await expect(tool('read_code').run({ path: 'Todo app/link.txt' }, ctx)).rejects.toThrow('leads outside the workspace');
+    expect(readFileSync(outside, 'utf8')).toBe('untouched');
+    expect(existsSync(join(dirname(outside), 'new.txt'))).toBe(false);
   });
 
   it("holds changes to the user's own files for approval and writes nothing", async () => {

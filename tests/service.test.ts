@@ -54,6 +54,44 @@ describe('kairo service', () => {
     expect(thread!.messages[1].steps!.map((s) => s.type)).toContain('tool:end');
   });
 
+  it('lets only one of two simultaneous sends into a chat, and keeps both messages of the first', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const fetch = vi.fn(async () => (await gate, modelReply({ content: 'ok' })));
+    const kairo = createKairo({ dataDir: tempDir(), outRoot: tempDir(), cipher: testCipher(), fetch: fetch as any });
+    await kairo.setKey('groq', 'k');
+    release();
+    let done = until(kairo, 'done');
+    const { threadId } = await kairo.send(null, 'first');
+    await done;
+    done = until(kairo, 'done');
+    const both = await Promise.allSettled([kairo.send(threadId, 'second'), kairo.send(threadId, 'third')]);
+    expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect((both.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason.message).toContain('Still working');
+    await done;
+    const texts = (await kairo.getThread(threadId))!.messages.map((m) => m.text);
+    expect(texts).toHaveLength(4); // first, its reply, one of second/third, its reply
+  });
+
+  it('gives a reconnecting page every running task and what it showed so far', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const fetch = vi.fn(async () => (await gate, modelReply({ content: 'ok' })));
+    const kairo = createKairo({ dataDir: tempDir(), outRoot: tempDir(), cipher: testCipher(), fetch: fetch as any });
+    await kairo.setKey('groq', 'k');
+    const started = until(kairo, 'start');
+    const { threadId, runId } = await kairo.send(null, 'hello');
+    await started;
+    const snap = kairo.snapshot() as Extract<KairoEvent, { type: 'snapshot' }>;
+    expect(snap.runs).toHaveLength(1);
+    expect(snap.runs[0]).toMatchObject({ runId, threadId });
+    expect(snap.runs[0].steps[0]).toMatchObject({ type: 'start', runId });
+    const done = until(kairo, 'done');
+    release();
+    await done;
+    expect((kairo.snapshot() as any).runs).toEqual([]);
+  });
+
   it('shows one plain error when no provider works, and saves it in the thread', async () => {
     const kairo = createKairo({ dataDir: tempDir(), outRoot: tempDir(), cipher: testCipher(), fetch: vi.fn() as any });
     const err = until(kairo, 'error');

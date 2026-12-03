@@ -53,6 +53,7 @@ async function setupKairo(win) {
   handle('getProfile', () => kairo.getProfile());
   handle('setProfile', (profile) => kairo.setProfile(profile));
   handle('listApplications', () => kairo.listApplications());
+  handle('snapshot', () => kairo.snapshot());
   handle('transcribe', (audio, mime) => kairo.transcribe(new Uint8Array(audio), mime));
   app.on('before-quit', () => void kairo.close());
   kairo.onEvent((e) => !win.isDestroyed() && win.webContents.send('kairo:event', e));
