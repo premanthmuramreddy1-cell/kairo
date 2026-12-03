@@ -85,15 +85,26 @@ next.onclick=()=>{s1.style.display='none';const yes=document.querySelector('[dat
 send.onclick=send2.onclick=()=>{s2.style.display=s3.style.display='none';ok.style.display='block'};`,
   ),
   // Mimics Microsoft Forms markup: data-automation-id question items around native inputs.
+  // Mirrors Microsoft Forms' markup: choice inputs are invisible (opacity 0) under a drawn circle that
+  // takes the clicks, and the dropdown is a button that opens a popup list at the end of the page.
   '/microsoft': page(
     'Event feedback (Microsoft Forms test)',
-    `<h1>Event feedback</h1><form>
+    `<style>.choice{position:relative;display:flex;gap:8px;align-items:center;padding:4px 0}.choice input{position:absolute;left:0;top:4px;width:18px;height:18px;margin:0;opacity:0}.ring{width:18px;height:18px;border:2px solid #555;border-radius:50%;position:relative;z-index:1;box-sizing:border-box}.box{border-radius:3px}.choice input:checked+.ring{background:#036ac4}.pop{position:absolute;background:#fff;border:1px solid #888}.pop [role=option]{padding:6px 12px;cursor:pointer}</style>
+<h1>Event feedback</h1><form>
 <div data-automation-id="questionItem"><span data-automation-id="questionTitle" id="t1">1. Email address *</span><input type="text" aria-labelledby="t1" aria-required="true"></div>
-<div data-automation-id="questionItem" role="radiogroup" aria-labelledby="t2"><span data-automation-id="questionTitle" id="t2">2. How was the event?</span>
-<label><input type="radio" name="r2" value="Great"> Great</label><label><input type="radio" name="r2" value="Okay"> Okay</label><label><input type="radio" name="r2" value="Poor"> Poor</label></div>
-<div data-automation-id="questionItem"><span data-automation-id="questionTitle" id="t3">3. Comments</span><textarea aria-labelledby="t3"></textarea></div>
+<div data-automation-id="questionItem"><span data-automation-id="questionTitle" id="t2">2. How was the event?</span><div role="radiogroup" aria-labelledby="t2">
+<label class="choice"><input type="radio" name="r2" value="Great"><span class="ring"></span><span>Great</span></label><label class="choice"><input type="radio" name="r2" value="Okay"><span class="ring"></span><span>Okay</span></label><label class="choice"><input type="radio" name="r2" value="Poor"><span class="ring"></span><span>Poor</span></label></div></div>
+<div data-automation-id="questionItem"><span data-automation-id="questionTitle" id="t5">3. Which sessions did you attend?</span><div role="group" aria-labelledby="t5">
+<label class="choice"><input type="checkbox" name="c5" value="Keynote"><span class="ring box"></span><span>Keynote</span></label><label class="choice"><input type="checkbox" name="c5" value="Workshop"><span class="ring box"></span><span>Workshop</span></label><label class="choice"><input type="checkbox" name="c5" value="Panel"><span class="ring box"></span><span>Panel</span></label></div></div>
+<div data-automation-id="questionItem"><span data-automation-id="questionTitle" id="t4">4. Your department</span><div role="button" tabindex="0" aria-haspopup="listbox" aria-labelledby="t4" id="dd">Select your answer</div></div>
+<div data-automation-id="questionItem"><span data-automation-id="questionTitle" id="t3">5. Comments</span><textarea aria-labelledby="t3"></textarea></div>
 <button type="submit" data-automation-id="submitButton">Submit</button></form><p id="ok" style="display:none">Your response was submitted.</p>`,
-    `document.querySelector('form').addEventListener('submit',e=>{e.preventDefault();e.target.style.display='none';ok.style.display='block'});`,
+    `document.querySelector('form').addEventListener('submit',e=>{e.preventDefault();e.target.style.display='none';ok.style.display='block'});
+const close=()=>document.querySelector('.pop')?.remove();
+dd.onclick=()=>{close();const l=document.createElement('div');l.className='pop';l.setAttribute('role','listbox');
+for(const t of ['Computer Science','Electronics','Mechanical']){const o=document.createElement('div');o.setAttribute('role','option');o.textContent=t;o.onclick=()=>{dd.textContent=t;close()};l.append(o)}
+const r=dd.getBoundingClientRect();l.style.left=r.left+'px';l.style.top=(r.bottom+scrollY)+'px';document.body.append(l)};
+addEventListener('keydown',e=>e.key==='Escape'&&close());`,
   ),
 };
 

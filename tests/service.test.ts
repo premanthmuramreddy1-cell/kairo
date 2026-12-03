@@ -190,7 +190,7 @@ describe('kairo service: forms', () => {
     let step = 0;
     const replies = [
       modelReply({ calls: [['browser_open', { url: 'demo:microsoft' }]] }),
-      modelReply({ calls: [['browser_submit', { id: 'k3' }]] }),
+      modelReply({ calls: [['browser_submit', { id: 'k5' }]] }),
       modelReply({ content: 'Sent with your approval.' }),
     ];
     const fetch = vi.fn(async () => replies[step++]);

@@ -16,7 +16,8 @@ export interface FormField {
     | 'checkboxes'
     | 'file'
     | 'password'
-    | 'listbox';
+    | 'listbox'
+    | 'dropdown'; // a button that opens a popup list (Microsoft Forms, Fluent UI)
   label: string;
   required: boolean;
   options?: string[];
@@ -58,14 +59,22 @@ const READER = String.raw`(() => {
     const r = el.getBoundingClientRect();
     return r.width > 1 && r.height > 1;
   };
+  // Styled radios/checkboxes hide the real input (opacity 0) under a drawn circle: count them as shown
+  // when their visible label or wrapper is. Inputs inside hidden sections still fail, since those are hidden too.
+  const choiceVis = (el) => vis(el) || vis(el.closest('label')) || (!!el.id && vis(document.querySelector('label[for="' + CSS.escape(el.id) + '"]'))) || vis(el.parentElement);
   const clean = (t) => (t || '').replace(/\s+/g, ' ').trim().slice(0, 160);
   const byIds = (ids) => clean((ids || '').split(/\s+/).map((i) => document.getElementById(i)?.innerText || '').join(' '));
   const container = (el) => el.closest('[role=listitem],fieldset,.question,[data-automation-id=questionItem],[role=radiogroup],[role=group]');
   const question = (el) => {
-    const c = container(el);
-    if (!c) return '';
-    const h = c.querySelector('legend,[role=heading],[data-automation-id=questionTitle],.question-title,h2,h3,label');
-    return clean(h ? h.innerText : '');
+    const g = el.closest('[role=radiogroup],[role=group]');
+    const named = g && (byIds(g.getAttribute('aria-labelledby')) || clean(g.getAttribute('aria-label')));
+    if (named) return named;
+    // Walk outward: a choice's own <label> is its option text, not the question.
+    for (let c = container(el); c; c = c.parentElement && container(c.parentElement)) {
+      const h = [...c.querySelectorAll('legend,[role=heading],[data-automation-id=questionTitle],.question-title,h2,h3,label')].find((x) => !x.contains(el) && !x.querySelector('input'));
+      if (h) return clean(h.innerText);
+    }
+    return '';
   };
   const labelOf = (el) => {
     if (el.getAttribute('aria-labelledby')) { const t = byIds(el.getAttribute('aria-labelledby')); if (t) return t; }
@@ -90,7 +99,7 @@ const READER = String.raw`(() => {
   };
   for (const el of document.querySelectorAll('input,select,textarea')) {
     const type = (el.getAttribute('type') || el.tagName).toLowerCase();
-    if (['hidden', 'submit', 'button', 'image', 'reset'].includes(type) || !vis(el)) continue;
+    if (['hidden', 'submit', 'button', 'image', 'reset'].includes(type) || !(type === 'radio' || type === 'checkbox' ? choiceVis(el) : vis(el))) continue;
     if (type === 'radio' || (type === 'checkbox' && el.name && document.querySelectorAll('input[type=checkbox][name="' + CSS.escape(el.name) + '"]').length > 1)) {
       const key = type + ':' + el.name;
       let g = groups.get(key);
@@ -127,8 +136,15 @@ const READER = String.raw`(() => {
     const label = optLabel(el) || question(el);
     fields.push({ id: tag(el, 'k' + n++), kind: 'checkbox', label, required: false, value: el.getAttribute('aria-checked') === 'true' ? 'checked' : '' });
   }
+  // Popup dropdowns: options appear only once opened, so readForm opens each one to list them.
+  for (const el of document.querySelectorAll('[aria-haspopup=listbox]')) {
+    if (!vis(el) || el.closest('[role=listbox]')) continue;
+    const label = byIds(el.getAttribute('aria-labelledby')) || question(el) || clean(el.getAttribute('aria-label'));
+    const shown = clean(el.innerText);
+    fields.push({ id: tag(el, 'k' + n++), kind: 'dropdown', label, required: isReq(el, label), options: [], value: /^(select|choose)\b/i.test(shown) ? '' : shown });
+  }
   for (const el of document.querySelectorAll('button,input[type=submit],input[type=button],[role=button]')) {
-    if (!vis(el) || el.closest('[role=radiogroup],[role=listbox]')) continue;
+    if (!vis(el) || el.closest('[role=radiogroup],[role=listbox]') || el.getAttribute('aria-haspopup') === 'listbox') continue;
     const text = clean(el.innerText || el.value || el.getAttribute('aria-label'));
     if (!text) continue;
     buttons.push({ id: tag(el, 'k' + n++), text, type: (el.getAttribute('type') || (el.tagName === 'BUTTON' && el.form ? 'submit' : '')).toLowerCase() });
@@ -156,6 +172,12 @@ export async function readForm(page: Page): Promise<FormRead> {
   const raw = (await page.evaluate(READER)) as Omit<FormRead, 'buttons'> & {
     buttons: { id: string; text: string; type: string }[];
   };
+  for (const f of raw.fields.filter((x) => x.kind === 'dropdown')) {
+    await page.locator(`[data-kairo-id="${f.id}"]`).first().click({ timeout: 3000 }).catch(() => {});
+    const texts = await popupOptions(page).allInnerTexts().catch(() => [] as string[]);
+    f.options = texts.map((t) => t.replace(/\s+/g, ' ').trim()).filter((t) => t && !/^(select|choose)\b/i.test(t));
+    await page.keyboard.press('Escape').catch(() => {});
+  }
   return {
     ...raw,
     buttons: raw.buttons.map((b) => ({
@@ -204,12 +226,21 @@ export async function fillField(page: Page, f: FormField, value: string, files?:
     case 'select':
       await el.selectOption({ label: f.options![pickOrThrow(f, value)] });
       break;
+    case 'dropdown': {
+      const want = f.options![pickOrThrow(f, value)];
+      await el.click();
+      const exact = new RegExp(`^\\s*${want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`);
+      await popupOptions(page).filter({ hasText: exact }).first().click();
+      if (!(await el.innerText()).includes(want))
+        throw new Error(`The page did not take "${want}". Read the form again and retry.`);
+      break;
+    }
     case 'radio':
     case 'listbox': {
       const i = pickOrThrow(f, value);
       if (f.kind === 'listbox') await el.click();
       const opt = page.locator(`[data-kairo-id="${f.id}:${i}"]`).first();
-      await opt.click();
+      await choose(opt, true);
       // Record the answer only if the page really took it.
       const took = await opt
         .evaluate((o) => (o as unknown as { checked?: boolean }).checked === true || ['aria-checked', 'aria-selected'].some((a) => (o as unknown as { getAttribute(n: string): string | null }).getAttribute(a) === 'true'))
@@ -221,7 +252,7 @@ export async function fillField(page: Page, f: FormField, value: string, files?:
       const want = value.split(/\s*,\s*/).filter(Boolean);
       for (const [i, o] of f.options!.entries()) {
         const box = page.locator(`[data-kairo-id="${f.id}:${i}"]`).first();
-        await box.setChecked(want.some((w) => pick([o], w) === 0));
+        await choose(box, want.some((w) => pick([o], w) === 0));
       }
       break;
     }
@@ -245,6 +276,25 @@ export async function fillField(page: Page, f: FormField, value: string, files?:
       await el.pressSequentially(value, { delay: 12 + Math.floor(Math.random() * 25) });
   }
   await glow(page, f.id, 'done');
+}
+
+// The options of an open popup dropdown: a visible list that is not one of the form's own (tagged) lists.
+const popupOptions = (page: Page) => page.locator('[role=listbox]:not([data-kairo-id]) [role=option]:visible');
+
+// Ticks or unticks a choice the way a person can: directly, else through its label (styled controls
+// often cover the real input), else forced. Native inputs are checked afterwards.
+async function choose(box: ReturnType<Page['locator']>, on: boolean) {
+  const native = await box.evaluate((e) => (e as unknown as { tagName: string }).tagName === 'INPUT').catch(() => false);
+  if (!native) {
+    const now = await box.evaluate((e) => ['aria-checked', 'aria-selected'].some((a) => (e as unknown as { getAttribute(n: string): string | null }).getAttribute(a) === 'true'));
+    if (now !== on) await box.click();
+    return;
+  }
+  if ((await box.isChecked()) === on) return;
+  await box
+    .setChecked(on, { timeout: 600 })
+    .catch(() => box.locator('xpath=ancestor::label[1]').click({ timeout: 1500 }))
+    .catch(() => box.setChecked(on, { force: true }));
 }
 
 function pickOrThrow(f: FormField, value: string) {

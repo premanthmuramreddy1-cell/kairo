@@ -271,14 +271,37 @@ describe('form engine on the bundled portal', () => {
     expect(next).toMatch(/"Submit" \(final submit/);
   });
 
-  it('reads a Microsoft-style form through its question titles', async () => {
-    const { ctx } = await setup();
+  it('reads and fills a Microsoft-style form: hidden choice inputs and a popup dropdown', async () => {
+    const { ctx, page } = await setup();
     const r = (await tool('browser_open').run({ url: 'demo:microsoft' }, ctx)).content;
     expect(r).toContain('Microsoft Form');
     expect(r).toMatch(/\[text, required\] "1\. Email address \*" → profile:email/);
     expect(r).toMatch(/\[radio\] "2\. How was the event\?" options: Great \/ Okay \/ Poor/);
-    expect(r).toMatch(/\[textarea\] "3\. Comments"/);
-  });
+    expect(r).toMatch(/\[checkboxes\] "3\. Which sessions did you attend\?" options: Keynote \/ Workshop \/ Panel/);
+    expect(r).toMatch(/\[dropdown\] "4\. Your department" options: Computer Science \/ Electronics \/ Mechanical/);
+    expect(r).toMatch(/\[textarea\] "5\. Comments"/);
+    expect(await page.locator('.pop').count()).toBe(0); // reading the dropdown closed it again
+    const f = ids(r);
+    const out = await tool('browser_fill').run(
+      {
+        fills: [
+          { id: f['1. Email address'], from: 'profile:email' },
+          { id: f['2. How was the event?'], value: 'Okay', source: 'user' },
+          { id: f['3. Which sessions did you attend?'], value: 'Keynote, Panel', source: 'user' },
+          { id: f['4. Your department'], value: 'Electronics', source: 'user' },
+        ],
+      },
+      ctx,
+    );
+    expect(out.content).toMatch(/^Filled 4/);
+    expect(await page.isChecked('input[value=Okay]')).toBe(true);
+    expect(await page.isChecked('input[value=Keynote]')).toBe(true);
+    expect(await page.isChecked('input[value=Workshop]')).toBe(false);
+    expect(await page.isChecked('input[value=Panel]')).toBe(true);
+    expect(await page.innerText('#dd')).toBe('Electronics');
+    const again = (await tool('browser_read_form').run({}, ctx)).content;
+    expect(again).toMatch(/"4\. Your department".*\(filled\)/);
+  }, 60_000);
 
   it('resumes a half-filled form instead of reopening it from page 1', async () => {
     const { ctx, page } = await setup();
