@@ -89,10 +89,30 @@ a { color: var(--accent); }
 .chat-title { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Empty state */
-.empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); padding: var(--s-3); animation: rise 500ms var(--spring) both; }
-.greeting { font-size: var(--t-xl); font-weight: 600; margin: 0; }
-.chips { display: flex; flex-wrap: wrap; gap: var(--s-1); justify-content: center; }
-.chips button { border-radius: 999px; }
+/* Home: orb with Kairo's abilities in orbit, staggered greeting, task tiles */
+.home { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-3); padding: var(--s-3); overflow-y: auto; }
+.stage { --stage: min(300px, 70vw); --r: calc(var(--stage) * 0.46); position: relative; width: var(--stage); height: var(--stage); flex: none; animation: fade 700ms ease-out both; }
+.rings { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: var(--border); stroke-width: 1; }
+.rings circle:first-child { stroke-dasharray: 2 6; transform-origin: center; animation: orbit 90s linear infinite reverse; }
+.orbit { position: absolute; inset: 0; animation: orbit 48s linear infinite; }
+.moon { position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; margin: -20px; transform: rotate(calc(var(--i) * 360deg / var(--n))) translateY(calc(var(--r) * -1)) rotate(calc(var(--i) * -360deg / var(--n))); }
+.moon-face { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; background: var(--raised); border: 1px solid var(--border); color: var(--muted); animation: orbit 48s linear infinite reverse, pop-in 500ms var(--spring) both; animation-delay: 0s, calc(200ms + var(--i) * 90ms); }
+.moon-face svg { width: 18px; height: 18px; }
+.stage-orb { position: absolute; inset: 0; display: grid; place-items: center; }
+.greeting { font-size: var(--t-xl); font-weight: 600; margin: 0; text-align: center; }
+.word { display: inline-block; white-space: pre; animation: rise 500ms var(--spring) both; animation-delay: calc(150ms + var(--i) * 70ms); }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-1); width: min(760px, 100%); }
+.tile { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: var(--s-1); align-items: center; text-align: left; padding: var(--s-2); border-radius: var(--r-card); background: var(--surface); border: 1px solid var(--border); min-height: 44px; animation: rise 500ms var(--spring) both; animation-delay: calc(450ms + var(--i) * 80ms); transition: transform 180ms ease-out, border-color 180ms ease-out, background 180ms ease-out; }
+.tile:hover, .tile:focus-visible { transform: translateY(-3px); border-color: var(--accent); background: var(--raised); }
+.tile:active { transform: translateY(0) scale(0.98); }
+.tile-icon { grid-row: span 2; display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r-control); background: var(--raised); color: var(--accent); transition: transform 220ms var(--spring); }
+.tile:hover .tile-icon { transform: rotate(-8deg) scale(1.1); }
+.tile-label { font-weight: 600; }
+.tile-note { font-size: var(--t-sm); color: var(--muted); }
+.links { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s-1); justify-content: center; animation: fade 600ms ease-out 800ms both; }
+.link-pill { display: inline-flex; align-items: center; gap: var(--s-1); border-radius: 999px; font-size: var(--t-sm); color: var(--muted); }
+@media (max-width: 900px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .tiles { grid-template-columns: 1fr; } .home { justify-content: flex-start; gap: var(--s-2); } }
 
 /* Messages */
 .messages { flex: 1; overflow-y: auto; padding: var(--s-2) var(--s-3) 180px; display: flex; flex-direction: column; gap: var(--s-3); }
@@ -177,6 +197,8 @@ a { color: var(--accent); }
 
 @keyframes rise { from { opacity: 0; transform: translateY(12px) scale(0.98); } }
 @keyframes fade { from { opacity: 0; } }
+@keyframes orbit { to { transform: rotate(360deg); } }
+@keyframes pop-in { from { opacity: 0; transform: scale(0.4); } }
 @keyframes slide { from { opacity: 0; transform: translateX(-8px); } }
 @keyframes slidein { from { opacity: 0; transform: translateX(40px); } }
 @keyframes spin { to { transform: translateY(1px) rotate(360deg); } }

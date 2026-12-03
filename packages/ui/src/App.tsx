@@ -7,6 +7,7 @@ import { AskCard } from './components/AskCard';
 import { CommandPalette, type Command } from './components/CommandPalette';
 import { Composer } from './components/Composer';
 import { FileCard } from './components/FileCard';
+import { Home } from './components/Home';
 import { Markdown } from './components/Markdown';
 import { Orb } from './components/Orb';
 import { PreviewPane } from './components/PreviewPane';
@@ -23,12 +24,6 @@ interface Live {
   startedAt: number;
 }
 
-const CHIPS = [
-  { label: 'Make a PPT', prompt: 'Make a 6-slide PPT on photosynthesis' },
-  { label: 'Fill a form', prompt: 'Can you fill an online form for me?' },
-  { label: 'Build an app', prompt: 'Build me a simple to-do web app' },
-  { label: 'Research something', prompt: 'What are the newest free AI models for students this month? Cite sources.' },
-];
 
 export function App() {
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
@@ -260,15 +255,7 @@ export function App() {
         </header>
 
         {empty ? (
-          <section className="empty">
-            <Orb size={160} state={orbState} level={voice.level} />
-            <h1 className="greeting">Hey, what should we do?</h1>
-            <div className="chips">
-              {CHIPS.map((c) => (
-                <button key={c.label} onClick={() => send(c.prompt)}>{c.label}</button>
-              ))}
-            </div>
-          </section>
+          <Home state={orbState} level={voice.level} onSend={send} onSettings={() => setOverlay('settings')} />
         ) : (
           <section className="messages" aria-live="polite" aria-busy={running}>
             {messages.map((m, i) => <Message key={i} m={m} onSettings={() => setOverlay('settings')} cards={cards} shots={shots.current} />)}
