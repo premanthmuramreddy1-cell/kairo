@@ -6,6 +6,7 @@ const LABELS: Record<Provider, { name: string; url: string }> = {
   gemini: { name: 'Gemini', url: 'https://aistudio.google.com/apikey' },
   groq: { name: 'Groq', url: 'https://console.groq.com/keys' },
   openrouter: { name: 'OpenRouter', url: 'https://openrouter.ai/keys' },
+  nvidia: { name: 'NVIDIA', url: 'https://build.nvidia.com/settings' },
 };
 
 // Settings sheet: API keys (encrypted by the shell; the UI only sees set/unset), theme, motion.
@@ -37,7 +38,7 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
         </div>
         <h2>API keys</h2>
         <p className="muted">
-          Free keys work. Kairo tries Gemini, then Groq, then OpenRouter, and switches silently if one fails. Keys stay encrypted on this device;
+          Free keys work. Kairo tries Gemini, then Groq, OpenRouter and NVIDIA, and switches silently if one fails. Keys stay encrypted on this device;
           leave a box empty and save to remove a key.
         </p>
         {status.map(({ provider, set }) => (

@@ -78,7 +78,7 @@ export function createRouter(opts: {
       throw new AllProvidersFailed(
         problems.length
           ? `Every model provider failed (${problems.join('; ')}). Check your keys in Settings or try again in a minute.`
-          : 'No API key yet. Add a free Gemini, Groq or OpenRouter key in Settings.',
+          : 'No API key yet. Add a free Gemini, Groq, OpenRouter or NVIDIA key in Settings.',
       );
     },
   };

@@ -56,7 +56,7 @@ describe('kairo service', () => {
     const err = until(kairo, 'error');
     const done = until(kairo, 'done');
     const { threadId } = await kairo.send(null, 'hello');
-    expect(((await err) as any).message).toContain('Add a free Gemini, Groq or OpenRouter key');
+    expect(((await err) as any).message).toContain('Add a free Gemini, Groq, OpenRouter or NVIDIA key');
     await done;
     expect((await kairo.getThread(threadId))!.messages).toHaveLength(2);
   });

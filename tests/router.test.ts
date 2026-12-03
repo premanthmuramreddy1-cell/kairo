@@ -55,7 +55,17 @@ describe('router', () => {
   it('says plainly when there are no keys at all', async () => {
     await expect(
       createRouter({ getKey: async () => undefined, fetch: vi.fn() }).chat({ messages: msgs, tier: 'fast' }),
-    ).rejects.toThrow('Add a free Gemini, Groq or OpenRouter key');
+    ).rejects.toThrow('Add a free Gemini, Groq, OpenRouter or NVIDIA key');
+  });
+
+  it('reaches NVIDIA last, with its own endpoint and model', async () => {
+    const getKey = async (p: string) => (p === 'nvidia' ? 'nvapi-test' : undefined);
+    const fetch = vi.fn(async () => reply('from nvidia'));
+    const r = await createRouter({ getKey, fetch }).chat({ messages: msgs, tier: 'fast' });
+    expect(r).toMatchObject({ provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' });
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://integrate.api.nvidia.com/v1/chat/completions');
+    expect((init.headers as Record<string, string>).authorization).toBe('Bearer nvapi-test');
   });
 
   it('passes through the Limits Meter header when present', async () => {

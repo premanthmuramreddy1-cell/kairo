@@ -18,6 +18,7 @@ describe('keystore', () => {
       { provider: 'gemini', set: true },
       { provider: 'groq', set: false },
       { provider: 'openrouter', set: false },
+      { provider: 'nvidia', set: false },
     ]);
     expect(JSON.stringify(status)).not.toContain('secret');
     expect(await ks.getKey('gemini')).toBe('AIza-secret-123');
