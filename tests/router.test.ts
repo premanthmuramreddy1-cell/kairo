@@ -34,8 +34,16 @@ describe('router', () => {
         ? new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)))
         : Promise.resolve(reply('from groq')),
     );
-    const r = await createRouter({ getKey: allKeys, fetch, timeoutMs: 20 }).chat({ messages: msgs, tier: 'fast' });
-    expect(r.provider).toBe('groq');
+    let t = 0;
+    const router = createRouter({ getKey: allKeys, fetch, timeoutMs: 20, now: () => t });
+    expect((await router.chat({ messages: msgs, tier: 'fast' })).provider).toBe('groq');
+    // A hang is benched longer than an ordinary failure, so the next message doesn't wait again.
+    t = 61_000;
+    await router.chat({ messages: msgs, tier: 'fast' });
+    expect(fetch.mock.calls.filter(([u]) => String(u).includes('googleapis'))).toHaveLength(1);
+    t = 301_000;
+    await router.chat({ messages: msgs, tier: 'fast' });
+    expect(fetch.mock.calls.filter(([u]) => String(u).includes('googleapis'))).toHaveLength(2);
   });
 
   it('cools a rate-limited provider down and skips it on the next call', async () => {

@@ -1,4 +1,4 @@
-import { COOLDOWN_MS, MODELS, REQUEST_TIMEOUT_MS, PROVIDERS, type Provider, type Tier } from './config.js';
+import { COOLDOWN_MS, HANG_COOLDOWN_MS, MODELS, REQUEST_TIMEOUT_MS, PROVIDERS, type Provider, type Tier } from './config.js';
 
 // OpenAI-compatible chat message, the format Gemini, Groq and OpenRouter all accept.
 export interface ChatMessage {
@@ -73,8 +73,11 @@ export function createRouter(opts: {
           };
         } catch (e) {
           if (signal?.aborted) throw e;
-          coolingUntil[provider] = now() + COOLDOWN_MS;
-          problems.push((e as Error).message);
+          const hung = (e as Error).name === 'TimeoutError';
+          const message = hung ? `${provider} did not answer in time` : (e as Error).message;
+          coolingUntil[provider] = now() + (hung ? HANG_COOLDOWN_MS : COOLDOWN_MS);
+          console.warn(`[kairo] ${message}; trying the next provider`); // dev terminal only, never the key
+          problems.push(message);
         }
       }
       throw new AllProvidersFailed(

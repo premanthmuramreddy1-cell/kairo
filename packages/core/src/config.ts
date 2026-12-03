@@ -36,4 +36,5 @@ export const MODELS: Record<Provider, { url: string; fast: string; smart: string
 
 export const AGENT_LIMITS = { maxSteps: 24, historyMessages: 16, toolResultChars: 12_000 };
 export const COOLDOWN_MS = 60_000;
-export const REQUEST_TIMEOUT_MS = 45_000; // a provider that hangs longer than this counts as failed
+export const REQUEST_TIMEOUT_MS = 20_000; // a provider that hangs longer than this counts as failed
+export const HANG_COOLDOWN_MS = 300_000; // a hung provider tends to hang again, so bench it longer
