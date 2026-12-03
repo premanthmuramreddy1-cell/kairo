@@ -43,6 +43,10 @@ export const COOLDOWN_MS = 60_000;
 // A model that takes longer than this counts as failed; hard tasks write whole files, so they get longer.
 export const REQUEST_TIMEOUT_MS: Record<Tier, number> = { fast: 20_000, smart: 60_000 };
 export const HANG_COOLDOWN_MS = 300_000; // a hung provider tends to hang again, so bench it longer
+export const MAX_BUSY_WAIT_MS = 90_000; // all models rate-limited: wait up to this long instead of failing the task
+// Older tool results and file contents are trimmed before each request: heavy tasks otherwise resend
+// every file they wrote on every step and hit the free tiers' token-per-minute limits.
+export const CONTEXT_LIMITS = { keepRecent: 6, trimTo: 600 };
 
 // What Kairo can fill for the user. Stored encrypted on this device only.
 export const PROFILE_FIELDS = [

@@ -28,6 +28,7 @@ export type KairoEvent = (
   | { type: 'start'; runId: string; threadId: string }
   | { type: 'thinking'; runId: string }
   | { type: 'model'; runId: string; provider: Provider; model: string; remaining?: number }
+  | { type: 'busy'; runId: string; seconds: number } // every model is rate-limited; Kairo waits, then retries
   | { type: 'plan'; runId: string; steps: PlanStep[] }
   | { type: 'tool:start'; runId: string; id: string; name: string; label: string }
   | { type: 'tool:end'; runId: string; id: string; ok: boolean; summary: string }

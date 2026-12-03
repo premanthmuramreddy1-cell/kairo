@@ -23,6 +23,8 @@ export function ThoughtStream({ steps, running, startedAt, durationMs, shots }: 
   const models = steps.filter((s): s is Extract<Step, { type: 'model' }> => s.type === 'model');
   const errors = steps.filter((s): s is Extract<Step, { type: 'error' }> => s.type === 'error');
   const lastModel = models.at(-1);
+  const last = steps.at(-1);
+  const busy = running && last?.type === 'busy' ? last : undefined;
   if (!running && !tools.length && !plan && !lastModel) return null;
 
   const seconds = Math.max(1, Math.round((running ? now - (startedAt ?? now) : durationMs ?? 0) / 1000));
@@ -49,6 +51,11 @@ export function ThoughtStream({ steps, running, startedAt, durationMs, shots }: 
               </li>
             );
           })}
+          {busy && (
+            <li className="step meta" role="status">
+              The free models are busy, so Kairo is waiting {busy.seconds}s and will carry on by itself.
+            </li>
+          )}
           {running && <li className="step shimmer" aria-hidden />}
           {errors.map((e, i) => (
             <li key={`e${i}`} className="step error">{e.message}</li>

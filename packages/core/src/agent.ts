@@ -1,4 +1,4 @@
-import { AGENT_LIMITS, APP_NAME, type Tier } from './config.js';
+import { AGENT_LIMITS, APP_NAME, CONTEXT_LIMITS, type Tier } from './config.js';
 import type { Emit, FileCard } from './events.js';
 import type { ChatMessage, Router, ToolSpec } from './router.js';
 import type { Tool, ToolContext } from './tools/types.js';
@@ -83,7 +83,14 @@ export async function runAgent(opts: {
   for (let step = 0; step < AGENT_LIMITS.maxSteps; step++) {
     if (signal?.aborted) throw new Error('Stopped');
     emit({ type: 'thinking' });
-    const reply = await router.chat({ messages, tools: specs, tier, signal });
+    compactContext(messages);
+    const reply = await router.chat({
+      messages,
+      tools: specs,
+      tier,
+      signal,
+      onWait: (ms) => emit({ type: 'busy', seconds: Math.ceil(ms / 1000) }),
+    });
     emit({ type: 'model', provider: reply.provider, model: reply.model, remaining: reply.remaining });
 
     const calls = reply.message.tool_calls ?? [];
@@ -147,6 +154,27 @@ export async function runAgent(opts: {
   const text = `I stopped after ${AGENT_LIMITS.maxSteps} steps so I don't loop forever. Tell me how you'd like to continue.`;
   emit({ type: 'final', text });
   return { text, files };
+}
+
+// Trims tool results and long tool arguments (file contents) older than the last few messages. The model
+// already acted on them; resending them each step is what makes heavy tasks hit token limits.
+export function compactContext(messages: ChatMessage[]) {
+  const { keepRecent, trimTo } = CONTEXT_LIMITS;
+  const cut = (text: string) =>
+    text.length > trimTo + 100 ? `${text.slice(0, trimTo)}\n…[${text.length - trimTo} characters trimmed to save tokens; run the tool again if you need them]` : text;
+  for (const m of messages.slice(1, -keepRecent)) {
+    if (m.role === 'tool' && m.content) m.content = cut(m.content);
+    for (const call of m.tool_calls ?? []) {
+      if (call.function.arguments.length <= trimTo + 100) continue;
+      try {
+        const args = JSON.parse(call.function.arguments);
+        for (const k of Object.keys(args)) if (typeof args[k] === 'string') args[k] = cut(args[k]);
+        call.function.arguments = JSON.stringify(args);
+      } catch {
+        call.function.arguments = '{}';
+      }
+    }
+  }
 }
 
 const TRACEBACK = /Traceback \(most recent call last\)|^\s*at .+:\d+:\d+\)?$|\b\w+(Error|Exception): /m;

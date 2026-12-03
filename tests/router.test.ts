@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createRouter, type ChatMessage } from '@kairo/core';
+import { backoffMs, compactContext, createRouter, type ChatMessage } from '@kairo/core';
 
 const reply = (content: string, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content } }] }), {
@@ -35,8 +35,10 @@ describe('router', () => {
     );
     const getKey = async (p: string) => (p === 'gemini' ? 'k' : undefined);
     const router = createRouter({ getKey, fetch });
-    await expect(router.chat({ messages: msgs, tier: 'smart' })).rejects.toThrow('gemini (gemini-flash-latest) answered 503');
+    // The hard task falls back to Flash-Lite instead of failing, and Flash stays benched for chat too.
+    expect((await router.chat({ messages: msgs, tier: 'smart' })).model).toBe('gemini-flash-lite-latest');
     expect((await router.chat({ messages: msgs, tier: 'fast' })).model).toBe('gemini-flash-lite-latest');
+    expect(fetch.mock.calls.filter(([, i]) => JSON.parse(String(i!.body)).model === 'gemini-flash-latest')).toHaveLength(1);
   });
 
   it('gives up on a provider that never answers and moves on', async () => {
@@ -103,5 +105,79 @@ describe('router', () => {
     const fetch = vi.fn(async () => reply('x', { 'x-ratelimit-remaining-requests': '42' }));
     const r = await createRouter({ getKey: allKeys, fetch }).chat({ messages: msgs, tier: 'fast' });
     expect(r.remaining).toBe(42);
+  });
+});
+
+describe('heavy tasks under rate limits', () => {
+  const busy = (headers: Record<string, string>) => new Response('{"error":"rate limited"}', { status: 429, headers });
+  const isGroq = (u: unknown) => String(u).includes('groq');
+
+  it('reads how long a provider wants us to back off', () => {
+    expect(backoffMs(new Headers({ 'retry-after': '12' }))).toBe(12_000);
+    expect(backoffMs(new Headers({ 'x-ratelimit-reset-tokens': '7.66s' }))).toBe(7660);
+    expect(backoffMs(new Headers({ 'x-ratelimit-reset-requests': '2m59.5s', 'x-ratelimit-reset-tokens': '120ms' }))).toBe(179_500);
+    expect(backoffMs(new Headers())).toBeUndefined();
+  });
+
+  it('benches a rate-limited model only as long as it asks, not a flat minute', async () => {
+    let t = 0;
+    let groqBusy = true;
+    const fetch = vi.fn(async (u: string | URL | Request) => (isGroq(u) && groqBusy ? busy({ 'retry-after': '6' }) : reply('ok')));
+    const router = createRouter({ getKey: allKeys, fetch, now: () => t });
+    expect((await router.chat({ messages: msgs, tier: 'fast' })).provider).toBe('gemini');
+    groqBusy = false;
+    t = 7_000;
+    expect((await router.chat({ messages: msgs, tier: 'fast' })).provider).toBe('groq');
+  });
+
+  it('skips a model that cannot take a long request without benching it', async () => {
+    const fetch = vi.fn(async (u: string | URL | Request, init?: RequestInit) =>
+      isGroq(u) && String(init!.body).length > 100 ? new Response('request_too_large', { status: 413 }) : reply('ok'),
+    );
+    const router = createRouter({ getKey: allKeys, fetch });
+    const long: ChatMessage[] = [{ role: 'user', content: 'x'.repeat(200) }];
+    expect((await router.chat({ messages: long, tier: 'fast' })).provider).toBe('gemini');
+    expect((await router.chat({ messages: msgs, tier: 'fast' })).provider).toBe('groq');
+  });
+
+  it('waits for the first model to free up instead of failing the task', async () => {
+    let t = 0;
+    let calls = 0;
+    const fetch = vi.fn(async () => (++calls <= 2 ? busy({ 'retry-after': '10' }) : reply('done')));
+    const onWait = vi.fn();
+    const sleep = vi.fn(async (ms: number) => void (t += ms));
+    const groqOnly = async (p: string) => (p === 'groq' ? 'k' : undefined);
+    const router = createRouter({ getKey: groqOnly, fetch, now: () => t, sleep });
+    const r = await router.chat({ messages: msgs, tier: 'fast', onWait });
+    expect(r.message.content).toBe('done');
+    expect(onWait).toHaveBeenCalledWith(10_000);
+    expect(fetch).toHaveBeenCalledTimes(3); // 20b busy, 120b busy, then 20b again after the wait
+  });
+
+  it('still fails with a clear message when the wait would be too long', async () => {
+    const sleep = vi.fn(async () => {});
+    const router = createRouter({ getKey: async (p) => (p === 'groq' ? 'k' : undefined), fetch: vi.fn(async () => busy({ 'retry-after': '600' })), sleep });
+    await expect(router.chat({ messages: msgs, tier: 'fast' })).rejects.toThrow('answered 429');
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('trims old tool results and file contents but keeps recent ones whole', () => {
+    const big = 'a'.repeat(5000);
+    const messages: ChatMessage[] = [
+      { role: 'system', content: 'rules' },
+      { role: 'user', content: 'build an app' },
+      { role: 'assistant', content: null, tool_calls: [{ id: '1', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: 'app.js', content: big }) } }] },
+      { role: 'tool', tool_call_id: '1', content: big },
+      ...Array.from({ length: 6 }, (_, i): ChatMessage => ({ role: 'tool', tool_call_id: `r${i}`, content: big })),
+    ];
+    const before = JSON.stringify(messages).length;
+    compactContext(messages);
+    const args = JSON.parse(messages[2].tool_calls![0].function.arguments);
+    expect(args.path).toBe('app.js');
+    expect(args.content).toContain('characters trimmed');
+    expect(messages[3].content!.length).toBeLessThan(800);
+    expect(messages.slice(-6).every((m) => m.content === big)).toBe(true);
+    expect(messages[0].content).toBe('rules');
+    expect(JSON.stringify(messages).length).toBeLessThan(before * 0.85);
   });
 });
