@@ -38,7 +38,7 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
         </div>
         <h2>API keys</h2>
         <p className="muted">
-          Free keys work. Kairo tries Gemini, then Groq, OpenRouter and NVIDIA, and switches silently if one fails. Keys stay encrypted on this device;
+          Free keys work. Kairo answers chat with the quickest model and harder tasks with the strongest one you have a key for, and switches silently if one fails. Keys stay encrypted on this device;
           leave a box empty and save to remove a key.
         </p>
         {status.map(({ provider, set }) => (

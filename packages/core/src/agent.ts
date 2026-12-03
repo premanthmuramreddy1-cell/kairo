@@ -4,9 +4,9 @@ import type { ChatMessage, Router, ToolSpec } from './router.js';
 import type { Tool, ToolContext } from './tools/types.js';
 
 const SMART_WORDS =
-  /\b(ppt|pptx|slides?|presentation|deck|docx?|word|report|pdf|spreadsheet|excel|xlsx|tracker|plan|research|code|essay|notes|assignment)\b/i;
+  /\b(ppt|pptx|slides?|presentation|deck|docx?|word|report|pdf|spreadsheet|excel|xlsx|tracker|plan|research|code|essay|notes|assignment|build|app|website|form|analy[sz]e|compare|debug|solve|math|prove)\b/i;
 
-// Cheaper model for chat, smarter one for files, plans and long requests.
+// Quick model for chat; the strongest one for files, building, analysis, maths and long requests.
 export function pickTier(request: string): Tier {
   return request.length > 240 || SMART_WORDS.test(request) ? 'smart' : 'fast';
 }

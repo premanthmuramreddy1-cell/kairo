@@ -76,6 +76,10 @@ describe('agent loop', () => {
 
   it('picks the smart tier for files and long asks', () => {
     expect(pickTier('hey')).toBe('fast');
+    expect(pickTier('how are you doing today?')).toBe('fast');
     expect(pickTier('Make a 6-slide PPT on photosynthesis')).toBe('smart');
+    expect(pickTier('Build an app')).toBe('smart');
+    expect(pickTier('Fill a form')).toBe('smart');
+    expect(pickTier('analyse this data and compare the two options')).toBe('smart');
   });
 });

@@ -1,4 +1,4 @@
-import { COOLDOWN_MS, HANG_COOLDOWN_MS, MODELS, REQUEST_TIMEOUT_MS, PROVIDERS, type Provider, type Tier } from './config.js';
+import { COOLDOWN_MS, ENDPOINTS, HANG_COOLDOWN_MS, REQUEST_TIMEOUT_MS, ROUTES, type Provider, type Tier } from './config.js';
 
 // OpenAI-compatible chat message, the format Gemini, Groq and OpenRouter all accept.
 export interface ChatMessage {
@@ -28,7 +28,7 @@ export interface Router {
 
 export class AllProvidersFailed extends Error {}
 
-// Tries providers in order; any failure (bad key, 429, 5xx, bad reply) cools that one down silently.
+// Tries the tier's models in order; any failure (bad key, 429, 5xx, bad reply) cools that model down silently.
 export function createRouter(opts: {
   getKey: (p: Provider) => Promise<string | undefined>;
   fetch?: typeof fetch;
@@ -37,32 +37,32 @@ export function createRouter(opts: {
 }): Router {
   const doFetch = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now;
-  const coolingUntil: Partial<Record<Provider, number>> = {};
+  const coolingUntil: Record<string, number> = {}; // per provider+model: one busy model doesn't bench its siblings
 
   return {
     async chat({ messages, tools, tier, signal }) {
       const problems: string[] = [];
-      for (const provider of PROVIDERS) {
+      for (const { provider, model } of ROUTES[tier]) {
         const key = await opts.getKey(provider);
         if (!key) continue;
-        if ((coolingUntil[provider] ?? 0) > now()) {
-          problems.push(`${provider} is cooling down`);
+        const id = `${provider} (${model})`;
+        if ((coolingUntil[id] ?? 0) > now()) {
+          problems.push(`${id} is cooling down`);
           continue;
         }
-        const { url, [tier]: model } = MODELS[provider];
         try {
-          const res = await doFetch(url, {
+          const res = await doFetch(ENDPOINTS[provider], {
             method: 'POST',
             // Stop still aborts at once; a silent provider is dropped after the timeout.
-            signal: AbortSignal.any([AbortSignal.timeout(opts.timeoutMs ?? REQUEST_TIMEOUT_MS), ...(signal ? [signal] : [])]),
+            signal: AbortSignal.any([AbortSignal.timeout(opts.timeoutMs ?? REQUEST_TIMEOUT_MS[tier]), ...(signal ? [signal] : [])]),
             headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
             body: JSON.stringify({ model, messages, ...(tools?.length ? { tools } : {}) }),
           });
-          if (!res.ok) throw new Error(`${provider} answered ${res.status}`);
+          if (!res.ok) throw new Error(`${id} answered ${res.status}`);
           const data = await res.json();
           const message = data?.choices?.[0]?.message as ChatMessage | undefined;
           if (!message || (!message.content && !message.tool_calls?.length)) {
-            throw new Error(`${provider} sent an empty reply`);
+            throw new Error(`${id} sent an empty reply`);
           }
           const left = Number(res.headers.get('x-ratelimit-remaining-requests'));
           return {
@@ -74,9 +74,9 @@ export function createRouter(opts: {
         } catch (e) {
           if (signal?.aborted) throw e;
           const hung = (e as Error).name === 'TimeoutError';
-          const message = hung ? `${provider} did not answer in time` : (e as Error).message;
-          coolingUntil[provider] = now() + (hung ? HANG_COOLDOWN_MS : COOLDOWN_MS);
-          console.warn(`[kairo] ${message}; trying the next provider`); // dev terminal only, never the key
+          const message = hung ? `${id} did not answer in time` : (e as Error).message;
+          coolingUntil[id] = now() + (hung ? HANG_COOLDOWN_MS : COOLDOWN_MS);
+          console.warn(`[kairo] ${message}; trying the next model`); // dev terminal only, never the key
           problems.push(message);
         }
       }

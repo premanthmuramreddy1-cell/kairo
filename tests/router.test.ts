@@ -10,54 +10,66 @@ const msgs: ChatMessage[] = [{ role: 'user', content: 'hi' }];
 const allKeys = async () => 'k';
 
 describe('router', () => {
-  it('uses the first provider when it works and reports the model', async () => {
+  it('sends chat to the quickest model and reports it', async () => {
     const fetch = vi.fn(async () => reply('hello'));
     const r = await createRouter({ getKey: allKeys, fetch }).chat({ messages: msgs, tier: 'fast' });
-    expect(r.provider).toBe('gemini');
+    expect(r).toMatchObject({ provider: 'groq', model: 'openai/gpt-oss-20b' });
     expect(r.message.content).toBe('hello');
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back to Groq silently when the Gemini key is revoked (401)', async () => {
+  it('sends hard tasks to the strongest model, and falls back silently when its key is revoked (401)', async () => {
+    const ok = await createRouter({ getKey: allKeys, fetch: vi.fn(async () => reply('x')) }).chat({ messages: msgs, tier: 'smart' });
+    expect(ok).toMatchObject({ provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b' });
     const fetch = vi.fn(async (url: string | URL | Request) =>
-      String(url).includes('googleapis') ? new Response('{}', { status: 401 }) : reply('from groq'),
+      String(url).includes('nvidia.com') ? new Response('{}', { status: 401 }) : reply('from groq'),
     );
     const r = await createRouter({ getKey: allKeys, fetch }).chat({ messages: msgs, tier: 'smart' });
-    expect(r.provider).toBe('groq');
-    expect(r.model).toBe('openai/gpt-oss-120b');
+    expect(r).toMatchObject({ provider: 'groq', model: 'openai/gpt-oss-120b' });
+  });
+
+  it('benches only the busy model, not the rest of its provider', async () => {
+    // Gemini Flash is overloaded but Flash-Lite is fine: a hard task's failure must not block chat on Gemini.
+    const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) =>
+      JSON.parse(String(init!.body)).model === 'gemini-flash-latest' ? new Response('{}', { status: 503 }) : reply('ok'),
+    );
+    const getKey = async (p: string) => (p === 'gemini' ? 'k' : undefined);
+    const router = createRouter({ getKey, fetch });
+    await expect(router.chat({ messages: msgs, tier: 'smart' })).rejects.toThrow('gemini (gemini-flash-latest) answered 503');
+    expect((await router.chat({ messages: msgs, tier: 'fast' })).model).toBe('gemini-flash-lite-latest');
   });
 
   it('gives up on a provider that never answers and moves on', async () => {
-    // Gemini hangs until aborted; the router must not wait for it forever.
+    // Groq hangs until aborted; the router must not wait for it forever.
     const fetch = vi.fn((url: string | URL | Request, init?: RequestInit) =>
-      String(url).includes('googleapis')
+      String(url).includes('groq')
         ? new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)))
-        : Promise.resolve(reply('from groq')),
+        : Promise.resolve(reply('from gemini')),
     );
     let t = 0;
     const router = createRouter({ getKey: allKeys, fetch, timeoutMs: 20, now: () => t });
-    expect((await router.chat({ messages: msgs, tier: 'fast' })).provider).toBe('groq');
+    expect((await router.chat({ messages: msgs, tier: 'fast' })).provider).toBe('gemini');
     // A hang is benched longer than an ordinary failure, so the next message doesn't wait again.
     t = 61_000;
     await router.chat({ messages: msgs, tier: 'fast' });
-    expect(fetch.mock.calls.filter(([u]) => String(u).includes('googleapis'))).toHaveLength(1);
+    expect(fetch.mock.calls.filter(([u]) => String(u).includes('groq'))).toHaveLength(1);
     t = 301_000;
     await router.chat({ messages: msgs, tier: 'fast' });
-    expect(fetch.mock.calls.filter(([u]) => String(u).includes('googleapis'))).toHaveLength(2);
+    expect(fetch.mock.calls.filter(([u]) => String(u).includes('groq'))).toHaveLength(2);
   });
 
   it('cools a rate-limited provider down and skips it on the next call', async () => {
     let t = 0;
     const fetch = vi.fn(async (url: string | URL | Request) =>
-      String(url).includes('googleapis') ? new Response('{}', { status: 429 }) : reply('ok'),
+      String(url).includes('groq') ? new Response('{}', { status: 429 }) : reply('ok'),
     );
     const router = createRouter({ getKey: allKeys, fetch, now: () => t });
     await router.chat({ messages: msgs, tier: 'fast' });
     await router.chat({ messages: msgs, tier: 'fast' });
-    expect(fetch.mock.calls.filter(([u]) => String(u).includes('googleapis'))).toHaveLength(1);
-    t = 61_000; // cooldown over: Gemini gets tried again
+    expect(fetch.mock.calls.filter(([u]) => String(u).includes('groq'))).toHaveLength(1);
+    t = 61_000; // cooldown over: Groq gets tried again
     await router.chat({ messages: msgs, tier: 'fast' });
-    expect(fetch.mock.calls.filter(([u]) => String(u).includes('googleapis'))).toHaveLength(2);
+    expect(fetch.mock.calls.filter(([u]) => String(u).includes('groq'))).toHaveLength(2);
   });
 
   it('skips providers without a key and treats empty replies and network errors as failures', async () => {

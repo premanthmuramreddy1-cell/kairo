@@ -1,40 +1,45 @@
 // Rename the product here and nowhere else.
 export const APP_NAME = 'Kairo';
 
-// Model providers Kairo can hold a key for, in fallback order.
+// Model providers Kairo can hold a key for.
 export const PROVIDERS = ['gemini', 'groq', 'openrouter', 'nvidia'] as const;
 export type Provider = (typeof PROVIDERS)[number];
 export type Tier = 'fast' | 'smart';
 
-// All model names live here so they can change without code changes.
-// Checked Dec 2026: Groq retired Llama (Aug 2026) for gpt-oss; Gemini exposes -latest aliases.
-// Free-tier lists move often: re-check before each beta release.
-export const MODELS: Record<Provider, { url: string; fast: string; smart: string }> = {
-  gemini: {
-    url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-    fast: 'gemini-flash-latest',
-    smart: 'gemini-flash-latest',
-  },
-  groq: {
-    url: 'https://api.groq.com/openai/v1/chat/completions',
-    fast: 'openai/gpt-oss-20b',
-    smart: 'openai/gpt-oss-120b',
-  },
-  openrouter: {
-    url: 'https://openrouter.ai/api/v1/chat/completions',
-    // OpenRouter dropped the free gpt-oss slugs (Dec 2026); these free ones answered tool calls live.
-    fast: 'nvidia/nemotron-3.5-super-vl:free',
-    smart: 'nvidia/nemotron-3-ultra-550b-a55b:free',
-  },
-  // From NVIDIA's public /v1/models list, Dec 2026; both models answered tool calls in a live check.
-  nvidia: {
-    url: 'https://integrate.api.nvidia.com/v1/chat/completions',
-    fast: 'nvidia/nemotron-3.5-lightning-30b-a3b',
-    smart: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
-  },
+export const ENDPOINTS: Record<Provider, string> = {
+  gemini: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+  groq: 'https://api.groq.com/openai/v1/chat/completions',
+  openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+  nvidia: 'https://integrate.api.nvidia.com/v1/chat/completions',
+};
+
+export interface Route {
+  provider: Provider;
+  model: string;
+}
+
+// Each tier tries its own models in order: chat wants the quickest answer, hard tasks the strongest model.
+// All model names live here. Live-checked Dec 2026 (latency, tool calls) with free keys; free-tier lists
+// move often, so re-check before each release. Left out: Gemini Pro (no free quota), Kimi K3.1 Pro
+// (NVIDIA queue full), Mistral Large 4 (18s tool calls), GLM 5.3 Flash (hangs).
+export const ROUTES: Record<Tier, Route[]> = {
+  fast: [
+    { provider: 'groq', model: 'openai/gpt-oss-20b' }, // ~0.4s
+    { provider: 'gemini', model: 'gemini-flash-lite-latest' }, // ~1s, stays up when Flash is overloaded
+    { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
+    { provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free' },
+  ],
+  smart: [
+    { provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b' }, // largest free model with tool calls
+    { provider: 'groq', model: 'openai/gpt-oss-120b' },
+    { provider: 'gemini', model: 'gemini-flash-latest' },
+    { provider: 'openrouter', model: 'nvidia/nemotron-3-ultra-550b-a55b:free' },
+    { provider: 'nvidia', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
+  ],
 };
 
 export const AGENT_LIMITS = { maxSteps: 24, historyMessages: 16, toolResultChars: 12_000 };
 export const COOLDOWN_MS = 60_000;
-export const REQUEST_TIMEOUT_MS = 20_000; // a provider that hangs longer than this counts as failed
+// A model that takes longer than this counts as failed; hard tasks write whole files, so they get longer.
+export const REQUEST_TIMEOUT_MS: Record<Tier, number> = { fast: 20_000, smart: 60_000 };
 export const HANG_COOLDOWN_MS = 300_000; // a hung provider tends to hang again, so bench it longer
