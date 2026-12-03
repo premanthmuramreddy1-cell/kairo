@@ -35,9 +35,14 @@ export function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   }, [text]);
 
+  // Switching chats unmounts the composer: a key still down must not keep recording.
+  useEffect(() => () => voice.cancelTalk(), [voice.cancelTalk]);
+
   // Hold Space to talk when not typing (or when the message box is empty).
   const textRef = useRef(text);
   textRef.current = text;
+  // Set only when Space starts an attempt, so a stray Space keyup cannot end a pointer-started hold.
+  const spaceHeld = useRef(false);
   useEffect(() => {
     const ok = (e: KeyboardEvent) =>
       e.code === 'Space' &&
@@ -48,13 +53,25 @@ export function Composer({
     const down = (e: KeyboardEvent) => {
       if (!ok(e)) return;
       e.preventDefault();
-      if (!e.repeat) voice.startTalk();
+      if (e.repeat) return;
+      spaceHeld.current = voice.startTalk();
     };
-    const up = (e: KeyboardEvent) =>
-      e.code === 'Space' && voice.listening && (e.preventDefault(), void voice.endTalk(true));
+    const up = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || !spaceHeld.current) return;
+      e.preventDefault();
+      spaceHeld.current = false;
+      void voice.endTalk(true);
+    };
+    // Window blur means the Space keyup may never arrive: forget the hold.
+    const lost = () => (spaceHeld.current = false);
     addEventListener('keydown', down);
     addEventListener('keyup', up);
-    return () => (removeEventListener('keydown', down), removeEventListener('keyup', up));
+    addEventListener('blur', lost);
+    return () => (
+      removeEventListener('keydown', down),
+      removeEventListener('keyup', up),
+      removeEventListener('blur', lost)
+    );
   }, [voice]);
 
   const send = async () => {

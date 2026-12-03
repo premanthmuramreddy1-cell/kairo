@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createKairo, createRadar, TOOLS, type RadarAlert } from '@kairo/core';
 import { buildServer } from '../apps/web/src/server.ts';
 import { tempDir, testCipher, toolCtx } from './helpers';
@@ -17,7 +17,13 @@ function setup(pages: string[][] = []) {
     page(pages[Math.min(fetched++, pages.length - 1)] ?? [])) as unknown as typeof globalThis.fetch;
   const file = join(tempDir(), 'radar.enc');
   const cipher = testCipher();
-  const radar = createRadar({ file, cipher, fetch, alert: (a) => alerts.push(a), now: () => t });
+  const radar = createRadar({
+    file,
+    cipher,
+    fetch,
+    alert: (a) => (alerts.push(a), true),
+    now: () => t,
+  });
   return {
     radar,
     alerts,
@@ -46,15 +52,160 @@ describe('Deadline Radar', () => {
     expect((await radar.list()).reminders).toEqual([]);
   });
 
+  it('keeps a due reminder pending until an alert is actually delivered', async () => {
+    const { radar, file, cipher, advance, now } = setup();
+    await radar.addReminder('Renew library card', now() + MIN);
+    advance(2 * MIN);
+    const offline: RadarAlert[] = [];
+    const closed = createRadar({
+      file,
+      cipher,
+      alert: (a) => {
+        offline.push(a);
+        return false; // no UI listening yet
+      },
+      now,
+    });
+    await closed.tick();
+    expect(offline).toHaveLength(1);
+    expect((await closed.list()).reminders.map((r) => r.text)).toEqual(['Renew library card']);
+    const online: RadarAlert[] = [];
+    const reopened = createRadar({
+      file,
+      cipher,
+      alert: (a) => {
+        online.push(a);
+        return true; // a listener received it
+      },
+      now,
+    });
+    await reopened.tick();
+    expect(online.map((a) => a.body)).toEqual(['Renew library card']);
+    expect((await reopened.list()).reminders).toEqual([]);
+  });
+
   it('fires reminders that came due while Kairo was closed', async () => {
     const { radar, alerts, file, cipher, advance, now } = setup();
     await radar.addReminder('Pay hostel fee', now() + MIN);
     advance(3 * 60 * MIN);
-    const reopened = createRadar({ file, cipher, alert: (a) => alerts.push(a), now });
+    const reopened = createRadar({ file, cipher, alert: (a) => (alerts.push(a), true), now });
     await reopened.tick();
     expect(alerts.map((a) => a.body)).toEqual(['Pay hostel fee']);
   });
 
+  it('keeps a reminder when the alert has no listener (service wiring returns false)', async () => {
+    const { file, cipher, advance, now } = setup();
+    const noListeners = createRadar({ file, cipher, alert: () => false, now });
+    await noListeners.addReminder('Pay hostel fee', now() + MIN);
+    advance(2 * MIN);
+    await noListeners.tick();
+    expect((await noListeners.list()).reminders).toHaveLength(1);
+    const listening: RadarAlert[] = [];
+    const ui = createRadar({ file, cipher, alert: (a) => (listening.push(a), true), now });
+    await ui.tick();
+    await ui.tick();
+    expect(listening.map((a) => a.body)).toEqual(['Pay hostel fee']); // once
+    expect((await ui.list()).reminders).toEqual([]);
+  });
+
+  it('a throwing alert neither drops nor duplicates the other due reminders', async () => {
+    const { file, cipher, advance, now } = setup();
+    const writer = createRadar({ file, cipher, alert: () => false, now });
+    await writer.addReminder('First', now() + MIN);
+    await writer.addReminder('Second', now() + MIN);
+    advance(2 * MIN);
+    const seen: string[] = [];
+    const flaky = createRadar({
+      file,
+      cipher,
+      alert: (a) => {
+        if (a.body === 'First') throw new Error('listener broke');
+        seen.push(a.body);
+        return true;
+      },
+      now,
+    });
+    await flaky.tick();
+    expect(seen).toEqual(['Second']);
+    expect((await flaky.list()).reminders.map((r) => r.text)).toEqual(['First']);
+    await flaky.tick();
+    expect(seen).toEqual(['Second']); // Second was removed, not re-delivered
+  });
+
+  it('a page change found while no UI is open still alerts later', async () => {
+    const before = ['JEE Main 2027'];
+    const after = [...before, 'Admit cards released for Session 1'];
+    const { file, cipher, advance, now } = setup([before, before, after]);
+    const first = createRadar({
+      file,
+      cipher,
+      fetch: (async () => page(before)) as unknown as typeof globalThis.fetch,
+      alert: () => false,
+      now,
+    });
+    await first.addWatch('https://jeemain.nta.ac.in/notices', 'JEE notices', 15);
+    advance(15 * MIN);
+    const changed = (async () => page(after)) as unknown as typeof globalThis.fetch;
+    const missed = createRadar({ file, cipher, fetch: changed, alert: () => false, now });
+    await missed.tick();
+    const online: RadarAlert[] = [];
+    const ui = createRadar({
+      file,
+      cipher,
+      fetch: changed,
+      alert: (a) => (online.push(a), true),
+      now,
+    });
+    advance(15 * MIN);
+    await ui.tick();
+    expect(online.map((a) => a.body)).toEqual(['New: Admit cards released for Session 1']);
+    await ui.tick();
+    expect(online).toHaveLength(1); // delivered once
+  });
+
+  it('an undelivered watch alert waits and goes out on the next tick without fetching again', async () => {
+    const before = ['JEE Main 2027'];
+    const after = [...before, 'Admit cards released for Session 1'];
+    const { file, cipher, advance, now } = setup();
+    let calls = 0;
+    const fetch = (async () =>
+      page(++calls === 1 ? before : after)) as unknown as typeof globalThis.fetch;
+    const quiet = createRadar({ file, cipher, fetch, alert: () => false, now });
+    await quiet.addWatch('https://jeemain.nta.ac.in/notices', 'JEE notices', 15);
+    advance(15 * MIN);
+    await quiet.tick(); // the change is found, nobody hears it
+    expect(calls).toBe(2);
+    const online: RadarAlert[] = [];
+    const ui = createRadar({ file, cipher, fetch, alert: (a) => (online.push(a), true), now });
+    await ui.tick();
+    expect(calls).toBe(2); // delivered from the saved alert, no refetch
+    expect(online.map((a) => a.body)).toEqual(['New: Admit cards released for Session 1']);
+    await ui.tick();
+    expect(online).toHaveLength(1);
+  });
+  it('a watch removed while its page is loading never alerts', async () => {
+    const before = ['JEE Main 2027'];
+    const { file, cipher, advance, now } = setup();
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const fetch = (async () => {
+      if (++calls === 1) return page(before);
+      await gate;
+      return page([...before, 'New thing on the page']);
+    }) as unknown as typeof globalThis.fetch;
+    const alerts: RadarAlert[] = [];
+    const radar = createRadar({ file, cipher, fetch, alert: (a) => (alerts.push(a), true), now });
+    const w = await radar.addWatch('https://jeemain.nta.ac.in/notices', 'JEE notices', 15);
+    advance(15 * MIN);
+    const inFlight = radar.tick();
+    await vi.waitFor(() => expect(calls).toBe(2));
+    await radar.remove(w.id);
+    release();
+    await inFlight;
+    expect(alerts).toEqual([]);
+    expect((await radar.list()).watches).toEqual([]);
+  });
   it('refuses reminders in the past or without a time, in plain words', async () => {
     const { radar, now } = setup();
     await expect(radar.addReminder('x', now() - MIN)).rejects.toThrow('already passed');

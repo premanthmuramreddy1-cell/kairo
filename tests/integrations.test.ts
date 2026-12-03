@@ -383,19 +383,140 @@ describe('one-click connect', () => {
   it('connects GitHub with a device code, waiting through pending and slow_down', async () => {
     vi.useFakeTimers();
     try {
-      const answers = [{ error: 'authorization_pending' }, { error: 'slow_down' }, { access_token: 'gho_device_token' }];
+      const answers = [
+        { error: 'authorization_pending' },
+        { error: 'slow_down' },
+        { access_token: 'gho_device_token' },
+      ];
       const apis = fakeApis({
         'POST https://github.com/login/device/code': () =>
-          json({ device_code: 'dc-1', user_code: 'WDJB-MJHT', verification_uri: 'https://github.com/login/device', interval: 5, expires_in: 900 }),
+          json({
+            device_code: 'dc-1',
+            user_code: 'WDJB-MJHT',
+            verification_uri: 'https://github.com/login/device',
+            interval: 5,
+            expires_in: 900,
+          }),
         'POST https://github.com/login/oauth/access_token': () => json(answers.shift()),
         'GET https://api.github.com/user': () => json({ login: 'asha' }),
       });
       const gh = make({ githubClientId: 'Iv1.kairo' }, apis.fetch);
-      expect(await gh.githubDeviceStart()).toEqual({ code: 'WDJB-MJHT', url: 'https://github.com/login/device' });
+      expect(await gh.githubDeviceStart()).toEqual({
+        code: 'WDJB-MJHT',
+        url: 'https://github.com/login/device',
+      });
       await vi.advanceTimersByTimeAsync(5000 + 5000 + 10000); // pending, then slow_down adds 5 s
       expect(await gh.status()).toMatchObject({ github: { connected: true, login: 'asha' } });
-      expect(apis.calls.find((c) => c.url.endsWith('/device/code'))?.body).toEqual({ client_id: 'Iv1.kairo', scope: 'repo' });
+      expect(apis.calls.find((c) => c.url.endsWith('/device/code'))?.body).toEqual({
+        client_id: 'Iv1.kairo',
+        scope: 'repo',
+      });
       expect(await gh.githubLogin()).toBe('asha');
+      gh.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a retried device sign-in alive when the first attempt ends', async () => {
+    vi.useFakeTimers();
+    try {
+      const apis = fakeApis({
+        'POST https://github.com/login/device/code': () =>
+          json({ device_code: 'dc-2', user_code: 'RETRY-CODE', interval: 5, expires_in: 900 }),
+        'POST https://github.com/login/oauth/access_token': () =>
+          json({ access_token: 'gho_second' }),
+        'GET https://api.github.com/user': () => json({ login: 'asha' }),
+      });
+      const gh = make({ githubClientId: 'Iv1.kairo' }, apis.fetch);
+      await gh.githubDeviceStart(); // first attempt
+      await gh.githubDeviceStart(); // retry cancels the first attempt
+      await vi.advanceTimersByTimeAsync(15000); // first poll ends; second must still finish
+      expect(await gh.status()).toMatchObject({ github: { connected: true, login: 'asha' } });
+      gh.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never saves a token that arrives after its sign-in attempt was cancelled', async () => {
+    vi.useFakeTimers();
+    try {
+      let lateToken!: (r: Response) => void;
+      const apis = fakeApis({
+        'POST https://github.com/login/device/code': () =>
+          json({ device_code: 'dc-3', user_code: 'LATE-CODE', interval: 5, expires_in: 900 }),
+        // The first attempt's token request hangs until the test releases it.
+        'POST https://github.com/login/oauth/access_token': () =>
+          new Promise<Response>((r) => (lateToken = r)),
+        'GET https://api.github.com/user': () => json({ login: 'stale' }),
+      });
+      const gh = make({ githubClientId: 'Iv1.kairo' }, apis.fetch);
+      await gh.githubDeviceStart(); // first attempt
+      await vi.advanceTimersByTimeAsync(5000); // its token request is now in flight
+      await gh.githubDeviceStart(); // second attempt cancels the first
+      lateToken(json({ access_token: 'gho_stale' })); // first attempt's late answer
+      await vi.advanceTimersByTimeAsync(60_000); // flushes its continuation; any save would show here
+      expect((await gh.status()).github.connected).toBe(false);
+      // One token request from the cancelled attempt, one from the live second attempt (its own poll).
+      expect(apis.calls.filter((c) => c.url.endsWith('/access_token'))).toHaveLength(2);
+      expect(apis.calls.some((c) => c.url.endsWith('/user'))).toBe(false);
+      gh.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('close() during the device code request stops sign-in before any polling', async () => {
+    vi.useFakeTimers();
+    try {
+      let codeReply!: (r: Response) => void;
+      const apis = fakeApis({
+        'POST https://github.com/login/device/code': () =>
+          new Promise<Response>((r) => (codeReply = r)),
+        'POST https://github.com/login/oauth/access_token': () =>
+          json({ access_token: 'gho_never' }),
+        'GET https://api.github.com/user': () => json({ login: 'asha' }),
+      });
+      const gh = make({ githubClientId: 'Iv1.kairo' }, apis.fetch);
+      const start = gh.githubDeviceStart().catch((e: Error) => e);
+      gh.close(); // user cancels while the code request is in flight
+      codeReply(json({ device_code: 'dc-4', user_code: 'CLOSED', interval: 5, expires_in: 900 }));
+      const err = await start;
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toContain('cancelled');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(apis.calls.some((c) => c.url.endsWith('/access_token'))).toBe(false);
+      expect((await gh.status()).github.connected).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('two starts before the first code response: only the second one polls', async () => {
+    vi.useFakeTimers();
+    try {
+      const codeReplies: ((r: Response) => void)[] = [];
+      const apis = fakeApis({
+        'POST https://github.com/login/device/code': () =>
+          new Promise<Response>((r) => codeReplies.push(r)),
+        'POST https://github.com/login/oauth/access_token': () => json({ access_token: 'gho_new' }),
+        'GET https://api.github.com/user': () => json({ login: 'asha' }),
+      });
+      const gh = make({ githubClientId: 'Iv1.kairo' }, apis.fetch);
+      const first = gh.githubDeviceStart().catch((e: Error) => e);
+      const second = gh.githubDeviceStart();
+      const code = (device_code: string, user_code: string) =>
+        json({ device_code, user_code, interval: 5, expires_in: 900 });
+      codeReplies[0](code('dc-old', 'OLD-CODE'));
+      codeReplies[1](code('dc-new', 'NEW-CODE'));
+      expect(((await first) as Error).message).toContain('cancelled');
+      expect((await second).code).toBe('NEW-CODE');
+      await vi.advanceTimersByTimeAsync(5000);
+      const tokenCalls = apis.calls.filter((c) => c.url.endsWith('/access_token'));
+      expect(tokenCalls.length).toBeGreaterThan(0);
+      expect(tokenCalls.every((c) => c.body.device_code === 'dc-new')).toBe(true);
+      expect(await gh.status()).toMatchObject({ github: { connected: true, login: 'asha' } });
       gh.close();
     } finally {
       vi.useRealTimers();

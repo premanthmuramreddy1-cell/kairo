@@ -7,6 +7,223 @@ import { tempDir, testCipher } from './helpers';
 const audio = new Uint8Array([1, 2, 3, 4]);
 const withKey = { getKey: async () => 'groq-key' };
 
+// voice.ts reads window at import time (api.ts), so give node a stub before loading it.
+(globalThis as { window?: unknown }).window ??= {};
+// api.ts also calls webToken() at import time, which reads location, sessionStorage and history.
+const g = globalThis as Record<string, unknown>;
+g.location ??= { hash: '', pathname: '/' };
+g.history ??= { replaceState() {} };
+g.sessionStorage ??= { getItem: () => null, setItem() {} };
+const { acquireMic, createPressMachine, startCapture } =
+  await import('../packages/ui/src/voice.ts');
+
+describe('voice: push-to-talk release during mic permission', () => {
+  const fakeStream = () => {
+    let stopped = 0;
+    const track = { stop: () => stopped++ };
+    return {
+      stream: { getTracks: () => [track] } as unknown as MediaStream,
+      stopped: () => stopped,
+    };
+  };
+
+  it('drops the stream when the key was let go while permission was pending', async () => {
+    const m = createPressMachine();
+    m.press();
+    const { stream, stopped } = fakeStream();
+    const pending = acquireMic(
+      () => m.held.current,
+      () => Promise.resolve(stream),
+    );
+    m.letGo(); // released before the prompt was answered
+    expect(await pending).toBeNull();
+    expect(stopped()).toBe(1);
+  });
+
+  it('keeps the stream when the key is still held once permission arrives', async () => {
+    const m = createPressMachine();
+    m.press();
+    const { stream, stopped } = fakeStream();
+    expect(
+      await acquireMic(
+        () => m.held.current,
+        async () => stream,
+      ),
+    ).toBe(stream);
+    expect(stopped()).toBe(0);
+  });
+
+  it('normal hold: the release stops the attempt it started', () => {
+    const m = createPressMachine();
+    expect(m.press()).toBe(true);
+    m.recording();
+    const id = m.letGo();
+    expect(id).not.toBeNull();
+    expect(m.shouldStop(id!)).toBe(true);
+    m.done();
+    expect(m.letGo()).toBeNull(); // nothing active any more
+  });
+
+  it('blur during the prompt: the late stream is dropped and nothing records', async () => {
+    const m = createPressMachine();
+    m.press();
+    const { stream, stopped } = fakeStream();
+    const pending = acquireMic(
+      () => m.held.current,
+      () => Promise.resolve(stream),
+    );
+    expect(m.cancel()).toBe(false); // still a prompt, nothing to discard yet
+    expect(await pending).toBeNull();
+    expect(stopped()).toBe(1);
+    m.done();
+    expect(m.held.current).toBe(false);
+  });
+
+  it('unmount during recording: the recording is discarded', () => {
+    const m = createPressMachine();
+    m.press();
+    m.recording();
+    expect(m.cancel()).toBe(true);
+    expect(m.held.current).toBe(false);
+    expect(m.letGo()).toBeNull();
+  });
+
+  it('release then re-press during the prompt: the stale release cannot stop the new hold', async () => {
+    const m = createPressMachine();
+    m.press();
+    const staleId = m.letGo()!;
+    expect(m.press()).toBe(false); // same attempt continues, no second prompt
+    expect(m.shouldStop(staleId)).toBe(false);
+    const { stream, stopped } = fakeStream();
+    expect(
+      await acquireMic(
+        () => m.held.current,
+        async () => stream,
+      ),
+    ).toBe(stream);
+    expect(stopped()).toBe(0);
+    m.recording();
+    expect(m.letGo()).toBe(staleId);
+    expect(m.shouldStop(staleId)).toBe(true);
+  });
+
+  it('a fresh press after a finished attempt starts a new one with a new id', () => {
+    const m = createPressMachine();
+    m.press();
+    const first = m.letGo()!;
+    m.done();
+    expect(m.press()).toBe(true);
+    expect(m.shouldStop(first)).toBe(false);
+  });
+
+  it('mic refused after the key was let go: the release is still clean', async () => {
+    const m = createPressMachine();
+    m.press();
+    m.letGo();
+    await expect(
+      acquireMic(
+        () => m.held.current,
+        () => Promise.reject(new Error('denied')),
+      ),
+    ).rejects.toThrow('denied');
+    expect(m.held.current).toBe(false); // the hook uses this to stay quiet about the mic error
+    m.done();
+  });
+
+  it('a never-settling prompt, then cancel, then press works again', () => {
+    const m = createPressMachine();
+    expect(m.press()).toBe(true);
+    m.cancel(); // the getUserMedia prompt never settles
+    expect(m.letGo()).toBeNull();
+    expect(m.press()).toBe(true);
+    expect(m.held.current).toBe(true);
+  });
+
+  it('a stale permission resolve after cancel is dropped, even when pressed again', async () => {
+    const m = createPressMachine();
+    m.press();
+    const id = m.current();
+    const keep = () => m.held.current && m.current() === id;
+    const { stream, stopped } = fakeStream();
+    let grant!: (s: MediaStream) => void;
+    const pending = acquireMic(keep, () => new Promise<MediaStream>((r) => (grant = r)));
+    m.cancel();
+    m.press(); // a new hold while the old prompt is still open
+    grant(stream);
+    expect(await pending).toBeNull();
+    expect(stopped()).toBe(1);
+  });
+
+  it('a throw after the mic is acquired stops the tracks and frees the machine', () => {
+    const m = createPressMachine();
+    m.press();
+    const { stream, stopped } = fakeStream();
+    const boom = new Error('no encoder');
+    let thrown: unknown;
+    try {
+      startCapture(stream, {
+        recorder: () => {
+          throw boom;
+        },
+        context: () => fakeCtx(),
+      });
+    } catch (e) {
+      thrown = e;
+      m.done(); // what the hook does on failure
+    }
+    expect(thrown).toBe(boom);
+    expect(stopped()).toBe(1);
+    expect(m.press()).toBe(true); // machine is back to idle
+  });
+
+  it('a throw while wiring the analyser closes the context and stops the tracks', () => {
+    const { stream, stopped } = fakeStream();
+    let closed = 0;
+    const ctx = {
+      createAnalyser: () => ({ fftSize: 0 }),
+      createMediaStreamSource: () => {
+        throw new Error('bad source');
+      },
+      close: () => (closed++, Promise.resolve()),
+    } as unknown as AudioContext;
+    expect(() =>
+      startCapture(stream, {
+        recorder: () => fakeRecorder(),
+        context: () => ctx,
+      }),
+    ).toThrow('bad source');
+    expect(stopped()).toBe(1);
+    expect(closed).toBe(1);
+  });
+
+  it('unmount during the prompt: the late stream is dropped and the machine stays idle', async () => {
+    const m = createPressMachine();
+    m.press();
+    const id = m.current();
+    const keep = () => m.held.current && m.current() === id;
+    const { stream, stopped } = fakeStream();
+    let grant!: (s: MediaStream) => void;
+    const pending = acquireMic(keep, () => new Promise<MediaStream>((r) => (grant = r)));
+    expect(m.cancel()).toBe(false); // nothing was recording
+    grant(stream);
+    expect(await pending).toBeNull();
+    expect(stopped()).toBe(1);
+    expect(m.letGo()).toBeNull();
+  });
+});
+
+function fakeCtx(): AudioContext {
+  return {
+    createAnalyser: () => ({ fftSize: 0 }),
+    createMediaStreamSource: () => ({ connect() {} }),
+    close: () => Promise.resolve(),
+  } as unknown as AudioContext;
+}
+
+function fakeRecorder(): MediaRecorder {
+  return { start() {} } as unknown as MediaRecorder;
+}
+
 describe('voice: speech to text', () => {
   it('sends the clip to Groq Whisper in English and returns the words', async () => {
     let seen: { url: string; auth: string; form: FormData } | undefined;

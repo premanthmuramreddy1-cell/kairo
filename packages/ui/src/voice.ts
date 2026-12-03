@@ -16,6 +16,78 @@ function pickVoice(): SpeechSynthesisVoice | undefined {
   );
 }
 
+// The mic prompt can take seconds. If the key was let go or the attempt cancelled meanwhile, drop the stream: nothing records or gets sent.
+export async function acquireMic(
+  keep: () => boolean,
+  request: () => Promise<MediaStream>,
+): Promise<MediaStream | null> {
+  const stream = await request();
+  if (keep()) return stream;
+  stream.getTracks().forEach((t) => t.stop());
+  return null;
+}
+
+// Turns an acquired mic stream into a running recorder and analyser. Any throw stops the tracks and closes the context.
+export function startCapture(
+  stream: MediaStream,
+  mk: { recorder: () => MediaRecorder; context: () => AudioContext },
+) {
+  let ctx: AudioContext | undefined;
+  try {
+    const recorder = mk.recorder();
+    ctx = mk.context();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    recorder.start();
+    return { recorder, ctx, analyser };
+  } catch (e) {
+    stream.getTracks().forEach((t) => t.stop());
+    void ctx?.close().catch(() => {});
+    throw e;
+  }
+}
+
+// Push-to-talk press/release state, free of React and the mic so the races can be tested directly.
+// Each fresh press gets an attempt id; a release only stops the attempt it belongs to.
+export function createPressMachine() {
+  const held = { current: false }; // true while the key or button is down
+  let attempt = 0;
+  let phase: 'idle' | 'starting' | 'recording' = 'idle';
+  return {
+    held,
+    /** True when this press starts a new attempt. A press during an attempt just keeps holding it. */
+    press(): boolean {
+      held.current = true;
+      if (phase !== 'idle') return false;
+      phase = 'starting';
+      attempt++;
+      return true;
+    },
+    /** The attempt this release belongs to, or null when nothing is active. */
+    letGo(): number | null {
+      held.current = false;
+      return phase === 'idle' ? null : attempt;
+    },
+    /** A release may stop its attempt only while the key is still up and no newer press took over. */
+    shouldStop: (id: number) => id === attempt && !held.current,
+    recording: () => void (phase = 'recording'),
+    done: () => void (phase = 'idle'),
+    /** The id of the latest attempt. A stale mic prompt compares against it and drops its stream. */
+    current: () => attempt,
+    /** Window blur or unmount: the key is no longer down. Ends any attempt, even one still waiting on the mic prompt. Returns true when a live recording must be discarded. */
+    cancel(): boolean {
+      held.current = false;
+      if (phase === 'idle') return false;
+      const wasRecording = phase === 'recording';
+      attempt++;
+      phase = 'idle';
+      return wasRecording;
+    },
+  };
+}
+export type PressMachine = ReturnType<typeof createPressMachine>;
+
 // Push-to-talk and spoken replies. level() feeds the orb: mic loudness while listening, a word pulse while speaking.
 export function useVoice({
   onText,
@@ -36,7 +108,7 @@ export function useVoice({
     raf: number;
     timer: ReturnType<typeof setTimeout>;
   } | null>(null);
-  const starting = useRef<Promise<void> | null>(null);
+  const [machine] = useState(createPressMachine);
   const cb = useRef({ onText, onError });
   cb.current = { onText, onError };
 
@@ -75,56 +147,103 @@ export function useVoice({
     setListening(false);
   };
 
-  const endTalk = useCallback(async (quiet = false) => {
-    await starting.current;
+  const endTalk = useCallback(
+    async (quiet = false) => {
+      const id = machine.letGo();
+      if (id === null) return;
+      // No waiting on a mic prompt that may never answer: if recording hasn't started, the startup sees the
+      // key was let go when the prompt settles and drops the stream itself (acquireMic's keep check).
+      if (!machine.shouldStop(id)) return; // held again: the same attempt keeps recording
+      const r = rec.current;
+      if (!r) return;
+      const held = Date.now() - r.started;
+      const done = new Promise<Blob>((res) => {
+        const chunks: Blob[] = [];
+        r.recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+        r.recorder.onstop = () => res(new Blob(chunks, { type: r.recorder.mimeType }));
+      });
+      r.recorder.stop();
+      release();
+      machine.done();
+      if (held < MIN_HOLD_MS) {
+        if (!quiet)
+          cb.current.onError('Hold the mic button (or Space) while you talk, then let go.');
+        return;
+      }
+      const blob = await done;
+      setTranscribing(true);
+      try {
+        cb.current.onText(
+          await api.transcribe(await blob.arrayBuffer(), blob.type || 'audio/webm'),
+        );
+      } catch (e) {
+        cb.current.onError((e as Error).message);
+      } finally {
+        setTranscribing(false);
+      }
+    },
+    [machine],
+  );
+
+  // Blur or unmount: discard any recording without transcribing it.
+  const cancelTalk = useCallback(() => {
+    if (!machine.cancel()) return;
     const r = rec.current;
     if (!r) return;
-    const held = Date.now() - r.started;
-    const done = new Promise<Blob>((res) => {
-      const chunks: Blob[] = [];
-      r.recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-      r.recorder.onstop = () => res(new Blob(chunks, { type: r.recorder.mimeType }));
-    });
+    r.recorder.onstop = null;
+    r.recorder.ondataavailable = null;
     r.recorder.stop();
     release();
-    if (held < MIN_HOLD_MS) {
-      if (!quiet) cb.current.onError('Hold the mic button (or Space) while you talk, then let go.');
-      return;
-    }
-    const blob = await done;
-    setTranscribing(true);
-    try {
-      cb.current.onText(await api.transcribe(await blob.arrayBuffer(), blob.type || 'audio/webm'));
-    } catch (e) {
-      cb.current.onError((e as Error).message);
-    } finally {
-      setTranscribing(false);
-    }
-  }, []);
+  }, [machine]);
 
-  const startTalk = useCallback(() => {
-    if (rec.current || starting.current) return;
+  // Returns true when this press started an attempt (the Space key uses it to own its release).
+  const startTalk = useCallback((): boolean => {
+    if (!machine.press()) return false;
+    const id = machine.current();
+    const mine = () => machine.current() === id && machine.held.current;
     stopSpeaking();
-    starting.current = (async () => {
-      let stream: MediaStream;
+    void (async () => {
+      let stream: MediaStream | null;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true },
+        stream = await acquireMic(mine, () =>
+          navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true },
+          }),
+        );
+      } catch {
+        if (machine.current() !== id) return; // cancelled meanwhile: stay quiet
+        machine.done();
+        // Permission refused after the key was let go: nothing to tell the user about.
+        if (machine.held.current) {
+          cb.current.onError(
+            "Kairo can't use the microphone. Allow mic access for Kairo in your computer's privacy options (or the browser's site permissions), then try again.",
+          );
+        }
+        return;
+      }
+      if (!stream) {
+        if (machine.current() === id) machine.done(); // released while permission was pending
+        return;
+      }
+      let cap: ReturnType<typeof startCapture>;
+      try {
+        cap = startCapture(stream, {
+          recorder: () => {
+            const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((m) =>
+              MediaRecorder.isTypeSupported(m),
+            );
+            return new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+          },
+          context: () => new AudioContext(),
         });
       } catch {
+        machine.done();
         cb.current.onError(
-          "Kairo can't use the microphone. Allow mic access for Kairo in your computer's privacy options (or the browser's site permissions), then try again.",
+          "Kairo couldn't start recording from the microphone. Check that another app isn't using it, then try again.",
         );
         return;
       }
-      const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((m) =>
-        MediaRecorder.isTypeSupported(m),
-      );
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-      const ctx = new AudioContext();
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
-      ctx.createMediaStreamSource(stream).connect(analyser);
+      const { recorder, ctx, analyser } = cap;
       const buf = new Float32Array(analyser.fftSize);
       const meter = () => {
         analyser.getFloatTimeDomainData(buf);
@@ -132,7 +251,7 @@ export function useVoice({
         level.current = Math.min(1, rms * 6);
         if (rec.current) rec.current.raf = requestAnimationFrame(meter);
       };
-      recorder.start();
+      machine.recording();
       // A forgotten held key must not record forever.
       rec.current = {
         recorder,
@@ -144,8 +263,9 @@ export function useVoice({
       };
       setListening(true);
       meter();
-    })().finally(() => (starting.current = null));
-  }, [stopSpeaking, endTalk]);
+    })();
+    return true;
+  }, [machine, stopSpeaking, endTalk]);
 
   // Word pulses fade between speech boundaries.
   useEffect(() => {
@@ -153,7 +273,11 @@ export function useVoice({
     const t = setInterval(() => (level.current *= 0.85), 50);
     return () => clearInterval(t);
   }, [speaking]);
-  useEffect(() => () => (release(), stopSpeaking()), [stopSpeaking]);
+  useEffect(() => {
+    addEventListener('blur', cancelTalk);
+    return () => removeEventListener('blur', cancelTalk);
+  }, [cancelTalk]);
+  useEffect(() => () => (cancelTalk(), stopSpeaking()), [cancelTalk, stopSpeaking]);
 
   return {
     listening,
@@ -162,6 +286,7 @@ export function useVoice({
     level: () => level.current,
     startTalk,
     endTalk,
+    cancelTalk,
     speak,
     stopSpeaking,
   };

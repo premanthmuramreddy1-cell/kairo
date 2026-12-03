@@ -41,7 +41,12 @@ const GH = 'https://api.github.com';
 
 const b64url = (b: Buffer) => b.toString('base64url');
 
-export function createIntegrations(opts: { file: string; cipher: Cipher; fetch?: typeof fetch; apps?: OAuthApps }) {
+export function createIntegrations(opts: {
+  file: string;
+  cipher: Cipher;
+  fetch?: typeof fetch;
+  apps?: OAuthApps;
+}) {
   const doFetch = opts.fetch ?? fetch;
   const apps = opts.apps ?? envApps();
   let device: { cancel: () => void } | undefined; // GitHub device sign-in in progress
@@ -129,14 +134,22 @@ export function createIntegrations(opts: { file: string; cipher: Cipher; fetch?:
           email: d.google?.email,
         },
         github: { connected: !!d.github, login: d.github?.login },
-        oneClick: { google: !!(apps.googleClientId && apps.googleClientSecret), github: !!apps.githubClientId },
+        oneClick: {
+          google: !!(apps.googleClientId && apps.googleClientSecret),
+          github: !!apps.githubClientId,
+        },
       };
     },
 
     // Desktop-app OAuth with PKCE: a one-shot callback on 127.0.0.1 catches the code; the user signs in in their own browser.
-    async googleConnect(clientId: unknown = apps.googleClientId, clientSecret: unknown = apps.googleClientSecret) {
+    async googleConnect(
+      clientId: unknown = apps.googleClientId,
+      clientSecret: unknown = apps.googleClientSecret,
+    ) {
       if (clientId === undefined && clientSecret === undefined)
-        throw new Error('One-click Google is not set up in this Kairo. Use the three steps below instead.');
+        throw new Error(
+          'One-click Google is not set up in this Kairo. Use the three steps below instead.',
+        );
       if (
         typeof clientId !== 'string' ||
         !/^[\w-]+\.apps\.googleusercontent\.com$/.test(clientId.trim())
@@ -266,41 +279,98 @@ export function createIntegrations(opts: { file: string; cipher: Cipher; fetch?:
 
     // One-click GitHub (OAuth device flow): the user enters a short code on github.com; no token to copy.
     async githubDeviceStart() {
-      if (!apps.githubClientId) throw new Error('One-click GitHub is not set up in this Kairo. Create a token instead.');
+      if (!apps.githubClientId)
+        throw new Error('One-click GitHub is not set up in this Kairo. Create a token instead.');
       device?.cancel();
-      const res = await doFetch('https://github.com/login/device/code', {
-        method: 'POST',
-        headers: { accept: 'application/json', 'content-type': 'application/json' },
-        body: JSON.stringify({ client_id: apps.githubClientId, scope: 'repo' }),
-      });
-      const d = (await res.json().catch(() => ({}))) as any;
-      if (!res.ok || !d.device_code) throw new Error(`GitHub could not start sign-in (${d.error_description || d.error || res.status}).`);
       let stopped = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let wake = () => {};
+      const attempt = {
+        cancel: () => {
+          stopped = true;
+          clearTimeout(timer);
+          wake();
+        },
+      };
+      device = attempt; // registered before the code request so close() and disconnect can cancel it
+      const drop = () => {
+        if (device === attempt) device = undefined;
+      };
+      let res: Response | undefined;
+      let d: any = {};
+      try {
+        res = await doFetch('https://github.com/login/device/code', {
+          method: 'POST',
+          headers: { accept: 'application/json', 'content-type': 'application/json' },
+          body: JSON.stringify({ client_id: apps.githubClientId, scope: 'repo' }),
+        });
+        d = await res.json().catch(() => ({}));
+      } catch (e) {
+        drop();
+        if (!stopped) throw e;
+      }
+      if (stopped) {
+        drop();
+        throw new Error('GitHub sign-in was cancelled.');
+      }
+      if (!res?.ok || !d.device_code) {
+        drop();
+        throw new Error(
+          `GitHub could not start sign-in (${d.error_description || d.error || res?.status}).`,
+        );
+      }
       let wait = Math.max(5, d.interval ?? 5) * 1000;
       const until = Date.now() + (d.expires_in ?? 900) * 1000;
-      device = { cancel: () => void (stopped = true) };
       const poll = async (): Promise<void> => {
         while (!stopped && Date.now() < until) {
-          await new Promise((r) => setTimeout(r, wait));
+          await new Promise<void>((r) => {
+            wake = r;
+            timer = setTimeout(r, wait);
+          });
           if (stopped) return;
           const t = (await (
             await doFetch('https://github.com/login/oauth/access_token', {
               method: 'POST',
               headers: { accept: 'application/json', 'content-type': 'application/json' },
-              body: JSON.stringify({ client_id: apps.githubClientId, device_code: d.device_code, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }),
+              body: JSON.stringify({
+                client_id: apps.githubClientId,
+                device_code: d.device_code,
+                grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+              }),
             }).catch(() => undefined)
-          )?.json().catch(() => ({}))) as any;
+          )
+            ?.json()
+            .catch(() => ({}))) as any;
+          if (stopped) return; // cancelled while the token request was in flight: never save
           if (t?.access_token) {
-            const u = await doFetch(`${GH}/user`, { headers: { authorization: `Bearer ${t.access_token}`, accept: 'application/vnd.github+json' } });
-            if (u.ok) await save({ ...(await load()), github: { token: t.access_token, login: ((await u.json()) as { login: string }).login } });
+            const u = await doFetch(`${GH}/user`, {
+              headers: {
+                authorization: `Bearer ${t.access_token}`,
+                accept: 'application/vnd.github+json',
+              },
+            });
+            if (!u.ok) return;
+            const login = ((await u.json()) as { login: string }).login;
+            const prev = await load();
+            if (stopped) return;
+            await save({ ...prev, github: { token: t.access_token, login } });
             return;
           }
           if (t?.error === 'slow_down') wait += 5000;
           else if (t?.error && t.error !== 'authorization_pending') return; // denied or expired: the UI times out
         }
       };
-      void poll().finally(() => device?.cancel());
-      return { code: d.user_code as string, url: (d.verification_uri as string) || 'https://github.com/login/device' };
+      // Clean up only this attempt: a newer sign-in may already own `device`.
+      void poll()
+        .catch(() => {}) // a network error after sign-in leaves GitHub disconnected; the UI times out
+        .finally(() => {
+          drop();
+          attempt.cancel();
+        });
+      return {
+        code: d.user_code as string,
+        url: (d.verification_uri as string) || 'https://github.com/login/device',
+      };
     },
     async githubDisconnect() {
       device?.cancel();

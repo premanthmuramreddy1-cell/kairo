@@ -11,7 +11,11 @@ export function pickTier(request: string): Tier {
   return request.length > 240 || SMART_WORDS.test(request) ? 'smart' : 'fast';
 }
 
-export function systemPrompt(now = new Date(), os = process.platform, skills: { name: string; description: string }[] = []) {
+export function systemPrompt(
+  now = new Date(),
+  os = process.platform,
+  skills: { name: string; description: string }[] = [],
+) {
   return `You are ${APP_NAME}, a smart, friendly, casual AI buddy who actually does the work. Reply in English.
 How to think:
 - If information is missing, ask for ALL of it at once with ask_user, never one question at a time.
@@ -34,7 +38,14 @@ Filling forms:
 - After the confirmation page, browser_save_proof. Graded quizzes and tests: fill only personal details and say you won't answer the graded questions.
 Skills:
 - When the user asks to remember how to do something, call save_skill. When a request matches a saved skill or names one, call use_skill first and follow it.
-${skills.length ? `- Saved skills: ${skills.slice(0, 30).map((s) => `"${s.name}" (${s.description || 'no description'})`).join('; ')}.` : '- No skills are saved yet.'}
+${
+  skills.length
+    ? `- Saved skills: ${skills
+        .slice(0, 30)
+        .map((s) => `"${s.name}" (${s.description || 'no description'})`)
+        .join('; ')}.`
+    : '- No skills are saved yet.'
+}
 Google and GitHub (only when the user asks):
 - email_draft only saves a Gmail draft; never say an email was sent. calendar_add for events, drive_upload and github_push for files you made in this chat. github_push repos are private unless the user asks for public.
 - If a tool says Google or GitHub is not connected, tell the user to connect it in Settings → Connections.
@@ -91,7 +102,12 @@ export async function runAgent(opts: {
       signal,
       onWait: (ms) => emit({ type: 'busy', seconds: Math.ceil(ms / 1000) }),
     });
-    emit({ type: 'model', provider: reply.provider, model: reply.model, remaining: reply.remaining });
+    emit({
+      type: 'model',
+      provider: reply.provider,
+      model: reply.model,
+      remaining: reply.remaining,
+    });
 
     const calls = reply.message.tool_calls ?? [];
     if (!calls.length && mustRun) {
@@ -111,6 +127,8 @@ export async function runAgent(opts: {
 
     messages.push(reply.message);
     for (const call of calls) {
+      // Stop before every dispatch: a stop during an earlier tool's approval must not run the rest.
+      if (signal?.aborted) throw new Error('Stopped');
       if (call.function.name === 'run_code') mustRun = false;
       const tool = byName.get(call.function.name);
       let args: unknown;
@@ -126,7 +144,8 @@ export async function runAgent(opts: {
       let ok = false;
       let endTurn = false;
       if (!tool) content = `Error: there is no tool called "${call.function.name}".`;
-      else if (args === undefined) content = 'Error: the tool arguments were not valid JSON. Try again.';
+      else if (args === undefined)
+        content = 'Error: the tool arguments were not valid JSON. Try again.';
       else {
         try {
           const result = await tool.run(args, ctx);
@@ -161,7 +180,9 @@ export async function runAgent(opts: {
 export function compactContext(messages: ChatMessage[]) {
   const { keepRecent, trimTo } = CONTEXT_LIMITS;
   const cut = (text: string) =>
-    text.length > trimTo + 100 ? `${text.slice(0, trimTo)}\n…[${text.length - trimTo} characters trimmed to save tokens; run the tool again if you need them]` : text;
+    text.length > trimTo + 100
+      ? `${text.slice(0, trimTo)}\n…[${text.length - trimTo} characters trimmed to save tokens; run the tool again if you need them]`
+      : text;
   for (const m of messages.slice(1, -keepRecent)) {
     if (m.role === 'tool' && m.content) m.content = cut(m.content);
     for (const call of m.tool_calls ?? []) {
@@ -177,7 +198,8 @@ export function compactContext(messages: ChatMessage[]) {
   }
 }
 
-const TRACEBACK = /Traceback \(most recent call last\)|^\s*at .+:\d+:\d+\)?$|\b\w+(Error|Exception): /m;
+const TRACEBACK =
+  /Traceback \(most recent call last\)|^\s*at .+:\d+:\d+\)?$|\b\w+(Error|Exception): /m;
 
 function safeLabel(tool: Tool, args: unknown) {
   try {

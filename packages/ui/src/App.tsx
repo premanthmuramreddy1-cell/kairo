@@ -96,7 +96,7 @@ export function App() {
           const key = Date.now() + Math.random();
           setToasts((t) => [...t.slice(-3), { ...e, key }]);
           setTimeout(() => setToasts((t) => t.filter((x) => x.key !== key)), 15_000);
-          if ('Notification' in window) {
+          if ('Notification' in window && !e.notified) {
             if (Notification.permission === 'granted') new Notification(e.title, { body: e.body });
             else if (Notification.permission === 'default') void Notification.requestPermission();
           }

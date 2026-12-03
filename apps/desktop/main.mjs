@@ -1,4 +1,16 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, safeStorage, shell, systemPreferences, Tray } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  Notification,
+  safeStorage,
+  shell,
+  systemPreferences,
+  Tray,
+} from 'electron';
 import { copyFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,7 +45,9 @@ async function setupKairo(win) {
   // The save dialog is the user's approval for copying a file out of Kairo's folder.
   handle('exportFile', async (path) => {
     const from = await kairo.exportPath(path); // project folders arrive as a .zip
-    const { canceled, filePath } = await dialog.showSaveDialog(win, { defaultPath: join(app.getPath('downloads'), basename(from)) });
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      defaultPath: join(app.getPath('downloads'), basename(from)),
+    });
     if (!canceled && filePath) copyFileSync(from, filePath);
   });
   handle('previewUrl', (path) => kairo.previewUrl(path));
@@ -42,11 +56,20 @@ async function setupKairo(win) {
   // A final form submit needs the hold-to-confirm in the UI and then Touch ID where the Mac has it.
   handle('answerWait', async (id, answer) => {
     const kind = kairo.waitKind(id);
-    if (answer === 'approved' && (kind === 'submit' || kind === 'approve') && process.platform === 'darwin' && systemPreferences.canPromptTouchID()) {
+    if (
+      answer === 'approved' &&
+      (kind === 'submit' || kind === 'approve') &&
+      process.platform === 'darwin' &&
+      systemPreferences.canPromptTouchID()
+    ) {
       try {
-        await systemPreferences.promptTouchID(kind === 'submit' ? 'approve submitting this form' : 'approve this action');
+        await systemPreferences.promptTouchID(
+          kind === 'submit' ? 'approve submitting this form' : 'approve this action',
+        );
       } catch {
-        throw new Error(`Touch ID was not confirmed, so nothing was ${kind === 'submit' ? 'submitted' : 'done'}. Hold again to retry.`);
+        throw new Error(
+          `Touch ID was not confirmed, so nothing was ${kind === 'submit' ? 'submitted' : 'done'}. Hold again to retry.`,
+        );
       }
     }
     return kairo.answerWait(id, answer);
@@ -67,7 +90,24 @@ async function setupKairo(win) {
   handle('githubDisconnect', () => kairo.githubDisconnect());
   handle('transcribe', (audio, mime) => kairo.transcribe(new Uint8Array(audio), mime));
   app.on('before-quit', () => void kairo.close());
-  kairo.onEvent((e) => !win.isDestroyed() && win.webContents.send('kairo:event', e));
+  // Returns true only after the window took the event, so an alert with no live window stays pending.
+  // Reminders and watch alerts that arrive before the page loaded, or while Kairo sits in the tray, become OS notifications.
+  let loaded = false;
+  win.webContents.on('did-finish-load', () => (loaded = true));
+  win.webContents.on('did-start-loading', () => (loaded = false));
+  kairo.onEvent((e) => {
+    const live =
+      !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isCrashed();
+    if (e.type === 'alert' && !(live && loaded && win.isVisible())) {
+      if (!Notification.isSupported()) return false;
+      new Notification({ title: e.title, body: e.body }).show();
+      if (live) win.webContents.send('kairo:event', { ...e, notified: true }); // in-app toast only; the OS one is shown
+      return true;
+    }
+    if (!live) return false;
+    win.webContents.send('kairo:event', e);
+    return true;
+  });
 }
 
 app.setName(APP_NAME);
@@ -94,14 +134,30 @@ app.whenReady().then(async () => {
   app.on('activate', show); // macOS Dock click
   tray = new Tray(join(here, 'trayTemplate.png')); // kept in a module variable so it is not garbage-collected
   tray.setToolTip(APP_NAME);
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: `Open ${APP_NAME}`, click: show }, { type: 'separator' }, { label: `Quit ${APP_NAME}`, click: () => app.quit() }]));
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: `Open ${APP_NAME}`, click: show },
+      { type: 'separator' },
+      { label: `Quit ${APP_NAME}`, click: () => app.quit() },
+    ]),
+  );
   tray.on('click', show);
   // Cmd/Ctrl+Shift+Space summons Kairo from anywhere (and hides it again when it is in front).
-  if (!globalShortcut.register('CommandOrControl+Shift+Space', () => (win.isVisible() && win.isFocused() ? win.hide() : show())))
-    console.warn('[kairo] Cmd/Ctrl+Shift+Space is taken by another app; the global shortcut is off.');
+  if (
+    !globalShortcut.register('CommandOrControl+Shift+Space', () =>
+      win.isVisible() && win.isFocused() ? win.hide() : show(),
+    )
+  )
+    console.warn(
+      '[kairo] Cmd/Ctrl+Shift+Space is taken by another app; the global shortcut is off.',
+    );
 });
 let tray;
 app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', () => app.quit());
 // Preview pages may open links: send them to the real browser, never a new Electron window.
-app.on('web-contents-created', (_e, contents) => contents.setWindowOpenHandler(({ url }) => (url.startsWith('http') && shell.openExternal(url), { action: 'deny' })));
+app.on('web-contents-created', (_e, contents) =>
+  contents.setWindowOpenHandler(
+    ({ url }) => (url.startsWith('http') && shell.openExternal(url), { action: 'deny' }),
+  ),
+);

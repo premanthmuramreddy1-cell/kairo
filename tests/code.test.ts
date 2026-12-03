@@ -79,6 +79,29 @@ describe('run_code', () => {
     ).toMatch(/^Tests passed/);
   });
 
+  it('runs tests named the way node --test finds them by default (test.js, test-*.js)', async () => {
+    const { ctx } = toolCtx();
+    const failing =
+      "import { test } from 'node:test';\nimport assert from 'node:assert';\ntest('x', () => assert.equal(1, 2));\n";
+    for (const name of ['test.js', 'test-sum.js']) {
+      await tool('write_project').run(
+        {
+          name: `P${name.length}`,
+          files: [
+            { path: name, content: failing },
+            { path: 'package.json', content: '{"type":"module"}' },
+          ],
+        },
+        ctx,
+      );
+      const r = await tool('run_code').run(
+        { language: 'javascript', project: `P${name.length}`, mode: 'test' },
+        ctx,
+      );
+      expect(r.content, name).not.toMatch(/^Tests passed/);
+    }
+  });
+
   it('reproduces a Python traceback, with the error text for the model', async () => {
     const { ctx } = toolCtx();
     const r = await tool('run_code').run(
@@ -179,6 +202,49 @@ describe('run_code', () => {
     ).rejects.toThrow('Java is not set up');
   });
 
+  it('refuses to run an entry file that is a symlink pointing outside the project', async () => {
+    const { ctx } = toolCtx();
+    await tool('write_project').run(todo, ctx);
+    const outside = join(tempDir(), 'outside.py');
+    writeFileSync(outside, 'print("pwned")\n');
+    symlinkSync(outside, join(ctx.outDir, 'Todo app', 'main.py'));
+    await expect(
+      tool('run_code').run(
+        { language: 'python', project: 'Todo app', file: 'main.py', mode: 'run' },
+        ctx,
+      ),
+    ).rejects.toThrow('must be inside the project');
+  });
+
+  it('never lints a symlinked JavaScript file that points outside the project', async () => {
+    const { ctx } = toolCtx();
+    await tool('write_project').run(todo, ctx);
+    const outside = join(tempDir(), 'bad.js');
+    writeFileSync(outside, 'const = ;\n');
+    symlinkSync(outside, join(ctx.outDir, 'Todo app', 'bad.js'));
+    const r = await tool('run_code').run(
+      { language: 'javascript', project: 'Todo app', mode: 'lint' },
+      ctx,
+    );
+    expect(r.content).toMatch(/^No syntax errors/);
+    expect(r.content).not.toContain('bad.js');
+  });
+
+  it('test mode runs real test files but never a symlinked one pointing outside', async () => {
+    const { ctx } = toolCtx();
+    await tool('write_project').run(todo, ctx);
+    const dir = join(ctx.outDir, 'Todo app');
+    const writes = (name: string) =>
+      `import { writeFileSync } from 'node:fs';\nwriteFileSync('${name}', 'x');\n`;
+    const outside = join(tempDir(), 'evil.test.mjs');
+    writeFileSync(outside, writes('ran-evil.txt'));
+    symlinkSync(outside, join(dir, 'evil.test.mjs'));
+    writeFileSync(join(dir, 'real.test.mjs'), writes('ran-real.txt'));
+    await tool('run_code').run({ language: 'javascript', project: 'Todo app', mode: 'test' }, ctx);
+    expect(existsSync(join(dir, 'ran-real.txt'))).toBe(true);
+    expect(existsSync(join(dir, 'ran-evil.txt'))).toBe(false);
+  });
+
   it('rejects unknown projects', async () => {
     const { ctx } = toolCtx();
     await expect(
@@ -230,6 +296,18 @@ describe('edit_code and read_code', () => {
     expect(existsSync(join(dirname(outside), 'new.txt'))).toBe(false);
   });
 
+  it('gives a plain message, not a raw error, for a path through a dangling link', async () => {
+    const { ctx } = toolCtx();
+    await tool('write_project').run(todo, ctx);
+    symlinkSync(join(tempDir(), 'missing-target'), join(ctx.outDir, 'Todo app', 'gone'));
+    await expect(
+      tool('edit_code').run({ path: 'Todo app/gone/new.txt', content: 'x' }, ctx),
+    ).rejects.toThrow('broken link');
+    await expect(tool('read_code').run({ path: 'Todo app/gone/new.txt' }, ctx)).rejects.toThrow(
+      'broken link',
+    );
+  });
+
   it("holds changes to the user's own files for approval and writes nothing", async () => {
     const dir = join(homedir(), `kairo-edit-test-${Date.now()}`);
     mkdirSync(dir);
@@ -273,6 +351,41 @@ describe('edit_code and read_code', () => {
     await expect(
       tool('edit_code').run({ path: 'p/a.js', edits: [{ find: 'x', replace: 'y' }] }, ctx),
     ).rejects.toThrow('matches 2 times');
+  });
+
+  it("refuses the user's files reached through a symlink to a hidden or outside target", async () => {
+    const stamp = Date.now();
+    const visible = join(homedir(), `kairo-link-test-${stamp}`);
+    const hidden = join(homedir(), `.kairo-link-test-${stamp}`);
+    mkdirSync(visible);
+    mkdirSync(hidden);
+    try {
+      const secret = join(hidden, 'secret.txt');
+      const outside = join(tempDir(), 'outside.txt');
+      writeFileSync(secret, 'hidden-secret');
+      writeFileSync(outside, 'outside-secret');
+      symlinkSync(secret, join(visible, 'to-hidden.txt'));
+      symlinkSync(outside, join(visible, 'to-outside.txt'));
+      symlinkSync(hidden, join(visible, 'hidden-dir'));
+      const { ctx } = toolCtx({ proposeEdit: () => 'x' });
+      for (const path of [
+        join(visible, 'to-hidden.txt'),
+        join(visible, 'to-outside.txt'),
+        join(visible, 'hidden-dir', 'secret.txt'),
+      ]) {
+        await expect(tool('read_code').run({ path }, ctx)).rejects.toThrow(
+          /Hidden files|home folder/,
+        );
+        await expect(
+          tool('edit_code').run({ path, edits: [{ find: 'secret', replace: 'pwned' }] }, ctx),
+        ).rejects.toThrow(/Hidden files|home folder/);
+      }
+      expect(readFileSync(secret, 'utf8')).toBe('hidden-secret');
+      expect(readFileSync(outside, 'utf8')).toBe('outside-secret');
+    } finally {
+      rmSync(visible, { recursive: true, force: true }); // only folders this test made
+      rmSync(hidden, { recursive: true, force: true });
+    }
   });
 });
 

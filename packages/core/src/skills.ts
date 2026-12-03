@@ -17,7 +17,7 @@ const MAX_SKILLS = 100;
 const MAX_CHARS = 8000;
 // Never keep secrets in a skill: they would be replayed to models on every use.
 export const SECRET =
-  /\b(sk-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|nvapi-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|xox[bp]-[A-Za-z0-9-]{10,})|\b(password|passcode|otp|pin|cvv)\s*[:=]\s*\S+/i;
+  /\b(sk-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|nvapi-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[bp]-[A-Za-z0-9-]{10,})|\b(password|passcode|otp|pin|cvv)\s*[:=]\s*\S+/i;
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 

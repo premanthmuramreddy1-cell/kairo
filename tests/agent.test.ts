@@ -52,6 +52,44 @@ describe('agent loop', () => {
     expect(router.calls[1].at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'plan' });
   });
 
+  it('does not dispatch later tool calls once the run was stopped', async () => {
+    const controller = new AbortController();
+    const router = scripted([
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          call('plan', { steps: ['a'] }, 'first'),
+          call('plan', { steps: ['b'] }, 'second'),
+        ],
+      },
+    ]);
+    const events: KairoEvent[] = [];
+    const tools = TOOLS.map((t) =>
+      t.name === 'plan'
+        ? {
+            ...t,
+            run: async (args: any, ctx: any) => {
+              controller.abort(); // stop arrives while the first tool is running
+              return t.run(args, ctx);
+            },
+          }
+        : t,
+    );
+    await expect(
+      runAgent({
+        request: 'x',
+        history: [],
+        router,
+        tools: tools as typeof TOOLS,
+        ctx: { outDir: tempDir(), fetch },
+        emit: (e: any) => events.push(e),
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow('Stopped');
+    expect(events.filter((e) => e.type === 'tool:start').map((e) => e.id)).toEqual(['first']);
+  });
+
   it('reports bad JSON and unknown tools to the model instead of crashing', async () => {
     const router = scripted([
       {

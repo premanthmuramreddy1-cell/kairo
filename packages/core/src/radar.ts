@@ -19,6 +19,7 @@ export interface Watch {
   hash?: string;
   text?: string; // last page text, to say what is new
   changedAt?: number;
+  pendingAlert?: RadarAlert; // a change nobody has received yet; delivered on a later tick, not re-fetched
 }
 export interface RadarAlert {
   kind: 'reminder' | 'watch';
@@ -41,7 +42,8 @@ export function createRadar(opts: {
   file: string;
   cipher: Cipher;
   fetch?: typeof fetch;
-  alert: (a: RadarAlert) => void;
+  // Return true only when someone received the alert. Anything else (false, a throw, no UI) keeps it pending.
+  alert: (a: RadarAlert) => boolean;
   now?: () => number;
 }) {
   const now = opts.now ?? Date.now;
@@ -72,37 +74,65 @@ export function createRadar(opts: {
     }
     const hash = createHash('sha256').update(text).digest('hex');
     if (w.hash && w.hash !== hash) {
+      // Removed while the page was loading: say nothing about a watch the user deleted.
+      if (!(await load()).watches.some((x) => x.id === w.id)) return;
       const before = new Set((w.text ?? '').split('\n'));
       const added = text
         .split('\n')
         .filter((l) => l.trim().length > 3 && !before.has(l))
         .slice(0, 2);
-      opts.alert({
+      const alert: RadarAlert = {
         kind: 'watch',
         title: `${w.label} changed`,
         body: added.length
           ? `New: ${added.join(' · ').slice(0, 200)}`
           : 'Something on the page changed. Have a look.',
         url: w.url,
-      });
-      w.changedAt = now();
+      };
+      // Not delivered (no UI open): keep it pending and store the new page, so it is not found as a change again.
+      if (safeAlert(alert)) w.changedAt = now();
+      else w.pendingAlert = alert;
     }
     w.hash = hash;
     w.text = text;
   }
 
+  // A throwing alert counts as not delivered, so one bad listener cannot abort the tick.
+  const safeAlert = (a: RadarAlert) => {
+    try {
+      return opts.alert(a) === true;
+    } catch {
+      return false;
+    }
+  };
+
   let running: Promise<void> | undefined;
   // Fires due reminders (also ones missed while Kairo was closed) and checks watches that are due.
   async function tick() {
     const d = await load();
-    const due = d.reminders.filter((r) => r.at <= now());
-    for (const r of due) opts.alert({ kind: 'reminder', title: 'Reminder', body: r.text });
-    d.reminders = d.reminders.filter((r) => r.at > now());
+    const t = now();
+    const delivered = new Set<string>();
+    for (const r of d.reminders) {
+      if (r.at > t) continue;
+      // Only a reminder that reached a listener is removed; the rest stay pending and fire on the next tick.
+      if (safeAlert({ kind: 'reminder', title: 'Reminder', body: r.text })) delivered.add(r.id);
+    }
+    const before = d.reminders.length;
+    d.reminders = d.reminders.filter((r) => !delivered.has(r.id));
+    // Undelivered changes go out first, without fetching the page again.
+    const pending = d.watches.filter((w) => w.pendingAlert);
+    for (const w of pending) {
+      if (safeAlert(w.pendingAlert!)) {
+        delete w.pendingAlert;
+        w.changedAt = now();
+      }
+    }
+    // A watch with a pending alert waits for it to be delivered before it is checked again.
     const stale = d.watches.filter(
-      (w) => !w.lastChecked || now() - w.lastChecked >= w.everyMin * 60_000,
+      (w) => !w.pendingAlert && (!w.lastChecked || now() - w.lastChecked >= w.everyMin * 60_000),
     );
     await Promise.all(stale.map(check));
-    if (due.length || stale.length) await save(d);
+    if (d.reminders.length !== before || stale.length || pending.length) await save(d);
   }
 
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -121,7 +151,7 @@ export function createRadar(opts: {
       const d = await load();
       return {
         reminders: [...d.reminders].sort((a, b) => a.at - b.at),
-        watches: d.watches.map(({ text: _t, hash: _h, ...w }) => w),
+        watches: d.watches.map(({ text: _t, hash: _h, pendingAlert: _p, ...w }) => w),
       };
     },
     async addReminder(text: string, at: number) {

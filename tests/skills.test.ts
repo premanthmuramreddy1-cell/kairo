@@ -42,6 +42,30 @@ describe('Skill Forge', () => {
     await expect(skills.save('Key', 'x', 'Use gsk_abcdefghijklmnopqrstu')).rejects.toThrow(
       'never keep secrets',
     );
+    // GitHub token formats: fine-grained PAT, classic PAT, OAuth user/server/refresh tokens.
+    const ghTokens = [
+      `github_pat_${'a1B2c3D4e5F6g7H8i9J0'.repeat(4)}_x`, // 82 chars after the prefix
+      'ghp_abcdefghijklmnopqrstuvwxyz0123456789',
+      'gho_abcdefghijklmnopqrstuvwxyz0123456789',
+      'ghu_abcdefghijklmnopqrstuvwxyz0123456789',
+      'ghs_abcdefghijklmnopqrstuvwxyz0123456789',
+      'ghr_abcdefghijklmnopqrstuvwxyz0123456789',
+    ];
+    for (const token of ghTokens) {
+      await expect(skills.save('Repo', 'x', `Clone with ${token} then push`)).rejects.toThrow(
+        'never keep secrets',
+      );
+      await expect(skills.save('Code', 'x', `const t = "${token}";`)).rejects.toThrow(
+        'never keep secrets',
+      );
+      await expect(skills.save('Start', 'x', `${token}\nthen push`)).rejects.toThrow(
+        'never keep secrets',
+      );
+    }
+    // Negative cases: ordinary words and short prefixes are not credentials.
+    await expect(
+      skills.save('Ghost', 'x', 'Ghost_town_plan and gh_notes, then github_pat_ is a prefix word'),
+    ).resolves.toMatchObject({ skill: { name: 'Ghost' } });
     await expect(skills.save('Empty', 'x', '  ')).rejects.toThrow('Write the steps');
     await expect(skills.save(' ', 'x', 'steps')).rejects.toThrow('short name');
     await expect(skills.save('Big', 'x', 'a'.repeat(9000))).rejects.toThrow('under 8000');

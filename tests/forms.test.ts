@@ -265,7 +265,9 @@ describe('form engine on the bundled portal', () => {
     );
     expect(out.content).toMatch(/^Filled 4/);
     expect(await page.getAttribute('[aria-label=Python]', 'aria-checked')).toBe('true');
-    expect(await page.getAttribute('[role=option][data-value="2nd"]', 'aria-selected')).toBe('true'); // not shifted to 1st by the Choose placeholder
+    expect(await page.getAttribute('[role=option][data-value="2nd"]', 'aria-selected')).toBe(
+      'true',
+    ); // not shifted to 1st by the Choose placeholder
     const next = (await tool('browser_click').run({ id: button(r, 'Next') }, ctx)).content;
     expect(next).toContain('"Your college"'); // the "Yes" branch
     expect(next).toMatch(/"Submit" \(final submit/);
@@ -277,8 +279,12 @@ describe('form engine on the bundled portal', () => {
     expect(r).toContain('Microsoft Form');
     expect(r).toMatch(/\[text, required\] "1\. Email address \*" → profile:email/);
     expect(r).toMatch(/\[radio\] "2\. How was the event\?" options: Great \/ Okay \/ Poor/);
-    expect(r).toMatch(/\[checkboxes\] "3\. Which sessions did you attend\?" options: Keynote \/ Workshop \/ Panel/);
-    expect(r).toMatch(/\[dropdown\] "4\. Your department" options: Computer Science \/ Electronics \/ Mechanical/);
+    expect(r).toMatch(
+      /\[checkboxes\] "3\. Which sessions did you attend\?" options: Keynote \/ Workshop \/ Panel/,
+    );
+    expect(r).toMatch(
+      /\[dropdown\] "4\. Your department" options: Computer Science \/ Electronics \/ Mechanical/,
+    );
     expect(r).toMatch(/\[textarea\] "5\. Comments"/);
     expect(await page.locator('.pop').count()).toBe(0); // reading the dropdown closed it again
     const f = ids(r);
@@ -310,8 +316,23 @@ describe('form engine on the bundled portal', () => {
     expect(stuck).toContain('did not move on'); // required fields empty: the site refused
     expect(stuck).toMatch(/still need an answer: k0 "Full name \*"/);
     const f = ids(r);
-    const keys = { 'Full name': 'fullName', 'Date of birth': 'dob', Gender: 'gender', Email: 'email', 'Mobile number': 'phone', Category: 'category' };
-    await tool('browser_fill').run({ fills: Object.entries(keys).map(([label, key]) => ({ id: f[label], from: `profile:${key}` })) }, ctx);
+    const keys = {
+      'Full name': 'fullName',
+      'Date of birth': 'dob',
+      Gender: 'gender',
+      Email: 'email',
+      'Mobile number': 'phone',
+      Category: 'category',
+    };
+    await tool('browser_fill').run(
+      {
+        fills: Object.entries(keys).map(([label, key]) => ({
+          id: f[label],
+          from: `profile:${key}`,
+        })),
+      },
+      ctx,
+    );
     await tool('browser_click').run({ id: button(r, 'Next') }, ctx);
     const again = (await tool('browser_open').run({ url: 'demo' }, ctx)).content;
     expect(again).toContain('already open');
@@ -320,26 +341,197 @@ describe('form engine on the bundled portal', () => {
 
   it('re-tags fields on every reading, so a hidden earlier step never shadows the current one', async () => {
     const { ctx, page } = await setup();
-    await page.setContent('<div id=s1><label>Name <input id=a></label></div><div id=s2 hidden><label>City <input id=b></label></div>');
+    await page.setContent(
+      '<div id=s1><label>Name <input id=a></label></div><div id=s2 hidden><label>City <input id=b></label></div>',
+    );
     await tool('browser_read_form').run({}, ctx);
-    await page.evaluate(`document.getElementById('s1').hidden = true; document.getElementById('s2').hidden = false;`);
+    await page.evaluate(
+      `document.getElementById('s1').hidden = true; document.getElementById('s2').hidden = false;`,
+    );
     const r = (await tool('browser_read_form').run({}, ctx)).content;
     expect(r).toMatch(/- k0 \[text\] "City"/);
-    expect((await tool('browser_fill').run({ fills: [{ id: 'k0', value: 'Pune', source: 'user' }] }, ctx)).content).toMatch(/^Filled 1/);
+    expect(
+      (
+        await tool('browser_fill').run(
+          { fills: [{ id: 'k0', value: 'Pune', source: 'user' }] },
+          ctx,
+        )
+      ).content,
+    ).toMatch(/^Filled 1/);
     expect(await page.inputValue('#b')).toBe('Pune');
     expect(await page.inputValue('#a')).toBe('');
   });
 
+  it('keeps answers from an earlier step apart from a later step that reuses the same field id', async () => {
+    const { ctx, page, waits } = await setup();
+    await page.setContent('<label>Name <input id=a></label><button type=button>Next</button>');
+    const r1 = (await tool('browser_read_form').run({}, ctx)).content;
+    await tool('browser_fill').run(
+      { fills: [{ id: ids(r1).Name, value: 'Asha', source: 'user' }] },
+      ctx,
+    );
+
+    // Same URL, next step: the reader hands out k0 again for a different question.
+    await page.setContent('<label>City <input id=b></label><button type=submit>Send</button>');
+    const r2 = (await tool('browser_read_form').run({}, ctx)).content;
+    expect(r2).toMatch(/- k0 \[text\] "City".*NOT FILLED YET/); // old code showed "(filled)" from Name's k0
+    await tool('browser_fill').run(
+      { fills: [{ id: ids(r2).City, value: 'Pune', source: 'user' }] },
+      ctx,
+    );
+    await tool('browser_submit').run({ id: button(r2, 'Send') }, ctx);
+
+    // The review lists every answer once, each with its own value; nothing was overwritten.
+    expect(waits[0].fields.map((f: any) => `${f.label}=${f.value}`)).toEqual([
+      'Name=Asha',
+      'City=Pune',
+    ]);
+  });
+
   it('never shows the model saved details, codes or payment values, even when the page echoes them', async () => {
     const { ctx, page } = await setup();
-    await page.setContent(`<h1>Thanks, we will write to ${PROFILE.email}</h1><label>Email <input id=e value="${PROFILE.email}"></label><label>OTP <input autocomplete="one-time-code" value="482913"></label>`);
+    await page.setContent(
+      `<h1>Thanks, we will write to ${PROFILE.email}</h1><label>Email <input id=e value="${PROFILE.email}"></label><label>OTP <input autocomplete="one-time-code" value="482913"></label>`,
+    );
     const r = (await tool('browser_read_form').run({}, ctx)).content;
     expect(r).not.toContain(PROFILE.email);
     expect(r).not.toContain('482913');
     expect(r).toContain('[hidden]');
-    await page.setContent('<h1>Pay now</h1><label>Card number <input autocomplete="cc-number" value="4111111111111111"></label><label>Name on card <input value="ASHA R K"></label>');
+    await page.setContent(
+      '<h1>Pay now</h1><label>Card number <input autocomplete="cc-number" value="4111111111111111"></label><label>Name on card <input value="ASHA R K"></label>',
+    );
     const pay = (await tool('browser_read_form').run({}, ctx)).content;
     expect(pay).not.toContain('4111111111111111');
     expect(pay).not.toContain('ASHA R K');
+  });
+
+  it('keeps two fields with the same label on one page apart in the review', async () => {
+    const { ctx, page, waits } = await setup(['approved']);
+    await page.setContent(
+      '<label>Email <input id=a></label><label>Email <input id=b></label><button type=submit>Send</button>',
+    );
+    const r = (await tool('browser_read_form').run({}, ctx)).content;
+    const [a, b] = [...r.matchAll(/- (k\d+) \[[^\]]*\] "Email"/g)].map((m) => m[1]);
+    await tool('browser_fill').run(
+      {
+        fills: [
+          { id: a, value: 'one@example.com', source: 'user' },
+          { id: b, value: 'two@example.com', source: 'user' },
+        ],
+      },
+      ctx,
+    );
+    await tool('browser_submit').run({ id: button(r, 'Send') }, ctx);
+    expect(waits[0].fields).toEqual([
+      { label: 'Email', value: 'one@example.com' },
+      { label: 'Email', value: 'two@example.com' },
+    ]);
+  });
+
+  it('re-fills a revisited step after Back without duplicating its answer in the review', async () => {
+    const { ctx, page, waits } = await setup(['approved']);
+    await page.setContent(
+      `<div id=root></div><script>
+        const steps = [
+          '<label>Name <input id=a></label><button type=button data-go=1>Next</button>',
+          '<label>City <input id=b></label><button type=button data-go=-1>Back</button><button type=button data-go=1>Next</button>',
+          '<label>Zip <input id=c></label><button type=submit>Send</button>',
+        ];
+        let i = 0;
+        const root = document.getElementById('root');
+        const show = () => { root.innerHTML = steps[i]; };
+        root.addEventListener('click', (e) => { const d = e.target.dataset.go; if (d) { i += Number(d); show(); } });
+        show();
+      </script>`,
+    );
+    let r = (await tool('browser_read_form').run({}, ctx)).content;
+    await tool('browser_fill').run(
+      { fills: [{ id: ids(r).Name, value: 'Asha', source: 'user' }] },
+      ctx,
+    );
+    r = (await tool('browser_click').run({ id: button(r, 'Next') }, ctx)).content;
+    expect(r).toContain('"City"');
+    await tool('browser_fill').run(
+      { fills: [{ id: ids(r).City, value: 'Pune', source: 'user' }] },
+      ctx,
+    );
+    r = (await tool('browser_click').run({ id: button(r, 'Back') }, ctx)).content;
+    expect(r).toMatch(/"Name".*\(filled\)/);
+    await tool('browser_fill').run(
+      { fills: [{ id: ids(r).Name, value: 'Asha K', source: 'user' }] },
+      ctx,
+    );
+    r = (await tool('browser_click').run({ id: button(r, 'Next') }, ctx)).content;
+    expect(r).toMatch(/"City".*\(filled\)/);
+    r = (await tool('browser_click').run({ id: button(r, 'Next') }, ctx)).content;
+    await tool('browser_fill').run(
+      { fills: [{ id: ids(r).Zip, value: '411001', source: 'user' }] },
+      ctx,
+    );
+    await tool('browser_submit').run({ id: button(r, 'Send') }, ctx);
+    expect(waits[0].fields).toEqual([
+      { label: 'Name', value: 'Asha K' },
+      { label: 'City', value: 'Pune' },
+      { label: 'Zip', value: '411001' },
+    ]);
+  });
+
+  it('treats "Email *" and "Email required" as one question across reads', async () => {
+    const { ctx, page, waits } = await setup(['approved']);
+    await page.setContent('<label>Email * <input id=a></label><button type=submit>Send</button>');
+    let r = (await tool('browser_read_form').run({}, ctx)).content;
+    await tool('browser_fill').run(
+      { fills: [{ id: ids(r).Email, value: 'asha@example.com', source: 'user' }] },
+      ctx,
+    );
+    await page.setContent(
+      '<label>Email required <input id=a></label><button type=submit>Send</button>',
+    );
+    r = (await tool('browser_read_form').run({}, ctx)).content;
+    expect(r).toMatch(/"Email required".*\(filled\)/);
+    await tool('browser_submit').run({ id: button(r, 'Send') }, ctx);
+    expect(waits[0].fields).toEqual([{ label: 'Email *', value: 'asha@example.com' }]);
+  });
+
+  it('keeps one review row per answer when a question appears after an answer on the same page', async () => {
+    const { ctx, page, waits } = await setup(['approved']);
+    await page.setContent(
+      `<label>Student? <input id=a></label><div id=x hidden><label>School <input id=b></label></div>
+       <button type=submit>Send</button>
+       <script>document.getElementById('a').addEventListener('input', () => { document.getElementById('x').hidden = false; });</script>`,
+    );
+    let r = (await tool('browser_read_form').run({}, ctx)).content;
+    await tool('browser_fill').run(
+      { fills: [{ id: ids(r)['Student?'], value: 'yes', source: 'user' }] },
+      ctx,
+    );
+    r = (await tool('browser_read_form').run({}, ctx)).content;
+    expect(r).toMatch(/"Student\?".*\(filled\)/);
+    await tool('browser_fill').run(
+      { fills: [{ id: ids(r).School, value: 'Lincoln', source: 'user' }] },
+      ctx,
+    );
+    await tool('browser_submit').run({ id: button(r, 'Send') }, ctx);
+    expect(waits[0].fields).toEqual([
+      { label: 'Student?', value: 'yes' },
+      { label: 'School', value: 'Lincoln' },
+    ]);
+  });
+
+  it('maps a label with appended error text after a failed submit to the same answer', async () => {
+    const { ctx, page, waits } = await setup(['approved']);
+    await page.setContent('<label>Email <input id=a></label><button type=submit>Send</button>');
+    let r = (await tool('browser_read_form').run({}, ctx)).content;
+    await tool('browser_fill').run(
+      { fills: [{ id: ids(r).Email, value: 'asha@example.com', source: 'user' }] },
+      ctx,
+    );
+    await page.setContent(
+      '<label>Email * Please enter a valid email <input id=a></label><button type=submit>Send</button>',
+    );
+    r = (await tool('browser_read_form').run({}, ctx)).content;
+    expect(r).toMatch(/"Email \* Please enter a valid email".*\(filled\)/);
+    await tool('browser_submit').run({ id: button(r, 'Send') }, ctx);
+    expect(waits[0].fields).toEqual([{ label: 'Email', value: 'asha@example.com' }]);
   });
 });

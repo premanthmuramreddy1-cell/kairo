@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { PDFDocument } from 'pdf-lib';
 import type { Page } from 'playwright-core';
 import type { FieldChip } from '../events.js';
@@ -40,10 +41,46 @@ async function shot(ctx: ToolContext, page: Page) {
     ctx.emit({ type: 'screenshot', image: `data:image/jpeg;base64,${buf.toString('base64')}` });
 }
 
+// Answers are keyed by page (url + title) + question text + ordinal among same-question fields on
+// that page, so a revisit (Back, then Next) finds the same key. Other fields on the page never
+// change a key: a question revealed by an answer keeps every earlier answer. The page title stands
+// in for a section heading, which the reader does not expose.
+const ERROR_TAIL = /[*.!]\s+(please|this field|is required|enter a valid|invalid)\b.*$/i;
+const TRAIL = /(\s*\*+|\s*\((required|optional)\)|\s+required)$/i;
+const normLabel = (s: string) => {
+  let t = (
+    s
+      .split('\n')
+      .map((x) => x.trim())
+      .find(Boolean) ?? ''
+  ).replace(/\s+/g, ' ');
+  for (let prev = ''; prev !== t;) {
+    prev = t;
+    t = t.replace(ERROR_TAIL, '').replace(TRAIL, '').trim();
+  }
+  return t;
+};
+function fieldKeys(read: FormRead): Map<string, string> {
+  const page = createHash('sha1')
+    .update(JSON.stringify([read.url, read.title]))
+    .digest('hex')
+    .slice(0, 12);
+  const seen = new Map<string, number>();
+  return new Map(
+    read.fields.map((f) => {
+      const label = normLabel(f.label);
+      const n = seen.get(label) ?? 0;
+      seen.set(label, n + 1);
+      return [f.id, `${page}|${label}|${n}`];
+    }),
+  );
+}
+
 // Green = sure (profile or the user said so), amber = Kairo's guess, red = required and still missing.
 function chips(h: FormsHost, read: FormRead, profile: Profile): FieldChip[] {
+  const keys = fieldKeys(read);
   return read.fields.map((f) => {
-    const done = h.state.filled.get(`${read.url}#${f.id}`);
+    const done = h.state.filled.get(keys.get(f.id)!);
     if (done)
       return {
         id: f.id,
@@ -54,7 +91,11 @@ function chips(h: FormsHost, read: FormRead, profile: Profile): FieldChip[] {
     const key = matchProfileKey(f);
     if (f.value) return { id: f.id, label: f.label, status: 'green' };
     // Grey until typed (then green); red only when nothing can fill a required field.
-    return { id: f.id, label: f.label, status: f.required && !(key && profile[key]) ? 'red' : 'todo' };
+    return {
+      id: f.id,
+      label: f.label,
+      status: f.required && !(key && profile[key]) ? 'red' : 'todo',
+    };
   });
 }
 
@@ -80,14 +121,17 @@ async function describe(ctx: ToolContext, page: Page) {
     .filter((v): v is string => typeof v === 'string' && v.trim().length >= 3)
     .sort((a, b) => b.length - a.length);
   const redact = (t: string) => hidden.reduce((out, v) => out.split(v).join('[hidden]'), t);
+  const keys = fieldKeys(read);
   const lines = read.fields.map((f) => {
     const key = matchProfileKey(f);
     const src = key ? ` → profile:${key} (${profile[key] ? 'saved' : 'not saved'})` : '';
     const opts = f.options?.length ? ` options: ${f.options.join(' / ')}` : '';
-    const now = h.state.filled.has(`${read.url}#${f.id}`)
+    const now = h.state.filled.has(keys.get(f.id)!)
       ? ' (filled)'
       : f.value
-        ? secret(f) || hidden.includes(f.value) ? ' (already has a value, hidden)' : ` current: "${redact(f.value)}"`
+        ? secret(f) || hidden.includes(f.value)
+          ? ' (already has a value, hidden)'
+          : ` current: "${redact(f.value)}"`
         : ' NOT FILLED YET';
     const s = f.sensitive ? ` [${f.sensitive}: the user types this themselves]` : '';
     return `- ${f.id} [${f.kind}${f.required ? ', required' : ''}] "${f.label}"${opts}${src}${now}${s}`;
@@ -124,10 +168,16 @@ async function advance(ctx: ToolContext, page: Page, before: FormRead) {
   await page.waitForLoadState('domcontentloaded').catch(() => {});
   await page.waitForTimeout(400);
   const invalid = (await page
-    .evaluate(`[...document.querySelectorAll('input:invalid,select:invalid,textarea:invalid')].map((e) => e.getAttribute('data-kairo-id'))`)
+    .evaluate(
+      `[...document.querySelectorAll('input:invalid,select:invalid,textarea:invalid')].map((e) => e.getAttribute('data-kairo-id'))`,
+    )
     .catch(() => [])) as (string | null)[];
   const now = await readForm(page).catch(() => undefined);
-  const same = now && now.url === before.url && now.title === before.title && now.fields.map((f) => f.label).join('|') === before.fields.map((f) => f.label).join('|');
+  const same =
+    now &&
+    now.url === before.url &&
+    now.title === before.title &&
+    now.fields.map((f) => f.label).join('|') === before.fields.map((f) => f.label).join('|');
   if (same) {
     const ids = new Set(invalid.map((i) => i?.split(':')[0]));
     const missing = before.fields.filter((f) => ids.has(f.id)).map((f) => `${f.id} "${f.label}"`);
@@ -163,7 +213,9 @@ export const browserOpenTool: Tool = {
     const page = await h.page();
     // Asking to open the same form again mid-way resumes it instead of wiping the answers.
     if (h.state.read && h.state.pages > 1 && h.state.startUrl === url)
-      return { content: `This form is already open and filled up to page ${h.state.pages}; continuing there.\n${await describe(ctx, page)}` };
+      return {
+        content: `This form is already open and filled up to page ${h.state.pages}; continuing there.\n${await describe(ctx, page)}`,
+      };
     for (let attempt = 0; ; attempt++) {
       try {
         await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
@@ -252,6 +304,7 @@ export const browserFillTool: Tool = {
     const profile = await h.profile();
     const done: string[] = [];
     const problems: string[] = [];
+    const keys = fieldKeys(read);
     for (const f of a.fills as Fill[]) {
       const field = read.fields.find((x) => x.id === f?.id);
       if (!field) {
@@ -269,7 +322,7 @@ export const browserFillTool: Tool = {
         const files = f.files?.map((p) => userFile(p));
         await fillField(page, field, value, files);
         const shown = files ? files.map((p) => p.split('/').pop()).join(', ') : value;
-        h.state.filled.set(`${read.url}#${field.id}`, { label: field.label, value: shown, source });
+        h.state.filled.set(keys.get(field.id)!, { label: field.label, value: shown, source });
         done.push(`"${field.label}"${source === 'profile' ? ' (from profile)' : ''}`);
       } catch (e) {
         problems.push(`"${field.label}": ${(e as Error).message.split('\n')[0]}`);

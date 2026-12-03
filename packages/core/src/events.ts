@@ -44,7 +44,7 @@ export type KairoEvent = (
   | { type: 'done'; runId: string; threadId: string }
   // Sent first to every (re)connecting client: runs still going, with what they emitted so far (incl. open approvals).
   // Deadline Radar: a reminder is due or a watched page changed (not tied to a run).
-  | { type: 'alert'; runId: ''; kind: 'reminder' | 'watch'; title: string; body: string; url?: string }
+  | { type: 'alert'; runId: ''; kind: 'reminder' | 'watch'; title: string; body: string; url?: string; notified?: boolean } // notified: the desktop already showed the OS notification
   | { type: 'snapshot'; runId: ''; runs: { runId: string; threadId: string; steps: KairoEvent[] }[] }
 ) & { at?: number }; // at: when it happened (ms), for the Time-Travel Log
 

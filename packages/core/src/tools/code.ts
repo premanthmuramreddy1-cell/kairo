@@ -1,5 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import {
   basename,
@@ -38,6 +47,10 @@ const SOURCE_EXT: Record<Language, string[]> = {
   cpp: ['.cpp', '.cc', '.cxx'],
   java: ['.java'],
 };
+const TEST_FILE: Partial<Record<Language, RegExp>> = {
+  python: /(^|\/)test[^/]*\.py$|_test\.py$/,
+  javascript: /\.test\.[cm]?js$|[-_]test\.[cm]?js$|(^|\/)test(-[^/]*)?\.[cm]?js$|(^|\/)test\//, // node --test's own default names too
+};
 
 // A path inside this chat's workspace; never lets "../" or an absolute path escape it.
 export function inWorkspace(ctx: ToolContext, path: unknown) {
@@ -52,7 +65,8 @@ export function inWorkspace(ctx: ToolContext, path: unknown) {
     'Paths must stay inside the workspace (no "..").',
   );
   // Run code can leave symlinks behind: check where the path really lands, not just how it is spelled.
-  const LINK = 'That path goes through a link that leads outside the workspace, so Kairo will not touch it.';
+  const LINK =
+    'That path goes through a link that leads outside the workspace, so Kairo will not touch it.';
   const there = (p: string) => {
     try {
       return lstatSync(p);
@@ -61,20 +75,48 @@ export function inWorkspace(ctx: ToolContext, path: unknown) {
     }
   };
   need(!there(full)?.isSymbolicLink(), LINK);
-  const real = (p: string) => {
-    while (!there(p)) p = dirname(p); // deepest part that exists already
-    return realpathSync(p);
-  };
-  const root = real(resolve(ctx.outDir));
-  const landing = real(full);
+  const root = realTarget(resolve(ctx.outDir));
+  const landing = realTarget(full);
   need(landing === root || landing.startsWith(root + sep), LINK);
   return full;
 }
 
+const BROKEN_LINK = 'That path goes through a broken link, so Kairo will not touch it.';
+
+// Where a path really lands: links on the deepest existing part are followed, so a symlink cannot hide its target.
+function realTarget(p: string): string {
+  const tail: string[] = [];
+  let q = p;
+  while (true) {
+    try {
+      lstatSync(q);
+      break;
+    } catch {
+      const parent = dirname(q);
+      if (parent === q) break;
+      tail.unshift(basename(q));
+      q = parent;
+    }
+  }
+  try {
+    return join(realpathSync(q), ...tail);
+  } catch {
+    need(false, BROKEN_LINK);
+    throw new Error('unreachable');
+  }
+}
+
+// Whether a project file really lands inside its project folder, following links (a link inside the project can point outside).
+function landsInside(root: string, p: string) {
+  const r = realTarget(root);
+  const t = realTarget(p);
+  return t === r || t.startsWith(r + sep);
+}
+
 // A file of the user's own, given as an absolute or ~ path: inside their home folder, never a hidden one.
 export function userFile(path: string) {
-  const full = resolve(path.startsWith('~') ? join(homedir(), path.slice(1)) : path);
-  const rel = relative(homedir(), full);
+  const full = realTarget(resolve(path.startsWith('~') ? join(homedir(), path.slice(1)) : path));
+  const rel = relative(realTarget(homedir()), full);
   need(
     rel && !rel.startsWith('..') && !isAbsolute(rel),
     'I can only work with files inside your home folder.',
@@ -100,6 +142,7 @@ function sourceFiles(dir: string, lang: Language, depth = 0): string[] {
   if (depth > 5) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
     if (d.name.startsWith('.') || d.name === 'node_modules' || d.name === '__pycache__') return [];
+    if (d.isSymbolicLink()) return []; // a link may point outside the project; never lint or run it
     const full = join(dir, d.name);
     if (d.isDirectory()) return sourceFiles(full, lang, depth + 1);
     return SOURCE_EXT[lang].includes(extname(d.name)) ? [full] : [];
@@ -198,17 +241,26 @@ async function commands(
       return [[lang === 'c' ? 'cc' : 'c++', ['-fsyntax-only', '-Wall', ...files()]]];
   }
   if (mode === 'test') {
+    // Pass the test files explicitly: the runners' own discovery follows symlinks, sourceFiles does not.
+    // shortcut: test files are matched by name here, upgrade to each runner's own glob if they diverge.
+    const tests = () => {
+      const found = sourceFiles(dir, lang)
+        .map((f) => relative(dir, f))
+        .filter((f) => TEST_FILE[lang]?.test(f));
+      need(found.length, `There are no ${lang} test files in this project.`);
+      return found.slice(0, 50);
+    };
     if (lang === 'python') {
       const pytest =
         (await runSandboxed('python3', ['-c', 'import pytest'], { cwd: dir, timeoutMs: 10_000 }))
           .code === 0;
       return [
         pytest
-          ? ['python3', ['-m', 'pytest', '-q']]
-          : ['python3', ['-m', 'unittest', 'discover', '-v']],
+          ? ['python3', ['-m', 'pytest', '-q', ...tests()]]
+          : ['python3', ['-m', 'unittest', '-v', ...tests()]],
       ];
     }
-    if (lang === 'javascript') return [[node[0], ['--test'], { ...node[1] }]];
+    if (lang === 'javascript') return [[node[0], ['--test', ...tests()], { ...node[1] }]];
     throw new Error(
       `There is no standard test runner for ${lang}: write a small test program and run it with mode "run".`,
     );
@@ -276,7 +328,10 @@ export const runCodeTool: Tool = {
         `There is no project called "${a.project}". Use the folder name write_project returned.`,
       );
       if (file)
-        need(resolve(dir, file).startsWith(dir + sep), 'The file must be inside the project.');
+        need(
+          resolve(dir, file).startsWith(dir + sep) && landsInside(dir, resolve(dir, file)),
+          'The file must be inside the project.',
+        );
     }
     // macOS ships a javac stub that exists but fails without a JDK, so actually run it.
     if (lang === 'java') {

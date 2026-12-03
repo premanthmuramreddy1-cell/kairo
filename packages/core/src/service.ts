@@ -3,7 +3,15 @@ import { transcribe } from './voice.js';
 import { createRadar } from './radar.js';
 import { createSkills } from './skills.js';
 import { createIntegrations } from './integrations.js';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import JSZip from 'jszip';
@@ -35,7 +43,17 @@ async function zipFolder(dir: string) {
   const zip = new JSZip();
   const add = (d: string) => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
-      if (['.runs', '.kairo-bin', '.kairo-classes', 'node_modules', '__pycache__', '.pytest_cache'].includes(e.name)) continue;
+      if (
+        [
+          '.runs',
+          '.kairo-bin',
+          '.kairo-classes',
+          'node_modules',
+          '__pycache__',
+          '.pytest_cache',
+        ].includes(e.name)
+      )
+        continue;
       const full = join(d, e.name);
       if (e.isDirectory()) add(full);
       else if (e.isFile()) zip.file(relative(dir, full).split(sep).join('/'), readFileSync(full));
@@ -49,7 +67,9 @@ async function zipFolder(dir: string) {
 
 const toChat = (m: ThreadMessage): ChatMessage => ({
   role: m.role,
-  content: m.files?.length ? `${m.text}\n[Files made: ${m.files.map((f) => f.name).join(', ')}]` : m.text,
+  content: m.files?.length
+    ? `${m.text}\n[Files made: ${m.files.map((f) => f.name).join(', ')}]`
+    : m.text,
 });
 
 // The brain behind both shells: keys, threads, runs and the event stream.
@@ -60,12 +80,19 @@ export interface Application {
   at: number;
 }
 
-export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Cipher; fetch?: typeof fetch; headlessBrowser?: boolean; background?: boolean }) {
+export function createKairo(opts: {
+  dataDir: string;
+  outRoot: string;
+  cipher: Cipher;
+  fetch?: typeof fetch;
+  headlessBrowser?: boolean;
+  background?: boolean;
+}) {
   const doFetch = opts.fetch ?? fetch;
   const keystore = createKeystore(join(opts.dataDir, 'keys.enc'), opts.cipher);
   const threads = createThreadStore(join(opts.dataDir, 'threads'), opts.cipher);
   const router = createRouter({ getKey: keystore.getKey, fetch: doFetch });
-  const listeners = new Set<(e: KairoEvent) => void>();
+  const listeners = new Set<(e: KairoEvent) => boolean | void>();
   const runs = new Map<string, AbortController>();
   const busy = new Set<string>(); // threads with a run in progress
   const active = new Map<string, { threadId: string; steps: KairoEvent[] }>(); // for clients that reconnect mid-run
@@ -74,17 +101,33 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
   const pendingEdits = new Map<string, PendingEdit>(); // in memory: a restart expires unapproved edits
   const decided = new Map<string, 'applied' | 'discarded'>(); // decisions made while their run was still going
   const profile = createProfileStore(join(opts.dataDir, 'profile.enc'), opts.cipher);
-  const browser = createBrowser({ profileDir: join(opts.dataDir, 'browser'), headless: opts.headlessBrowser });
+  const browser = createBrowser({
+    profileDir: join(opts.dataDir, 'browser'),
+    headless: opts.headlessBrowser,
+  });
   let portal: ReturnType<typeof startPortal> | undefined;
   const appsFile = join(opts.dataDir, 'applications.json');
-  const radar = createRadar({ file: join(opts.dataDir, 'radar.enc'), cipher: opts.cipher, fetch: doFetch, alert: (a) => broadcast({ type: 'alert', runId: '', ...a }) });
-  const integrations = createIntegrations({ file: join(opts.dataDir, 'integrations.enc'), cipher: opts.cipher, fetch: doFetch });
+  const radar = createRadar({
+    file: join(opts.dataDir, 'radar.enc'),
+    cipher: opts.cipher,
+    fetch: doFetch,
+    alert: (a) => broadcast({ type: 'alert', runId: '', ...a }), // false when no UI is listening
+  });
+  const integrations = createIntegrations({
+    file: join(opts.dataDir, 'integrations.enc'),
+    cipher: opts.cipher,
+    fetch: doFetch,
+  });
   const skills = createSkills({ file: join(opts.dataDir, 'skills.enc'), cipher: opts.cipher });
-  const readApps = (): Application[] => (existsSync(appsFile) ? JSON.parse(readFileSync(appsFile, 'utf8')) : []);
+  const readApps = (): Application[] =>
+    existsSync(appsFile) ? JSON.parse(readFileSync(appsFile, 'utf8')) : [];
   // Form state and browser tab per chat, so a form survives an ask_user pause between messages.
   const formsByThread = new Map<string, { state: FormsHost['state']; page?: Page }>();
   // Waits only the user's own click can answer (submit, hand-off, risky site).
-  const waiters = new Map<string, { kind: WaitKind; resolve: (a: 'approved' | 'declined') => void }>();
+  const waiters = new Map<
+    string,
+    { kind: WaitKind; resolve: (a: 'approved' | 'declined') => void }
+  >();
 
   // Records approve/discard on the saved edit card so reopening the chat shows what happened.
   const markEdit = async (id: string, status: 'applied' | 'discarded', threadId: string) => {
@@ -99,31 +142,37 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
   const resolveFile = (path: unknown) => {
     if (typeof path !== 'string') throw new Error('Unknown file');
     const full = resolve(path);
-    if (!full.startsWith(outRoot + sep) || !existsSync(full)) throw new Error('That file is not one Kairo made, or it was moved.');
+    if (!full.startsWith(outRoot + sep) || !existsSync(full))
+      throw new Error('That file is not one Kairo made, or it was moved.');
     return full;
   };
   const takeEdit = (id: unknown) => {
     const edit = typeof id === 'string' ? pendingEdits.get(id) : undefined;
-    if (!edit) throw new Error('This change expired (Kairo was restarted or it was already handled). Ask Kairo to make it again.');
+    if (!edit)
+      throw new Error(
+        'This change expired (Kairo was restarted or it was already handled). Ask Kairo to make it again.',
+      );
     pendingEdits.delete(id as string);
     return edit;
   };
 
   // Waits only the user's own click can answer (submit, hand-off, risky site, approvals).
-  const waitFor = (emit: (e: any) => void, signal: AbortSignal) => (req: Parameters<FormsHost['waitForUser']>[0]): Promise<'approved' | 'declined'> =>
-        new Promise((resolve) => {
-          const id = randomUUID();
-          const done = (answer: 'approved' | 'declined') => {
-            if (!waiters.delete(id)) return;
-            signal.removeEventListener('abort', stop);
-            emit({ type: 'wait:end', id, answer });
-            resolve(answer);
-          };
-          const stop = () => done('declined');
-          waiters.set(id, { kind: req.kind, resolve: done });
-          signal.addEventListener('abort', stop, { once: true });
-          emit({ type: 'wait', id, ...req });
-        });
+  const waitFor =
+    (emit: (e: any) => void, signal: AbortSignal) =>
+    (req: Parameters<FormsHost['waitForUser']>[0]): Promise<'approved' | 'declined'> =>
+      new Promise((resolve) => {
+        const id = randomUUID();
+        const done = (answer: 'approved' | 'declined') => {
+          if (!waiters.delete(id)) return;
+          signal.removeEventListener('abort', stop);
+          emit({ type: 'wait:end', id, answer });
+          resolve(answer);
+        };
+        const stop = () => done('declined');
+        waiters.set(id, { kind: req.kind, resolve: done });
+        signal.addEventListener('abort', stop, { once: true });
+        emit({ type: 'wait', id, ...req });
+      });
 
   const formsHost = (threadId: string, emit: (e: any) => void, signal: AbortSignal): FormsHost => {
     let entry = formsByThread.get(threadId);
@@ -140,19 +189,26 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
       waitForUser: waitFor(emit, signal),
       async logApplication(entry) {
         mkdirSync(opts.dataDir, { recursive: true });
-        writeFileSync(appsFile, JSON.stringify([...readApps(), { ...entry, at: Date.now() }], null, 2), { mode: 0o600 });
+        writeFileSync(
+          appsFile,
+          JSON.stringify([...readApps(), { ...entry, at: Date.now() }], null, 2),
+          { mode: 0o600 },
+        );
       },
     };
   };
 
+  // True only if at least one listener returned exactly true (void, false or a throw = not delivered).
   const broadcast = (e: KairoEvent) => {
+    let received = false;
     for (const l of listeners) {
       try {
-        l(e);
+        if (l(e) === true) received = true;
       } catch {
         // one broken listener must not stop the others
       }
     }
+    return received;
   };
 
   if (opts.background !== false) radar.start(); // reminders and watchers run while Kairo is open
@@ -161,16 +217,23 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
     listKeys: keystore.listKeys,
     setKey: keystore.setKey,
     // Push-to-talk audio from either shell; the UI never calls the speech model itself.
-    transcribe: (audio: Uint8Array, mime: string) => transcribe(audio, mime, { getKey: keystore.getKey, fetch: doFetch }),
+    transcribe: (audio: Uint8Array, mime: string) =>
+      transcribe(audio, mime, { getKey: keystore.getKey, fetch: doFetch }),
     listThreads: threads.list,
     getThread: (id: string) => threads.get(id),
 
-    onEvent(listener: (e: KairoEvent) => void) {
+    // A listener returns true once it has really delivered the event (reminders and alerts depend on it).
+    onEvent(listener: (e: KairoEvent) => boolean | void) {
       listeners.add(listener);
+      void radar.tick().catch(() => {}); // a UI that just opened gets reminders that came due while it was closed
       return () => void listeners.delete(listener);
     },
 
-    snapshot: (): KairoEvent => ({ type: 'snapshot', runId: '', runs: [...active].map(([runId, r]) => ({ runId, threadId: r.threadId, steps: [...r.steps] })) }),
+    snapshot: (): KairoEvent => ({
+      type: 'snapshot',
+      runId: '',
+      runs: [...active].map(([runId, r]) => ({ runId, threadId: r.threadId, steps: [...r.steps] })),
+    }),
 
     async stop(runId: string) {
       runs.get(runId)?.abort();
@@ -178,12 +241,15 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
 
     async send(threadId: unknown, text: unknown) {
       if (typeof text !== 'string' || !text.trim()) throw new Error('Type a message first.');
-      if (text.length > MAX_MESSAGE_CHARS) throw new Error('That message is too long. Attach it as a file instead.');
-      const thread = typeof threadId === 'string' ? await threads.get(threadId) : threads.create(text);
+      if (text.length > MAX_MESSAGE_CHARS)
+        throw new Error('That message is too long. Attach it as a file instead.');
+      const thread =
+        typeof threadId === 'string' ? await threads.get(threadId) : threads.create(text);
       if (!thread) throw new Error('That chat no longer exists.');
       // Check and reserve with no await in between, so two quick sends can't both pass.
       if (busy.has(thread.id)) throw new Error('Still working in this chat. Wait or press Stop.');
-      if (runs.size >= MAX_PARALLEL_RUNS) throw new Error('Kairo is already on 3 tasks. Stop one or wait a moment.');
+      if (runs.size >= MAX_PARALLEL_RUNS)
+        throw new Error('Kairo is already on 3 tasks. Stop one or wait a moment.');
       const runId = randomUUID();
       const controller = new AbortController();
       runs.set(runId, controller);
@@ -193,7 +259,10 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
       // A form is mid-way in this chat (e.g. after ask_user): keep the strong model and say where we are.
       const form = formsByThread.get(thread.id)?.state;
       if (form?.read)
-        history.push({ role: 'user', content: `(Kairo status, not from the user) A form is open in the browser on page ${form.pages}: "${form.read.title}". Continue it: call browser_read_form, fill the user's answers, and do not reopen it.` });
+        history.push({
+          role: 'user',
+          content: `(Kairo status, not from the user) A form is open in the browser on page ${form.pages}: "${form.read.title}". Continue it: call browser_read_form, fill the user's answers, and do not reopen it.`,
+        });
       thread.messages.push({ role: 'user', text, at: Date.now() });
       thread.updatedAt = Date.now();
       try {
@@ -222,7 +291,7 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
             router,
             tools: TOOLS,
             ctx: {
-              outDir: join(outRoot, safeName(thread.title, 'Untitled chat')),
+              outDir: join(outRoot, `${safeName(thread.title, 'Untitled chat')} ${thread.id}`), // id keeps same-titled chats apart
               fetch: doFetch,
               proposeEdit: (edit) => {
                 const id = randomUUID();
@@ -240,7 +309,8 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
             tier: form?.read ? 'smart' : undefined,
             skills: await skills.list().catch(() => []),
           });
-          for (const f of result.files) if (f.editId && decided.has(f.editId)) f.status = decided.get(f.editId);
+          for (const f of result.files)
+            if (f.editId && decided.has(f.editId)) f.status = decided.get(f.editId);
           reply = { role: 'assistant', text: result.text, files: result.files, at: Date.now() };
         } catch (e) {
           const message = controller.signal.aborted ? 'Stopped.' : (e as Error).message;
@@ -248,10 +318,16 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
           reply = { role: 'assistant', text: message, at: Date.now() };
         }
         const lastModel = [...steps].reverse().find((s) => s.type === 'model');
-        Object.assign(reply, { steps, durationMs: Date.now() - started, model: lastModel?.type === 'model' ? lastModel.model : undefined });
+        Object.assign(reply, {
+          steps,
+          durationMs: Date.now() - started,
+          model: lastModel?.type === 'model' ? lastModel.model : undefined,
+        });
         thread.messages.push(reply);
         thread.updatedAt = Date.now();
-        await threads.save(thread).catch((e) => emit({ type: 'error', message: `Could not save this chat: ${e.message}` }));
+        await threads
+          .save(thread)
+          .catch((e) => emit({ type: 'error', message: `Could not save this chat: ${e.message}` }));
         runs.delete(runId);
         busy.delete(thread.id);
         active.delete(runId);
@@ -266,7 +342,9 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
       const edit = takeEdit(id);
       if (!existsSync(edit.path) || readFileSync(edit.path, 'utf8') !== edit.before) {
         await markEdit(id as string, 'discarded', edit.threadId);
-        throw new Error('That file changed since Kairo suggested this edit, so nothing was written. Ask again for a fresh diff.');
+        throw new Error(
+          'That file changed since Kairo suggested this edit, so nothing was written. Ask again for a fresh diff.',
+        );
       }
       writeFileSync(edit.path, edit.after);
       await markEdit(id as string, 'applied', edit.threadId);

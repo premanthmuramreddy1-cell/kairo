@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import JSZip from 'jszip';
 import { describe, expect, it, vi } from 'vitest';
-import { createKairo, type KairoEvent } from '@kairo/core';
+import { createKairo, createRadar, type KairoEvent } from '@kairo/core';
 import { modelReply, tempDir, testCipher } from './helpers';
 
 const until = (kairo: ReturnType<typeof createKairo>, type: KairoEvent['type']) =>
@@ -25,10 +25,18 @@ describe('kairo service', () => {
     };
     let groqStep = 0;
     const fetch = vi.fn(async (url: string | URL | Request) => {
-      if (String(url).includes('googleapis')) return new Response('{"error":"API key revoked"}', { status: 401 });
-      return groqStep++ === 0 ? modelReply({ calls: [['make_presentation', deck]] }) : modelReply({ content: 'Your deck is ready.' });
+      if (String(url).includes('googleapis'))
+        return new Response('{"error":"API key revoked"}', { status: 401 });
+      return groqStep++ === 0
+        ? modelReply({ calls: [['make_presentation', deck]] })
+        : modelReply({ content: 'Your deck is ready.' });
     });
-    const kairo = createKairo({ dataDir, outRoot, cipher, fetch: fetch as typeof globalThis.fetch });
+    const kairo = createKairo({
+      dataDir,
+      outRoot,
+      cipher,
+      fetch: fetch as typeof globalThis.fetch,
+    });
     await kairo.setKey('gemini', 'revoked-key');
     await kairo.setKey('groq', 'groq-key');
 
@@ -39,17 +47,30 @@ describe('kairo service', () => {
     await done;
 
     expect(events.some((e) => e.type === 'error')).toBe(false); // the user never sees the Gemini failure
-    expect(events.filter((e) => e.type === 'model').map((e: any) => e.provider)).toEqual(['groq', 'groq']);
+    expect(events.filter((e) => e.type === 'model').map((e: any) => e.provider)).toEqual([
+      'groq',
+      'groq',
+    ]);
     const file = events.find((e) => e.type === 'file') as Extract<KairoEvent, { type: 'file' }>;
-    expect(file.file.path.startsWith(join(outRoot, 'Make a 2-slide PPT on photosynthesis'))).toBe(true);
+    expect(file.file.path.startsWith(join(outRoot, 'Make a 2-slide PPT on photosynthesis'))).toBe(
+      true,
+    );
     expect(kairo.resolveFile(file.file.path)).toBe(file.file.path);
 
     // "Close and reopen": a fresh service over the same folder sees the whole thread.
-    const reopened = createKairo({ dataDir, outRoot, cipher, fetch: fetch as typeof globalThis.fetch });
+    const reopened = createKairo({
+      dataDir,
+      outRoot,
+      cipher,
+      fetch: fetch as typeof globalThis.fetch,
+    });
     expect((await reopened.listThreads()).map((t) => t.id)).toEqual([threadId]);
     const thread = await reopened.getThread(threadId);
     expect(thread!.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
-    expect(thread!.messages[1]).toMatchObject({ text: 'Your deck is ready.', model: 'openai/gpt-oss-120b' });
+    expect(thread!.messages[1]).toMatchObject({
+      text: 'Your deck is ready.',
+      model: 'openai/gpt-oss-120b',
+    });
     expect(thread!.messages[1].files).toHaveLength(1);
     expect(thread!.messages[1].steps!.map((s) => s.type)).toContain('tool:end');
   });
@@ -58,16 +79,26 @@ describe('kairo service', () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const fetch = vi.fn(async () => (await gate, modelReply({ content: 'ok' })));
-    const kairo = createKairo({ dataDir: tempDir(), outRoot: tempDir(), cipher: testCipher(), fetch: fetch as any });
+    const kairo = createKairo({
+      dataDir: tempDir(),
+      outRoot: tempDir(),
+      cipher: testCipher(),
+      fetch: fetch as any,
+    });
     await kairo.setKey('groq', 'k');
     release();
     let done = until(kairo, 'done');
     const { threadId } = await kairo.send(null, 'first');
     await done;
     done = until(kairo, 'done');
-    const both = await Promise.allSettled([kairo.send(threadId, 'second'), kairo.send(threadId, 'third')]);
+    const both = await Promise.allSettled([
+      kairo.send(threadId, 'second'),
+      kairo.send(threadId, 'third'),
+    ]);
     expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
-    expect((both.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason.message).toContain('Still working');
+    expect(
+      (both.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason.message,
+    ).toContain('Still working');
     await done;
     const texts = (await kairo.getThread(threadId))!.messages.map((m) => m.text);
     expect(texts).toHaveLength(4); // first, its reply, one of second/third, its reply
@@ -77,7 +108,12 @@ describe('kairo service', () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const fetch = vi.fn(async () => (await gate, modelReply({ content: 'ok' })));
-    const kairo = createKairo({ dataDir: tempDir(), outRoot: tempDir(), cipher: testCipher(), fetch: fetch as any });
+    const kairo = createKairo({
+      dataDir: tempDir(),
+      outRoot: tempDir(),
+      cipher: testCipher(),
+      fetch: fetch as any,
+    });
     await kairo.setKey('groq', 'k');
     const started = until(kairo, 'start');
     const { threadId, runId } = await kairo.send(null, 'hello');
@@ -93,16 +129,23 @@ describe('kairo service', () => {
   });
 
   it('shows one plain error when no provider works, and saves it in the thread', async () => {
-    const kairo = createKairo({ dataDir: tempDir(), outRoot: tempDir(), cipher: testCipher(), fetch: vi.fn() as any });
+    const kairo = createKairo({
+      dataDir: tempDir(),
+      outRoot: tempDir(),
+      cipher: testCipher(),
+      fetch: vi.fn() as any,
+    });
     const err = until(kairo, 'error');
     const done = until(kairo, 'done');
     const { threadId } = await kairo.send(null, 'hello');
-    expect(((await err) as any).message).toContain('Add a free Gemini, Groq, OpenRouter or NVIDIA key');
+    expect(((await err) as any).message).toContain(
+      'Add a free Gemini, Groq, OpenRouter or NVIDIA key',
+    );
     await done;
     expect((await kairo.getThread(threadId))!.messages).toHaveLength(2);
   });
 
-  it('writes a change to the user\'s file only after Approve, and records the decision on the card', async () => {
+  it("writes a change to the user's file only after Approve, and records the decision on the card", async () => {
     const dir = join(homedir(), `kairo-approve-test-${Date.now()}`);
     mkdirSync(dir);
     try {
@@ -111,10 +154,17 @@ describe('kairo service', () => {
       let step = 0;
       const fetch = vi.fn(async () =>
         step++ === 0
-          ? modelReply({ calls: [['edit_code', { path: file, edits: [{ find: '1/0', replace: '1/1' }] }]] })
+          ? modelReply({
+              calls: [['edit_code', { path: file, edits: [{ find: '1/0', replace: '1/1' }] }]],
+            })
           : modelReply({ content: 'Approve the fix to stop the ZeroDivisionError.' }),
       );
-      const kairo = createKairo({ dataDir: tempDir(), outRoot: tempDir(), cipher: testCipher(), fetch: fetch as any });
+      const kairo = createKairo({
+        dataDir: tempDir(),
+        outRoot: tempDir(),
+        cipher: testCipher(),
+        fetch: fetch as any,
+      });
       await kairo.setKey('groq', 'k');
       const fileEvent = until(kairo, 'file');
       const done = until(kairo, 'done');
@@ -142,9 +192,16 @@ describe('kairo service', () => {
       writeFileSync(file, 'let a = 1;\n');
       let step = 0;
       const fetch = vi.fn(async () =>
-        step++ === 0 ? modelReply({ calls: [['edit_code', { path: file, content: 'let a = 2;\n' }]] }) : modelReply({ content: 'ok' }),
+        step++ === 0
+          ? modelReply({ calls: [['edit_code', { path: file, content: 'let a = 2;\n' }]] })
+          : modelReply({ content: 'ok' }),
       );
-      const kairo = createKairo({ dataDir: tempDir(), outRoot: tempDir(), cipher: testCipher(), fetch: fetch as any });
+      const kairo = createKairo({
+        dataDir: tempDir(),
+        outRoot: tempDir(),
+        cipher: testCipher(),
+        fetch: fetch as any,
+      });
       await kairo.setKey('groq', 'k');
       const fileEvent = until(kairo, 'file');
       const done = until(kairo, 'done');
@@ -183,10 +240,45 @@ describe('kairo service', () => {
     await expect(kairo.send('../../etc/passwd', 'hi')).rejects.toThrow('Unknown thread');
     expect(() => kairo.resolveFile('/etc/passwd')).toThrow('not one Kairo made');
   });
+
+  it('gives two chats with the same opening prompt separate output folders', async () => {
+    const deck = {
+      title: 'Photosynthesis',
+      slides: [{ layout: 'title', title: 'Photosynthesis' }],
+    };
+    let step = 0;
+    const fetch = vi.fn(async () =>
+      step++ % 2 === 0
+        ? modelReply({ calls: [['make_presentation', deck]] })
+        : modelReply({ content: 'Your deck is ready.' }),
+    );
+    const outRoot = tempDir();
+    const kairo = createKairo({
+      dataDir: tempDir(),
+      outRoot,
+      cipher: testCipher(),
+      fetch: fetch as any,
+    });
+    await kairo.setKey('groq', 'groq-key');
+    const paths: string[] = [];
+    kairo.onEvent(
+      (e) =>
+        e.type === 'file' && paths.push((e as Extract<KairoEvent, { type: 'file' }>).file.path),
+    );
+    for (let run = 0; run < 2; run++) {
+      const done = until(kairo, 'done');
+      await kairo.send(null, 'Make a 2-slide PPT on photosynthesis');
+      await done;
+    }
+    expect(paths).toHaveLength(2);
+    expect(dirname(paths[0])).not.toBe(dirname(paths[1]));
+    expect(paths[1].startsWith(join(outRoot, 'Make a 2-slide PPT on photosynthesis'))).toBe(true);
+    await kairo.close();
+  });
 });
 
 describe('kairo service: forms', () => {
-  it('pauses a run for the user\'s submit approval, keeps the profile and tracker, and never saves screenshots', async () => {
+  it("pauses a run for the user's submit approval, keeps the profile and tracker, and never saves screenshots", async () => {
     let step = 0;
     const replies = [
       modelReply({ calls: [['browser_open', { url: 'demo:microsoft' }]] }),
@@ -194,10 +286,18 @@ describe('kairo service: forms', () => {
       modelReply({ content: 'Sent with your approval.' }),
     ];
     const fetch = vi.fn(async () => replies[step++]);
-    const kairo = createKairo({ dataDir: tempDir(), outRoot: tempDir(), cipher: testCipher(), fetch: fetch as any, headlessBrowser: true });
+    const kairo = createKairo({
+      dataDir: tempDir(),
+      outRoot: tempDir(),
+      cipher: testCipher(),
+      fetch: fetch as any,
+      headlessBrowser: true,
+    });
     try {
       await kairo.setKey('groq', 'groq-key');
-      expect(await kairo.setProfile({ email: 'asha@example.com' })).toEqual({ email: 'asha@example.com' });
+      expect(await kairo.setProfile({ email: 'asha@example.com' })).toEqual({
+        email: 'asha@example.com',
+      });
       expect(await kairo.getProfile()).toEqual({ email: 'asha@example.com' });
       expect(await kairo.listApplications()).toEqual([]);
       await expect(kairo.answerWait('nope', 'approved')).rejects.toThrow('already finished');
@@ -220,4 +320,51 @@ describe('kairo service: forms', () => {
       await kairo.close();
     }
   }, 60_000);
+
+  it('keeps a due reminder until a window subscribes, then alerts once', async () => {
+    const dataDir = tempDir();
+    const cipher = testCipher();
+    const base = Date.now() - 3_600_000;
+    // Written while no window existed: the service's own radar would be the one to fire it.
+    await createRadar({
+      file: join(dataDir, 'radar.enc'),
+      cipher,
+      alert: () => false,
+      now: () => base,
+    }).addReminder('Submit the form', base + 60_000);
+    const kairo = createKairo({ dataDir, outRoot: tempDir(), cipher, background: false });
+    expect((await kairo.listRadar()).reminders).toHaveLength(1);
+    const alerts: KairoEvent[] = [];
+    kairo.onEvent((e) => {
+      if (e.type !== 'alert') return;
+      alerts.push(e);
+      return true; // delivered
+    });
+    await vi.waitFor(async () => expect((await kairo.listRadar()).reminders).toEqual([]));
+    expect(alerts.map((e: any) => e.body)).toEqual(['Submit the form']);
+    await kairo.close();
+  });
+  it('keeps a due reminder when no listener takes it, and a listener that returns nothing does not count', async () => {
+    const dataDir = tempDir();
+    const cipher = testCipher();
+    const base = Date.now() - 3_600_000;
+    await createRadar({
+      file: join(dataDir, 'radar.enc'),
+      cipher,
+      alert: () => false,
+      now: () => base,
+    }).addReminder('Pay the fee', base + 60_000);
+    const kairo = createKairo({ dataDir, outRoot: tempDir(), cipher }); // background radar on, no UI yet
+    await vi.waitFor(async () => expect((await kairo.listRadar()).reminders).toHaveLength(1));
+    const seen: KairoEvent[] = [];
+    const off = kairo.onEvent((e) => {
+      if (e.type === 'alert') seen.push(e); // returns undefined: heard, not delivered
+    });
+    await vi.waitFor(() => expect(seen).toHaveLength(1)); // the tick reached the listener
+    expect((await kairo.listRadar()).reminders).toHaveLength(1);
+    off();
+    kairo.onEvent((e) => e.type === 'alert' || undefined); // a real window now
+    await vi.waitFor(async () => expect((await kairo.listRadar()).reminders).toEqual([]));
+    await kairo.close();
+  });
 });
