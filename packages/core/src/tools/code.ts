@@ -55,7 +55,7 @@ function inWorkspace(ctx: ToolContext, path: unknown) {
 }
 
 // A file of the user's own, given as an absolute or ~ path: inside their home folder, never a hidden one.
-function userFile(path: string) {
+export function userFile(path: string) {
   const full = resolve(path.startsWith('~') ? join(homedir(), path.slice(1)) : path);
   const rel = relative(homedir(), full);
   need(

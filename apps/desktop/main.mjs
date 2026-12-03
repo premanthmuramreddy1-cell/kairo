@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, systemPreferences } from 'electron';
 import { copyFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +39,21 @@ async function setupKairo(win) {
   handle('previewUrl', (path) => kairo.previewUrl(path));
   handle('applyEdit', (id) => kairo.applyEdit(id));
   handle('discardEdit', (id) => kairo.discardEdit(id));
+  // A final form submit needs the hold-to-confirm in the UI and then Touch ID where the Mac has it.
+  handle('answerWait', async (id, answer) => {
+    if (answer === 'approved' && kairo.waitKind(id) === 'submit' && process.platform === 'darwin' && systemPreferences.canPromptTouchID()) {
+      try {
+        await systemPreferences.promptTouchID('approve submitting this form');
+      } catch {
+        throw new Error('Touch ID was not confirmed, so nothing was submitted. Hold again to retry.');
+      }
+    }
+    return kairo.answerWait(id, answer);
+  });
+  handle('getProfile', () => kairo.getProfile());
+  handle('setProfile', (profile) => kairo.setProfile(profile));
+  handle('listApplications', () => kairo.listApplications());
+  app.on('before-quit', () => void kairo.close());
   kairo.onEvent((e) => !win.isDestroyed() && win.webContents.send('kairo:event', e));
 }
 

@@ -11,6 +11,13 @@ export interface FileCard {
   editId?: string; // edit: id for approve / discard
   status?: 'pending' | 'applied' | 'discarded'; // edit
 }
+export type WaitKind = 'submit' | 'handoff' | 'risk';
+export interface FieldChip {
+  id: string;
+  label: string;
+  status: 'green' | 'amber' | 'red' | 'todo';
+  value?: string;
+}
 export interface PlanStep {
   text: string;
   status: 'todo' | 'doing' | 'done';
@@ -26,6 +33,10 @@ export type KairoEvent =
   | { type: 'tool:end'; runId: string; id: string; ok: boolean; summary: string }
   | { type: 'file'; runId: string; file: FileCard }
   | { type: 'ask'; runId: string; questions: string[] }
+  | { type: 'form'; runId: string; title: string; url: string; fields: FieldChip[]; page: number }
+  | { type: 'screenshot'; runId: string; image: string } // jpeg data URL of the live browser view
+  | { type: 'wait'; runId: string; id: string; kind: WaitKind; title: string; detail: string; fields?: { label: string; value: string }[] }
+  | { type: 'wait:end'; runId: string; id: string; answer: 'approved' | 'declined' }
   | { type: 'export'; runId: string; path: string } // opens the save dialog (desktop) or a download (web)
   | { type: 'final'; runId: string; text: string }
   | { type: 'error'; runId: string; message: string }

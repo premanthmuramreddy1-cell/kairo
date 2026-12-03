@@ -1,6 +1,7 @@
 import { askUserTool } from './ask.js';
 import { editCodeTool, exportFileTool, readCodeTool, runCodeTool, writeProjectTool } from './code.js';
 import { documentTool } from './document.js';
+import { FORM_TOOLS } from './forms.js';
 import { pdfTool } from './pdf.js';
 import { planTool, planUpdateTool } from './plan.js';
 import { presentationTool } from './presentation.js';
@@ -24,5 +25,6 @@ export const TOOLS: Tool[] = [
   readCodeTool,
   editCodeTool,
   exportFileTool,
+  ...FORM_TOOLS,
 ];
-export type { Tool, ToolContext, ToolResult } from './types.js';
+export type { FormsHost, Tool, ToolContext, ToolResult } from './types.js';

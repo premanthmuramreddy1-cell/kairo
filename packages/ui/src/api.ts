@@ -52,6 +52,10 @@ const httpApi: KairoAPI = {
   previewUrl: (path) => call<{ url: string }>(`/api/preview?path=${encodeURIComponent(path)}`).then((r) => r.url),
   applyEdit: (id) => call(`/api/edits/${encodeURIComponent(id)}/apply`, {}),
   discardEdit: (id) => call(`/api/edits/${encodeURIComponent(id)}/discard`, {}),
+  answerWait: (id, answer) => call(`/api/waits/${encodeURIComponent(id)}`, { answer }),
+  getProfile: () => call('/api/profile'),
+  setProfile: (profile) => call('/api/profile', profile),
+  listApplications: () => call('/api/applications'),
   showInFolder: async () => {
     throw new Error('Show in folder works in the desktop app. In the browser, use Export.');
   },

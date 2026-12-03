@@ -21,6 +21,10 @@ contextBridge.exposeInMainWorld('kairo', {
   previewUrl: (path) => call('previewUrl', path),
   applyEdit: (id) => call('applyEdit', id),
   discardEdit: (id) => call('discardEdit', id),
+  answerWait: (id, answer) => call('answerWait', id, answer),
+  getProfile: () => call('getProfile'),
+  setProfile: (profile) => call('setProfile', profile),
+  listApplications: () => call('listApplications'),
   onEvent: (listener) => {
     const wrapped = (_e, event) => listener(event);
     ipcRenderer.on('kairo:event', wrapped);

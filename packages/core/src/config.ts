@@ -43,3 +43,26 @@ export const COOLDOWN_MS = 60_000;
 // A model that takes longer than this counts as failed; hard tasks write whole files, so they get longer.
 export const REQUEST_TIMEOUT_MS: Record<Tier, number> = { fast: 20_000, smart: 60_000 };
 export const HANG_COOLDOWN_MS = 300_000; // a hung provider tends to hang again, so bench it longer
+
+// What Kairo can fill for the user. Stored encrypted on this device only.
+export const PROFILE_FIELDS = [
+  ['fullName', 'Full name'],
+  ['firstName', 'First name'],
+  ['lastName', 'Last name'],
+  ['dob', 'Date of birth (YYYY-MM-DD)'],
+  ['gender', 'Gender'],
+  ['email', 'Email'],
+  ['phone', 'Phone'],
+  ['address', 'Address'],
+  ['city', 'City'],
+  ['state', 'State'],
+  ['pincode', 'PIN code'],
+  ['fatherName', "Father's name"],
+  ['motherName', "Mother's name"],
+  ['category', 'Category (General / OBC / SC / ST / EWS)'],
+  ['school10', 'Class 10 board / school'],
+  ['marks10', 'Class 10 marks (%)'],
+  ['marks12', 'Class 12 marks (%)'],
+  ['rollNumber', 'Roll number'],
+  ['college', 'College'],
+] as const;

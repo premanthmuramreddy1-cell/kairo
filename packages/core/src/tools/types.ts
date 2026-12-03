@@ -1,4 +1,18 @@
-import type { Emit, FileCard, PlanStep } from '../events.js';
+import type { Page } from 'playwright-core';
+import type { Emit, FileCard, PlanStep, WaitKind } from '../events.js';
+import type { FormRead } from '../forms/page.js';
+import type { Profile } from '../forms/profile.js';
+
+// What the form tools need from the service. State lives per chat, so a form survives an ask_user pause.
+export interface FormsHost {
+  page(): Promise<Page>;
+  state: { startUrl?: string; read?: FormRead; filled: Map<string, { label: string; value: string; source: 'profile' | 'user' | 'guess' }>; pages: number };
+  portalUrl(path: string): Promise<string>;
+  profile(): Promise<Profile>;
+  // Resolves only from the user's own click in the UI (hold-to-confirm for submits); the model cannot answer it.
+  waitForUser(req: { kind: WaitKind; title: string; detail: string; fields?: { label: string; value: string }[] }): Promise<'approved' | 'declined'>;
+  logApplication(entry: { title: string; url: string; proof: string }): Promise<void>;
+}
 
 export interface ToolContext {
   outDir: string; // where this thread's files go
@@ -8,6 +22,7 @@ export interface ToolContext {
   plan: PlanStep[]; // live checklist shared by plan / plan_update
   // Holds a change to one of the user's own files until they approve it; returns its id.
   proposeEdit?(edit: { path: string; before: string; after: string }): string;
+  forms?: FormsHost;
 }
 export interface ToolResult {
   content: string; // what the model sees

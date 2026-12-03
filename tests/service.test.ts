@@ -146,3 +146,40 @@ describe('kairo service', () => {
     expect(() => kairo.resolveFile('/etc/passwd')).toThrow('not one Kairo made');
   });
 });
+
+describe('kairo service: forms', () => {
+  it('pauses a run for the user\'s submit approval, keeps the profile and tracker, and never saves screenshots', async () => {
+    let step = 0;
+    const replies = [
+      modelReply({ calls: [['browser_open', { url: 'demo:microsoft' }]] }),
+      modelReply({ calls: [['browser_submit', { id: 'k3' }]] }),
+      modelReply({ content: 'Sent with your approval.' }),
+    ];
+    const fetch = vi.fn(async () => replies[step++]);
+    const kairo = createKairo({ dataDir: tempDir(), outRoot: tempDir(), cipher: testCipher(), fetch: fetch as any, headlessBrowser: true });
+    try {
+      await kairo.setKey('groq', 'groq-key');
+      expect(await kairo.setProfile({ email: 'asha@example.com' })).toEqual({ email: 'asha@example.com' });
+      expect(await kairo.getProfile()).toEqual({ email: 'asha@example.com' });
+      expect(await kairo.listApplications()).toEqual([]);
+      await expect(kairo.answerWait('nope', 'approved')).rejects.toThrow('already finished');
+
+      const wait = until(kairo, 'wait');
+      const done = until(kairo, 'done');
+      const { threadId } = await kairo.send(null, 'Fill the sample Microsoft form');
+      const w = (await wait) as Extract<KairoEvent, { type: 'wait' }>;
+      expect(w.kind).toBe('submit');
+      expect(kairo.waitKind(w.id)).toBe('submit');
+      await kairo.answerWait(w.id, 'approved');
+      await done;
+
+      const reply = (await kairo.getThread(threadId))!.messages[1];
+      expect(reply.text).toBe('Sent with your approval.');
+      const types = reply.steps!.map((s) => s.type);
+      expect(types).toEqual(expect.arrayContaining(['form', 'wait', 'wait:end']));
+      expect(types).not.toContain('screenshot');
+    } finally {
+      await kairo.close();
+    }
+  }, 60_000);
+});

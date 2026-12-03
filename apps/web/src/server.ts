@@ -9,13 +9,16 @@ import type { Kairo } from '@kairo/core';
 export function buildServer(token: string, kairo: Kairo) {
   const app = Fastify();
   const expected = Buffer.from(token);
-  const fail = (reply: FastifyReply, e: unknown) => reply.code(400).send({ error: (e as Error).message });
+  const fail = (reply: FastifyReply, e: unknown) =>
+    reply.code(400).send({ error: (e as Error).message });
 
   app.addHook('onRequest', async (req, reply) => {
     const raw = req.headers['x-kairo-token'] ?? (req.query as Record<string, unknown>)?.token ?? '';
     const got = Buffer.from(String(raw));
     if (got.length !== expected.length || !timingSafeEqual(got, expected)) {
-      return reply.code(401).send({ error: 'Missing or wrong session token. Reopen the link from the terminal.' });
+      return reply
+        .code(401)
+        .send({ error: 'Missing or wrong session token. Reopen the link from the terminal.' });
     }
   });
 
@@ -37,7 +40,11 @@ export function buildServer(token: string, kairo: Kairo) {
 
   app.get('/api/events', (req, reply) => {
     reply.hijack();
-    reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+    reply.raw.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+    });
     reply.raw.write(': connected\n\n');
     const off = kairo.onEvent((e) => reply.raw.write(`data: ${JSON.stringify(e)}\n\n`));
     const ping = setInterval(() => reply.raw.write(': ping\n\n'), 25_000);
@@ -48,21 +55,46 @@ export function buildServer(token: string, kairo: Kairo) {
   });
 
   app.get<{ Querystring: { path?: string } }>('/api/preview', (req, reply) =>
-    kairo.previewUrl(req.query.path).then((url) => ({ url }), (e) => fail(reply, e)),
+    kairo.previewUrl(req.query.path).then(
+      (url) => ({ url }),
+      (e) => fail(reply, e),
+    ),
   );
   app.post<{ Params: { id: string } }>('/api/edits/:id/apply', (req, reply) =>
-    kairo.applyEdit(req.params.id).then(() => ({ ok: true }), (e) => fail(reply, e)),
+    kairo.applyEdit(req.params.id).then(
+      () => ({ ok: true }),
+      (e) => fail(reply, e),
+    ),
   );
   app.post<{ Params: { id: string } }>('/api/edits/:id/discard', (req, reply) =>
-    kairo.discardEdit(req.params.id).then(() => ({ ok: true }), (e) => fail(reply, e)),
+    kairo.discardEdit(req.params.id).then(
+      () => ({ ok: true }),
+      (e) => fail(reply, e),
+    ),
   );
+
+  // shortcut: web mode approves submits with the hold-to-confirm only; add a WebAuthn passkey check before beta.
+  app.post<{ Params: { id: string }; Body: { answer?: unknown } }>('/api/waits/:id', (req, reply) =>
+    kairo.answerWait(req.params.id, req.body?.answer).then(
+      () => ({ ok: true }),
+      (e) => fail(reply, e),
+    ),
+  );
+  app.get('/api/profile', () => kairo.getProfile());
+  app.post<{ Body: unknown }>('/api/profile', (req, reply) =>
+    kairo.setProfile(req.body).catch((e) => fail(reply, e)),
+  );
+  app.get('/api/applications', () => kairo.listApplications());
 
   // Downloads a file Kairo made (only from its output folder); project folders come as a .zip.
   app.get<{ Querystring: { path?: string } }>('/api/file', async (req, reply) => {
     try {
       const path = await kairo.exportPath(req.query.path);
       // RFC 5987 form so spaces and non-ASCII names survive the download.
-      reply.header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(basename(path))}`);
+      reply.header(
+        'content-disposition',
+        `attachment; filename*=UTF-8''${encodeURIComponent(basename(path))}`,
+      );
       return reply.type('application/octet-stream').send(createReadStream(path));
     } catch (e) {
       return fail(reply, e);

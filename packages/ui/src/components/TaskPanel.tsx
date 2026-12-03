@@ -1,0 +1,81 @@
+import type { KairoEvent } from '@kairo/core';
+
+type FormEvent = Extract<KairoEvent, { type: 'form' }>;
+const STATUS_TEXT = {
+  green: 'sure',
+  amber: 'guessed, check it',
+  red: 'missing',
+  todo: 'optional',
+} as const;
+
+// Live Task Panel: the browser view and every field's chip while Kairo fills a form (Ghost Hands).
+export function TaskPanel({
+  form,
+  screenshot,
+  running,
+  onClose,
+}: {
+  form: FormEvent;
+  screenshot?: string;
+  running: boolean;
+  onClose: () => void;
+}) {
+  const done = form.fields.filter((f) => f.status === 'green' || f.status === 'amber').length;
+  const total = form.fields.length || 1;
+  return (
+    <aside
+      className="preview task-panel"
+      aria-label="Live task panel"
+      onKeyDown={(e) => e.key === 'Escape' && onClose()}
+    >
+      <header className="preview-head">
+        <strong>{form.title || 'Form'}</strong>
+        <span className="muted">
+          Page {Math.max(1, form.page)} · {done}/{form.fields.length} fields
+        </span>
+        <button onClick={onClose} aria-label="Close task panel">
+          ✕
+        </button>
+      </header>
+      <div
+        className="progress"
+        role="progressbar"
+        aria-label="Fields done on this page"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={done}
+      >
+        <span style={{ width: `${(done / total) * 100}%` }} />
+      </div>
+      {screenshot ? (
+        <img
+          className="browser-view"
+          src={screenshot}
+          alt={`Live view of ${form.title || 'the form'}`}
+        />
+      ) : (
+        <p className="muted preview-msg">
+          {running
+            ? 'The form is open in the browser window.'
+            : 'Live view ends when the task finishes.'}
+        </p>
+      )}
+      <ul className="field-chips">
+        {form.fields.map((f) => (
+          <li key={f.id} className={`chip chip-${f.status}`}>
+            <span className="chip-dot" aria-hidden />
+            <span className="chip-label">{f.label || 'Unnamed field'}</span>
+            {f.value && <span className="chip-value">{f.value}</span>}
+            <span className="sr-only">({STATUS_TEXT[f.status]})</span>
+          </li>
+        ))}
+        {!form.fields.length && <li className="muted small">No fields on this page.</li>}
+      </ul>
+      <p className="muted small legend">
+        <span className="chip-dot green" aria-hidden /> sure{' '}
+        <span className="chip-dot amber" aria-hidden /> guessed{' '}
+        <span className="chip-dot red" aria-hidden /> missing
+      </p>
+    </aside>
+  );
+}

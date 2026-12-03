@@ -12,3 +12,8 @@ export { isPublicHttpUrl, htmlToText } from './tools/web.js';
 export { checkSlides } from './tools/presentation.js';
 export { lineDiff } from './diff.js';
 export { createPreviewServer } from './preview.js';
+export type { FormsHost } from './tools/index.js';
+export { checkSite, formKind } from './forms/site.js';
+export { classifyButton, readForm, type FormRead } from './forms/page.js';
+export { matchProfileKey, createProfileStore, type Profile } from './forms/profile.js';
+export { startPortal } from './forms/portal.js';

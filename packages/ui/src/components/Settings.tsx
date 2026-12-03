@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { KeyStatus, Provider } from '@kairo/core';
+import type { Application, KeyStatus, Profile, Provider } from '@kairo/core';
+import { PROFILE_FIELDS } from '@kairo/core/config';
 import { api } from '../api';
 
 const LABELS: Record<Provider, { name: string; url: string }> = {
@@ -14,10 +15,25 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
   const [status, setStatus] = useState<KeyStatus[]>([]);
   const [drafts, setDrafts] = useState<Partial<Record<Provider, string>>>({});
   const [error, setError] = useState('');
+  const [profile, setProfile] = useState<Profile>({});
+  const [profileNote, setProfileNote] = useState('');
+  const [apps, setApps] = useState<Application[]>([]);
 
   useEffect(() => {
     api.listKeys().then(setStatus, (e) => setError(e.message));
+    api.getProfile().then(setProfile, (e) => setError(e.message));
+    api.listApplications().then(setApps, () => {});
   }, []);
+
+  async function saveProfile() {
+    setProfileNote('');
+    try {
+      setProfile(await api.setProfile(profile));
+      setProfileNote('Saved on this device.');
+    } catch (e) {
+      setProfileNote((e as Error).message);
+    }
+  }
 
   async function save(provider: Provider) {
     setError('');
@@ -58,6 +74,34 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
           </form>
         ))}
         {error && <p className="error" role="alert">{error}</p>}
+        <h2>Your details for forms</h2>
+        <p className="muted">Kairo fills the forms you ask for from these. They stay encrypted on this device and are never sent to the AI model; nothing is submitted until you approve.</p>
+        <form className="profile-grid" onSubmit={(e) => (e.preventDefault(), saveProfile())}>
+          {PROFILE_FIELDS.map(([key, label]) => (
+            <label key={key}>
+              <span>{label}</span>
+              <input value={profile[key] ?? ''} onChange={(e) => setProfile((p) => ({ ...p, [key]: e.target.value }))} autoComplete="off" />
+            </label>
+          ))}
+          <div className="profile-save">
+            <button type="submit" className="primary">Save details</button>
+            {profileNote && <span className="muted small" role="status">{profileNote}</span>}
+          </div>
+        </form>
+        <h2>Applications</h2>
+        {apps.length ? (
+          <ul className="apps">
+            {apps.map((a, i) => (
+              <li key={i}>
+                <span>{a.title}</span>
+                <span className="muted small">{new Date(a.at).toLocaleDateString()}</span>
+                <button onClick={() => api.openFile(a.proof).catch((e) => setError(e.message))}>Proof</button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">Forms Kairo submits for you are listed here with their proof.</p>
+        )}
         <h2>Look and feel</h2>
         <div className="toggles">
           <label>

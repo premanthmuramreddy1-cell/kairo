@@ -1,5 +1,7 @@
 import type { Provider } from './config.js';
 import type { KairoEvent } from './events.js';
+import type { Profile } from './forms/profile.js';
+import type { Application } from './service.js';
 import type { Thread, ThreadSummary } from './store.js';
 
 export interface KeyStatus {
@@ -23,4 +25,8 @@ export interface KairoAPI {
   previewUrl(path: string): Promise<string>; // live preview of a web project page
   applyEdit(editId: string): Promise<void>; // the user approved a diff to their own file
   discardEdit(editId: string): Promise<void>;
+  answerWait(id: string, answer: 'approved' | 'declined'): Promise<void>; // submit (after hold + biometric), hand-off Done, risky site
+  getProfile(): Promise<Profile>;
+  setProfile(profile: Profile): Promise<Profile>;
+  listApplications(): Promise<Application[]>;
 }

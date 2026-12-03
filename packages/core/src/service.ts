@@ -1,15 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import JSZip from 'jszip';
 import { runAgent } from './agent.js';
-import type { KairoEvent } from './events.js';
+import type { KairoEvent, WaitKind } from './events.js';
+import { createBrowser } from './forms/browser.js';
+import { createProfileStore } from './forms/profile.js';
+import { startPortal } from './forms/portal.js';
+import type { Page } from 'playwright-core';
 import { createKeystore, type Cipher } from './keystore.js';
 import { createPreviewServer } from './preview.js';
 import { createRouter, type ChatMessage } from './router.js';
 import { createThreadStore, type ThreadMessage } from './store.js';
-import { TOOLS } from './tools/index.js';
+import { TOOLS, type FormsHost } from './tools/index.js';
 import { safeName } from './tools/util.js';
 
 const MAX_PARALLEL_RUNS = 3;
@@ -45,7 +49,14 @@ const toChat = (m: ThreadMessage): ChatMessage => ({
 });
 
 // The brain behind both shells: keys, threads, runs and the event stream.
-export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Cipher; fetch?: typeof fetch }) {
+export interface Application {
+  title: string;
+  url: string;
+  proof: string;
+  at: number;
+}
+
+export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Cipher; fetch?: typeof fetch; headlessBrowser?: boolean }) {
   const doFetch = opts.fetch ?? fetch;
   const keystore = createKeystore(join(opts.dataDir, 'keys.enc'), opts.cipher);
   const threads = createThreadStore(join(opts.dataDir, 'threads'), opts.cipher);
@@ -57,6 +68,15 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
   const preview = createPreviewServer(outRoot);
   const pendingEdits = new Map<string, PendingEdit>(); // in memory: a restart expires unapproved edits
   const decided = new Map<string, 'applied' | 'discarded'>(); // decisions made while their run was still going
+  const profile = createProfileStore(join(opts.dataDir, 'profile.enc'), opts.cipher);
+  const browser = createBrowser({ profileDir: join(opts.dataDir, 'browser'), headless: opts.headlessBrowser });
+  let portal: ReturnType<typeof startPortal> | undefined;
+  const appsFile = join(opts.dataDir, 'applications.json');
+  const readApps = (): Application[] => (existsSync(appsFile) ? JSON.parse(readFileSync(appsFile, 'utf8')) : []);
+  // Form state and browser tab per chat, so a form survives an ask_user pause between messages.
+  const formsByThread = new Map<string, { state: FormsHost['state']; page?: Page }>();
+  // Waits only the user's own click can answer (submit, hand-off, risky site).
+  const waiters = new Map<string, { kind: WaitKind; resolve: (a: 'approved' | 'declined') => void }>();
 
   // Records approve/discard on the saved edit card so reopening the chat shows what happened.
   const markEdit = async (id: string, status: 'applied' | 'discarded', threadId: string) => {
@@ -79,6 +99,39 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
     if (!edit) throw new Error('This change expired (Kairo was restarted or it was already handled). Ask Kairo to make it again.');
     pendingEdits.delete(id as string);
     return edit;
+  };
+
+  const formsHost = (threadId: string, emit: (e: any) => void, signal: AbortSignal): FormsHost => {
+    let entry = formsByThread.get(threadId);
+    if (!entry) formsByThread.set(threadId, (entry = { state: { filled: new Map(), pages: 0 } }));
+    const e = entry;
+    return {
+      state: e.state,
+      async page() {
+        if (!e.page || e.page.isClosed()) e.page = await browser.newPage();
+        return e.page;
+      },
+      portalUrl: async (path) => (await (portal ??= startPortal())).url(path),
+      profile: profile.get,
+      waitForUser: (req) =>
+        new Promise((resolve) => {
+          const id = randomUUID();
+          const done = (answer: 'approved' | 'declined') => {
+            if (!waiters.delete(id)) return;
+            signal.removeEventListener('abort', stop);
+            emit({ type: 'wait:end', id, answer });
+            resolve(answer);
+          };
+          const stop = () => done('declined');
+          waiters.set(id, { kind: req.kind, resolve: done });
+          signal.addEventListener('abort', stop, { once: true });
+          emit({ type: 'wait', id, ...req });
+        }),
+      async logApplication(entry) {
+        mkdirSync(opts.dataDir, { recursive: true });
+        writeFileSync(appsFile, JSON.stringify([...readApps(), { ...entry, at: Date.now() }], null, 2), { mode: 0o600 });
+      },
+    };
   };
 
   const broadcast = (e: KairoEvent) => {
@@ -115,6 +168,10 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
       if (busy.has(thread.id)) throw new Error('Still working in this chat. Wait or press Stop.');
 
       const history = thread.messages.map(toChat);
+      // A form is mid-way in this chat (e.g. after ask_user): keep the strong model and say where we are.
+      const form = formsByThread.get(thread.id)?.state;
+      if (form?.read)
+        history.push({ role: 'user', content: `(Kairo status, not from the user) A form is open in the browser on page ${form.pages}: "${form.read.title}". Continue it: call browser_read_form, fill the user's answers, and do not reopen it.` });
       thread.messages.push({ role: 'user', text, at: Date.now() });
       thread.updatedAt = Date.now();
       await threads.save(thread);
@@ -126,7 +183,7 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
       const steps: KairoEvent[] = [];
       const emit = (e: any) => {
         const ev = { ...e, runId } as KairoEvent;
-        if (ev.type !== 'thinking') steps.push(ev);
+        if (ev.type !== 'thinking' && ev.type !== 'screenshot') steps.push(ev);
         broadcast(ev);
       };
 
@@ -148,9 +205,11 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
                 pendingEdits.set(id, { ...edit, threadId: thread.id });
                 return id;
               },
+              forms: formsHost(thread.id, emit, controller.signal),
             },
             emit,
             signal: controller.signal,
+            tier: form?.read ? 'smart' : undefined,
           });
           for (const f of result.files) if (f.editId && decided.has(f.editId)) f.status = decided.get(f.editId);
           reply = { role: 'assistant', text: result.text, files: result.files, at: Date.now() };
@@ -200,7 +259,23 @@ export function createKairo(opts: { dataDir: string; outRoot: string; cipher: Ci
       return statSync(full).isDirectory() ? zipFolder(full) : full;
     },
 
-    close: () => preview.close(),
+    // The user's answer to a submit / hand-off / risky-site card. Shells check biometrics before approving a submit.
+    async answerWait(id: unknown, answer: unknown) {
+      const w = typeof id === 'string' ? waiters.get(id) : undefined;
+      if (!w) throw new Error('That request already finished.');
+      w.resolve(answer === 'approved' ? 'approved' : 'declined');
+    },
+    waitKind: (id: string) => waiters.get(id)?.kind,
+
+    getProfile: profile.get,
+    setProfile: profile.set,
+    listApplications: async () => readApps().reverse(),
+
+    async close() {
+      preview.close();
+      (await portal)?.close();
+      await browser.close();
+    },
 
     resolveFile,
   };

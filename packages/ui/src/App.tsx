@@ -10,6 +10,8 @@ import { Markdown } from './components/Markdown';
 import { Orb } from './components/Orb';
 import { PreviewPane } from './components/PreviewPane';
 import { Settings } from './components/Settings';
+import { TaskPanel } from './components/TaskPanel';
+import { WaitCard } from './components/WaitCard';
 import { ThoughtStream } from './components/ThoughtStream';
 
 interface Live {
@@ -39,6 +41,7 @@ export function App() {
   const [motion, setMotion] = useState(() => localStorage.getItem('kairo-motion') !== 'off');
   const [sidebarOpen, setSidebarOpen] = useState(() => innerWidth > 720); // overlay on phones, so start closed
   const [search, setSearch] = useState('');
+  const [taskHidden, setTaskHidden] = useState('');
   const activeRef = useRef(activeId);
   activeRef.current = activeId;
   const endRef = useRef<HTMLDivElement>(null);
@@ -79,7 +82,9 @@ export function App() {
         } else {
           // export_file asked for a save dialog (desktop) or download (web); the dialog is the approval.
           if (e.type === 'export') api.exportFile(e.path).catch((err) => setError(err.message));
-          setLive((l) => (l[e.runId] ? { ...l, [e.runId]: { ...l[e.runId], steps: [...l[e.runId].steps, e] } } : l));
+          // Keep only the newest live screenshot; they are large and never saved.
+          const add = (steps: KairoEvent[]) => (e.type === 'screenshot' ? [...steps.filter((s) => s.type !== 'screenshot'), e] : [...steps, e]);
+          setLive((l) => (l[e.runId] ? { ...l, [e.runId]: { ...l[e.runId], steps: add(l[e.runId].steps) } } : l));
         }
       }),
     [loadThread, refreshThreads],
@@ -142,9 +147,17 @@ export function App() {
   const askEvent = !running && last?.role === 'assistant' ? (last.steps?.find((s) => s.type === 'ask') as Extract<KairoEvent, { type: 'ask' }> | undefined) : undefined;
   const cards: CardActions = { onPreview: setPreviewing, onChanged: () => activeId && loadThread(activeId) };
   const liveFiles = (activeLive?.steps.filter((s) => s.type === 'file') ?? []).map((s) => (s as Extract<KairoEvent, { type: 'file' }>).file);
+  // Form runs: the latest field chips (live, or saved with the last reply) and any wait on the user.
+  const formSteps = activeLive?.steps ?? last?.steps ?? [];
+  const formEvent = [...formSteps].reverse().find((s): s is Extract<KairoEvent, { type: 'form' }> => s.type === 'form');
+  const screenshot = [...(activeLive?.steps ?? [])].reverse().find((s): s is Extract<KairoEvent, { type: 'screenshot' }> => s.type === 'screenshot')?.image;
+  const answered = new Set((activeLive?.steps ?? []).filter((s) => s.type === 'wait:end').map((s: any) => s.id));
+  const waiting = (activeLive?.steps ?? []).filter((s): s is Extract<KairoEvent, { type: 'wait' }> => s.type === 'wait' && !answered.has(s.id)).at(-1);
+  const taskKey = formEvent ? `${activeId}:${formEvent.url}` : '';
+  const showTask = Boolean(formEvent && !previewing && taskHidden !== taskKey);
 
   return (
-    <div className={`app ${sidebarOpen ? '' : 'no-sidebar'} ${previewing ? 'with-preview' : ''}`}>
+    <div className={`app ${sidebarOpen ? '' : 'no-sidebar'} ${previewing || showTask ? 'with-preview' : ''}`}>
       {sidebarOpen && (
         <nav className="sidebar" aria-label="Chats">
           <div className="side-head">
@@ -197,6 +210,7 @@ export function App() {
                 <Files files={liveFiles} {...cards} />
               </div>
             )}
+            {waiting && <WaitCard key={waiting.id} wait={waiting} />}
             {askEvent && <AskCard key={last!.at} questions={askEvent.questions} onAnswer={send} />}
             <div ref={endRef} />
           </section>
@@ -211,6 +225,7 @@ export function App() {
       </main>
 
       {previewing && <PreviewPane project={previewing} onClose={() => setPreviewing(null)} />}
+      {showTask && formEvent && <TaskPanel form={formEvent} screenshot={screenshot} running={running} onClose={() => setTaskHidden(taskKey)} />}
       {overlay === 'palette' && <CommandPalette commands={commands} onClose={() => setOverlay('none')} />}
       {overlay === 'settings' && <Settings theme={theme} setTheme={setTheme} motion={motion} setMotion={setMotion} onClose={() => setOverlay('none')} />}
     </div>
