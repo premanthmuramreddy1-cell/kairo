@@ -47,10 +47,20 @@ export function buildServer(token: string, kairo: Kairo) {
     });
   });
 
-  // Downloads a file Kairo made (only from its output folder).
-  app.get<{ Querystring: { path?: string } }>('/api/file', (req, reply) => {
+  app.get<{ Querystring: { path?: string } }>('/api/preview', (req, reply) =>
+    kairo.previewUrl(req.query.path).then((url) => ({ url }), (e) => fail(reply, e)),
+  );
+  app.post<{ Params: { id: string } }>('/api/edits/:id/apply', (req, reply) =>
+    kairo.applyEdit(req.params.id).then(() => ({ ok: true }), (e) => fail(reply, e)),
+  );
+  app.post<{ Params: { id: string } }>('/api/edits/:id/discard', (req, reply) =>
+    kairo.discardEdit(req.params.id).then(() => ({ ok: true }), (e) => fail(reply, e)),
+  );
+
+  // Downloads a file Kairo made (only from its output folder); project folders come as a .zip.
+  app.get<{ Querystring: { path?: string } }>('/api/file', async (req, reply) => {
     try {
-      const path = kairo.resolveFile(req.query.path);
+      const path = await kairo.exportPath(req.query.path);
       // RFC 5987 form so spaces and non-ASCII names survive the download.
       reply.header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(basename(path))}`);
       return reply.type('application/octet-stream').send(createReadStream(path));

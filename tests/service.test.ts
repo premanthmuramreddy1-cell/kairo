@@ -1,4 +1,7 @@
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
+import JSZip from 'jszip';
 import { describe, expect, it, vi } from 'vitest';
 import { createKairo, type KairoEvent } from '@kairo/core';
 import { modelReply, tempDir, testCipher } from './helpers';
@@ -59,6 +62,81 @@ describe('kairo service', () => {
     expect(((await err) as any).message).toContain('Add a free Gemini, Groq, OpenRouter or NVIDIA key');
     await done;
     expect((await kairo.getThread(threadId))!.messages).toHaveLength(2);
+  });
+
+  it('writes a change to the user\'s file only after Approve, and records the decision on the card', async () => {
+    const dir = join(homedir(), `kairo-approve-test-${Date.now()}`);
+    mkdirSync(dir);
+    try {
+      const file = join(dir, 'app.py');
+      writeFileSync(file, 'print(1/0)\n');
+      let step = 0;
+      const fetch = vi.fn(async () =>
+        step++ === 0
+          ? modelReply({ calls: [['edit_code', { path: file, edits: [{ find: '1/0', replace: '1/1' }] }]] })
+          : modelReply({ content: 'Approve the fix to stop the ZeroDivisionError.' }),
+      );
+      const kairo = createKairo({ dataDir: tempDir(), outRoot: tempDir(), cipher: testCipher(), fetch: fetch as any });
+      await kairo.setKey('groq', 'k');
+      const fileEvent = until(kairo, 'file');
+      const done = until(kairo, 'done');
+      const { threadId } = await kairo.send(null, 'fix my script');
+      const card = ((await fileEvent) as Extract<KairoEvent, { type: 'file' }>).file;
+      await done;
+
+      expect(card).toMatchObject({ kind: 'edit', status: 'pending' });
+      expect(readFileSync(file, 'utf8')).toBe('print(1/0)\n'); // nothing written before approval
+      await kairo.applyEdit(card.editId);
+      expect(readFileSync(file, 'utf8')).toBe('print(1/1)\n');
+      const saved = (await kairo.getThread(threadId))!.messages[1].files![0];
+      expect(saved).toMatchObject({ status: 'applied' });
+      await expect(kairo.applyEdit(card.editId)).rejects.toThrow('expired'); // one approval, one write
+    } finally {
+      rmSync(dir, { recursive: true }); // only the folder this test made
+    }
+  });
+
+  it('refuses to apply an approved edit if the file changed since the diff was shown', async () => {
+    const dir = join(homedir(), `kairo-stale-test-${Date.now()}`);
+    mkdirSync(dir);
+    try {
+      const file = join(dir, 'a.js');
+      writeFileSync(file, 'let a = 1;\n');
+      let step = 0;
+      const fetch = vi.fn(async () =>
+        step++ === 0 ? modelReply({ calls: [['edit_code', { path: file, content: 'let a = 2;\n' }]] }) : modelReply({ content: 'ok' }),
+      );
+      const kairo = createKairo({ dataDir: tempDir(), outRoot: tempDir(), cipher: testCipher(), fetch: fetch as any });
+      await kairo.setKey('groq', 'k');
+      const fileEvent = until(kairo, 'file');
+      const done = until(kairo, 'done');
+      await kairo.send(null, 'change it');
+      const card = ((await fileEvent) as Extract<KairoEvent, { type: 'file' }>).file;
+      await done;
+      writeFileSync(file, 'let a = 99;\n'); // the user edited it meanwhile
+      await expect(kairo.applyEdit(card.editId)).rejects.toThrow('changed since');
+      expect(readFileSync(file, 'utf8')).toBe('let a = 99;\n');
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+
+  it('exports a project folder as a zip and previews only its own pages', async () => {
+    const outRoot = tempDir();
+    const project = join(outRoot, 'Chat', 'Todo app');
+    mkdirSync(join(project, '.runs'), { recursive: true });
+    writeFileSync(join(project, 'index.html'), '<h1>hi</h1>');
+    writeFileSync(join(project, '.runs', 'junk.txt'), 'x');
+    const kairo = createKairo({ dataDir: tempDir(), outRoot, cipher: testCipher() });
+    const zipPath = await kairo.exportPath(project);
+    expect(zipPath.endsWith('Todo app.zip')).toBe(true);
+    const zip = await JSZip.loadAsync(readFileSync(zipPath));
+    expect(Object.keys(zip.files)).toEqual(['index.html']);
+    const url = await kairo.previewUrl(join(project, 'index.html'));
+    expect(await (await fetch(url)).text()).toBe('<h1>hi</h1>');
+    await expect(kairo.previewUrl('/etc/hosts')).rejects.toThrow('not one Kairo made');
+    expect(existsSync(project)).toBe(true);
+    await kairo.close();
   });
 
   it('validates input and refuses files outside the output folder', async () => {

@@ -1,29 +1,110 @@
 import { useState } from 'react';
 import type { FileCard as File } from '@kairo/core';
 import { api } from '../api';
+import { DiffView } from './DiffView';
 
-const BADGE: Record<File['kind'], string> = { pptx: 'PPT', docx: 'DOC', pdf: 'PDF', xlsx: 'XLS' };
-const size = (b: number) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+const BADGE: Record<File['kind'], string> = {
+  pptx: 'PPT',
+  docx: 'DOC',
+  pdf: 'PDF',
+  xlsx: 'XLS',
+  project: 'CODE',
+  edit: 'DIFF',
+};
+const size = (b: number) =>
+  b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`;
 
-// Rich card for a file Kairo made: open, show in folder (desktop), export.
-export function FileCard({ file, index = 0 }: { file: File; index?: number }) {
+// Rich card for something Kairo made: a file, a code project (with live preview) or a change awaiting approval.
+export function FileCard({
+  file,
+  index = 0,
+  onPreview,
+  onChanged,
+}: {
+  file: File;
+  index?: number;
+  onPreview?: (f: File) => void;
+  onChanged?: () => void;
+}) {
   const [error, setError] = useState('');
-  const act = (fn: (p: string) => Promise<void>) => () => fn(file.path).then(() => setError(''), (e) => setError(e.message));
+  const [status, setStatus] = useState(file.status);
+  const act = (fn: (p: string) => Promise<void>) => () =>
+    fn(file.path).then(
+      () => setError(''),
+      (e) => setError(e.message),
+    );
+  const decide = (fn: (id: string) => Promise<void>, next: 'applied' | 'discarded') => () =>
+    fn(file.editId!).then(
+      () => (setStatus(next), setError(''), onChanged?.()),
+      (e) => (setError(e.message), onChanged?.()),
+    );
+  const desktop = api.platform === 'desktop';
+
   return (
-    <div className="file-card" style={{ animationDelay: `${index * 60}ms` }}>
+    <div
+      className={`file-card ${file.kind === 'edit' ? 'edit-card' : ''}`}
+      style={{ animationDelay: `${index * 60}ms` }}
+    >
       <span className={`badge badge-${file.kind}`}>{BADGE[file.kind]}</span>
       <div className="file-meta">
         <strong>{file.name}</strong>
         <span className="muted">
-          {file.summary} · {size(file.size)}
+          {file.kind === 'edit' ? statusText(status) : file.summary} · {size(file.size)}
         </span>
-        {error && <span className="error" role="alert">{error}</span>}
+        {file.kind === 'edit' && <span className="muted path">{file.path}</span>}
+        {error && (
+          <span className="error" role="alert">
+            {error}
+          </span>
+        )}
       </div>
       <div className="file-actions">
-        <button onClick={act(api.openFile)}>{api.platform === 'web' ? 'Download' : 'Open'}</button>
-        {api.platform === 'desktop' && <button onClick={act(api.showInFolder)}>Show in folder</button>}
-        {api.platform === 'desktop' && <button onClick={act(api.exportFile)}>Export</button>}
+        {file.kind === 'edit' ? (
+          status === 'pending' && (
+            <>
+              <button className="primary" onClick={decide(api.applyEdit, 'applied')}>
+                Approve
+              </button>
+              <button onClick={decide(api.discardEdit, 'discarded')}>Discard</button>
+            </>
+          )
+        ) : (
+          <>
+            {file.preview && onPreview && (
+              <button className="primary" onClick={() => onPreview(file)}>
+                Preview
+              </button>
+            )}
+            <button onClick={act(api.openFile)}>
+              {!desktop
+                ? file.kind === 'project'
+                  ? 'Download .zip'
+                  : 'Download'
+                : file.kind === 'project'
+                  ? 'Open folder'
+                  : 'Open'}
+            </button>
+            {desktop && file.kind !== 'project' && (
+              <button onClick={act(api.showInFolder)}>Show in folder</button>
+            )}
+            {desktop && (
+              <button onClick={act(api.exportFile)}>
+                {file.kind === 'project' ? 'Export .zip' : 'Export'}
+              </button>
+            )}
+          </>
+        )}
       </div>
+      {file.kind === 'edit' && file.diff && <DiffView diff={file.diff} />}
     </div>
   );
 }
+
+const statusText = (s: File['status']) =>
+  s === 'pending'
+    ? 'Waiting for your approval: nothing is written yet'
+    : s === 'applied'
+      ? 'Applied'
+      : s === 'discarded'
+        ? 'Discarded'
+        : 'Changed';

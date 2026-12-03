@@ -3,9 +3,13 @@ import type { Provider } from './config.js';
 export interface FileCard {
   name: string;
   path: string;
-  kind: 'pptx' | 'docx' | 'pdf' | 'xlsx';
+  kind: 'pptx' | 'docx' | 'pdf' | 'xlsx' | 'project' | 'edit';
   size: number;
   summary: string; // e.g. "6 slides, dark theme"
+  preview?: string; // project: the page the live preview opens
+  diff?: string; // edit: the change, shown before anything is written
+  editId?: string; // edit: id for approve / discard
+  status?: 'pending' | 'applied' | 'discarded'; // edit
 }
 export interface PlanStep {
   text: string;
@@ -22,6 +26,7 @@ export type KairoEvent =
   | { type: 'tool:end'; runId: string; id: string; ok: boolean; summary: string }
   | { type: 'file'; runId: string; file: FileCard }
   | { type: 'ask'; runId: string; questions: string[] }
+  | { type: 'export'; runId: string; path: string } // opens the save dialog (desktop) or a download (web)
   | { type: 'final'; runId: string; text: string }
   | { type: 'error'; runId: string; message: string }
   | { type: 'done'; runId: string; threadId: string };

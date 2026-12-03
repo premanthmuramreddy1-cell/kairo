@@ -193,3 +193,29 @@ a { color: var(--accent); }
   .key-row input, .key-row button, .key-link { grid-column: 1 / -1; }
   .file-card { flex-wrap: wrap; }
 }
+
+/* Phase 2: code projects, diffs awaiting approval, live preview */
+.badge-project { background: var(--accent); color: var(--accent-ink); }
+.badge-edit { background: var(--raised); color: var(--text); border: 1px solid var(--border); }
+.edit-card { flex-wrap: wrap; }
+.edit-card:hover { transform: none; }
+.file-meta .path { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff { flex-basis: 100%; margin: 0; max-height: 320px; overflow: auto; padding: var(--s-1) 0; border-radius: var(--r-control); border: 1px solid var(--border); background: var(--bg); font: 12px / 1.55 ui-monospace, 'SF Mono', Menlo, monospace; }
+.diff span { display: block; padding: 0 var(--s-1); white-space: pre; }
+.diff-add { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.diff-del { background: color-mix(in srgb, var(--danger) 16%, transparent); }
+.diff-gap { color: var(--muted); }
+.app.with-preview { grid-template-columns: 248px minmax(0, 1fr) minmax(360px, 44%); }
+.app.no-sidebar.with-preview { grid-template-columns: minmax(0, 1fr) minmax(360px, 48%); }
+.preview { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--surface); animation: slidein 250ms var(--spring); }
+.preview-head { display: flex; align-items: center; gap: var(--s-1); padding: var(--s-1) var(--s-2); border-bottom: 1px solid var(--border); }
+.preview-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-head .muted { flex: 1; font-size: var(--t-sm); }
+.preview iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+.preview-msg { padding: var(--s-2); }
+/* Narrow windows: the preview slides over the chat instead of squeezing it. */
+@media (max-width: 1100px) {
+  .app.with-preview { grid-template-columns: 248px 1fr; }
+  .app.no-sidebar.with-preview { grid-template-columns: 1fr; }
+  .preview { position: fixed; inset: 0 0 0 auto; width: min(560px, 100vw); z-index: 5; box-shadow: -20px 0 60px rgb(0 0 0 / 0.35); }
+}

@@ -19,5 +19,8 @@ export interface KairoAPI {
   onEvent(listener: (e: KairoEvent) => void): () => void;
   openFile(path: string): Promise<void>; // web: downloads it
   showInFolder(path: string): Promise<void>; // desktop only
-  exportFile(path: string): Promise<void>; // desktop: save dialog; web: download
+  exportFile(path: string): Promise<void>; // desktop: save dialog; web: download (projects as .zip)
+  previewUrl(path: string): Promise<string>; // live preview of a web project page
+  applyEdit(editId: string): Promise<void>; // the user approved a diff to their own file
+  discardEdit(editId: string): Promise<void>;
 }

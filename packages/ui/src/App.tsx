@@ -8,6 +8,7 @@ import { Composer } from './components/Composer';
 import { FileCard } from './components/FileCard';
 import { Markdown } from './components/Markdown';
 import { Orb } from './components/Orb';
+import { PreviewPane } from './components/PreviewPane';
 import { Settings } from './components/Settings';
 import { ThoughtStream } from './components/ThoughtStream';
 
@@ -32,6 +33,7 @@ export function App() {
   const [pending, setPending] = useState<string | null>(null);
   const [live, setLive] = useState<Record<string, Live>>({});
   const [error, setError] = useState('');
+  const [previewing, setPreviewing] = useState<File | null>(null);
   const [overlay, setOverlay] = useState<'none' | 'palette' | 'settings'>('none');
   const [theme, setTheme] = useState(() => localStorage.getItem('kairo-theme') ?? 'dark');
   const [motion, setMotion] = useState(() => localStorage.getItem('kairo-motion') !== 'off');
@@ -74,7 +76,11 @@ export function App() {
           if (e.threadId === activeRef.current) loadThread(e.threadId).finally(drop);
           else drop();
           refreshThreads();
-        } else setLive((l) => (l[e.runId] ? { ...l, [e.runId]: { ...l[e.runId], steps: [...l[e.runId].steps, e] } } : l));
+        } else {
+          // export_file asked for a save dialog (desktop) or download (web); the dialog is the approval.
+          if (e.type === 'export') api.exportFile(e.path).catch((err) => setError(err.message));
+          setLive((l) => (l[e.runId] ? { ...l, [e.runId]: { ...l[e.runId], steps: [...l[e.runId].steps, e] } } : l));
+        }
       }),
     [loadThread, refreshThreads],
   );
@@ -134,10 +140,11 @@ export function App() {
   const shownThreads = threads.filter((t) => t.title.toLowerCase().includes(search.toLowerCase()));
   const last = messages.at(-1);
   const askEvent = !running && last?.role === 'assistant' ? (last.steps?.find((s) => s.type === 'ask') as Extract<KairoEvent, { type: 'ask' }> | undefined) : undefined;
+  const cards: CardActions = { onPreview: setPreviewing, onChanged: () => activeId && loadThread(activeId) };
   const liveFiles = (activeLive?.steps.filter((s) => s.type === 'file') ?? []).map((s) => (s as Extract<KairoEvent, { type: 'file' }>).file);
 
   return (
-    <div className={`app ${sidebarOpen ? '' : 'no-sidebar'}`}>
+    <div className={`app ${sidebarOpen ? '' : 'no-sidebar'} ${previewing ? 'with-preview' : ''}`}>
       {sidebarOpen && (
         <nav className="sidebar" aria-label="Chats">
           <div className="side-head">
@@ -182,12 +189,12 @@ export function App() {
           </section>
         ) : (
           <section className="messages" aria-live="polite" aria-busy={running}>
-            {messages.map((m, i) => <Message key={i} m={m} onSettings={() => setOverlay('settings')} />)}
+            {messages.map((m, i) => <Message key={i} m={m} onSettings={() => setOverlay('settings')} cards={cards} />)}
             {pending && !messages.some((m) => m.role === 'user' && m.text === pending && m === messages.at(-1)) && <div className="bubble user">{pending}</div>}
             {activeLive && (
               <div className="reply">
                 <ThoughtStream steps={activeLive.steps} running startedAt={activeLive.startedAt} />
-                <Files files={liveFiles} />
+                <Files files={liveFiles} {...cards} />
               </div>
             )}
             {askEvent && <AskCard key={last!.at} questions={askEvent.questions} onAnswer={send} />}
@@ -203,13 +210,14 @@ export function App() {
         <Composer onSend={send} onStop={() => activeLive && api.stop(activeLive.runId)} running={running} focusKey={activeId ?? 'new'} />
       </main>
 
+      {previewing && <PreviewPane project={previewing} onClose={() => setPreviewing(null)} />}
       {overlay === 'palette' && <CommandPalette commands={commands} onClose={() => setOverlay('none')} />}
       {overlay === 'settings' && <Settings theme={theme} setTheme={setTheme} motion={motion} setMotion={setMotion} onClose={() => setOverlay('none')} />}
     </div>
   );
 }
 
-function Message({ m, onSettings }: { m: ThreadMessage; onSettings: () => void }) {
+function Message({ m, onSettings, cards }: { m: ThreadMessage; onSettings: () => void; cards: CardActions }) {
   if (m.role === 'user') return <div className="bubble user">{m.text}</div>;
   const failed = m.steps?.some((s) => s.type === 'error');
   return (
@@ -219,10 +227,14 @@ function Message({ m, onSettings }: { m: ThreadMessage; onSettings: () => void }
         <Markdown text={m.text} />
         {failed && /key|Settings/i.test(m.text) && <button onClick={onSettings}>Open settings</button>}
       </div>
-      <Files files={m.files ?? []} />
+      <Files files={m.files ?? []} {...cards} />
     </div>
   );
 }
 
-const Files = ({ files }: { files: File[] }) =>
-  files.length ? <div className="files">{files.map((f, i) => <FileCard key={f.path} file={f} index={i} />)}</div> : null;
+interface CardActions {
+  onPreview: (f: File) => void;
+  onChanged: () => void;
+}
+const Files = ({ files, ...actions }: { files: File[] } & CardActions) =>
+  files.length ? <div className="files">{files.map((f, i) => <FileCard key={f.editId ?? f.path} file={f} index={i} {...actions} />)}</div> : null;

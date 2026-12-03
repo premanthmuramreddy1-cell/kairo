@@ -32,10 +32,13 @@ async function setupKairo(win) {
   handle('showInFolder', (path) => shell.showItemInFolder(kairo.resolveFile(path)));
   // The save dialog is the user's approval for copying a file out of Kairo's folder.
   handle('exportFile', async (path) => {
-    const from = kairo.resolveFile(path);
+    const from = await kairo.exportPath(path); // project folders arrive as a .zip
     const { canceled, filePath } = await dialog.showSaveDialog(win, { defaultPath: join(app.getPath('downloads'), basename(from)) });
     if (!canceled && filePath) copyFileSync(from, filePath);
   });
+  handle('previewUrl', (path) => kairo.previewUrl(path));
+  handle('applyEdit', (id) => kairo.applyEdit(id));
+  handle('discardEdit', (id) => kairo.discardEdit(id));
   kairo.onEvent((e) => !win.isDestroyed() && win.webContents.send('kairo:event', e));
 }
 
@@ -54,3 +57,5 @@ app.whenReady().then(async () => {
   win.loadFile(join(here, '../../packages/ui/dist/index.html'));
 });
 app.on('window-all-closed', () => app.quit());
+// Preview pages may open links: send them to the real browser, never a new Electron window.
+app.on('web-contents-created', (_e, contents) => contents.setWindowOpenHandler(({ url }) => (url.startsWith('http') && shell.openExternal(url), { action: 'deny' })));

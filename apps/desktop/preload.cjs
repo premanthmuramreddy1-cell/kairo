@@ -18,6 +18,9 @@ contextBridge.exposeInMainWorld('kairo', {
   openFile: (path) => call('openFile', path),
   showInFolder: (path) => call('showInFolder', path),
   exportFile: (path) => call('exportFile', path),
+  previewUrl: (path) => call('previewUrl', path),
+  applyEdit: (id) => call('applyEdit', id),
+  discardEdit: (id) => call('discardEdit', id),
   onEvent: (listener) => {
     const wrapped = (_e, event) => listener(event);
     ipcRenderer.on('kairo:event', wrapped);

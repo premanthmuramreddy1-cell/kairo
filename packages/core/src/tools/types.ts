@@ -6,6 +6,8 @@ export interface ToolContext {
   fetch: typeof fetch;
   signal?: AbortSignal;
   plan: PlanStep[]; // live checklist shared by plan / plan_update
+  // Holds a change to one of the user's own files until they approve it; returns its id.
+  proposeEdit?(edit: { path: string; before: string; after: string }): string;
 }
 export interface ToolResult {
   content: string; // what the model sees

@@ -10,3 +10,5 @@ export { TOOLS } from './tools/index.js';
 export type { Tool, ToolContext, ToolResult } from './tools/index.js';
 export { isPublicHttpUrl, htmlToText } from './tools/web.js';
 export { checkSlides } from './tools/presentation.js';
+export { lineDiff } from './diff.js';
+export { createPreviewServer } from './preview.js';

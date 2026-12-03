@@ -1,4 +1,5 @@
 import { askUserTool } from './ask.js';
+import { editCodeTool, exportFileTool, readCodeTool, runCodeTool, writeProjectTool } from './code.js';
 import { documentTool } from './document.js';
 import { pdfTool } from './pdf.js';
 import { planTool, planUpdateTool } from './plan.js';
@@ -18,5 +19,10 @@ export const TOOLS: Tool[] = [
   documentTool,
   pdfTool,
   spreadsheetTool,
+  writeProjectTool,
+  runCodeTool,
+  readCodeTool,
+  editCodeTool,
+  exportFileTool,
 ];
 export type { Tool, ToolContext, ToolResult } from './types.js';
