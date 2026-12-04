@@ -3,7 +3,7 @@ import type { Brain } from './config.js';
 export interface FileCard {
   name: string;
   path: string;
-  kind: 'pptx' | 'docx' | 'pdf' | 'xlsx' | 'svg' | 'project' | 'edit';
+  kind: 'pptx' | 'docx' | 'pdf' | 'xlsx' | 'svg' | 'html' | 'project' | 'edit';
   size: number;
   summary: string; // e.g. "6 slides, dark theme"
   preview?: string; // project: the page the live preview opens

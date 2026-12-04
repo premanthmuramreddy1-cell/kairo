@@ -18,6 +18,7 @@ import { saveSkillTool, useSkillTool } from './skills.js';
 import { calendarAddTool, driveUploadTool, emailDraftTool } from './google.js';
 import { githubPushTool } from './github.js';
 import { spreadsheetTool } from './spreadsheet.js';
+import { studyPackTool } from './study.js';
 import type { Tool } from './types.js';
 import { fetchPageTool, researchTool, webSearchTool } from './web.js';
 
@@ -35,6 +36,7 @@ export const TOOLS: Tool[] = [
   pdfTool,
   spreadsheetTool,
   chartTool,
+  studyPackTool,
   writeProjectTool,
   runCodeTool,
   readCodeTool,

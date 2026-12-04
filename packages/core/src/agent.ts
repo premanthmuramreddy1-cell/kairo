@@ -64,7 +64,7 @@ export async function reviewAnswer(
 
 // Tool groups: each request sends core plus only the groups it can use. Every request is billed
 // against a free quota and the tool specs are resent each time, so unused groups cost real tokens.
-type Group = 'core' | 'code' | 'forms' | 'google' | 'github' | 'chart';
+type Group = 'core' | 'code' | 'forms' | 'google' | 'github' | 'chart' | 'study';
 const CORE = new Set([
   'plan',
   'plan_update',
@@ -87,6 +87,7 @@ const CODE = new Set(['write_project', 'run_code', 'read_code', 'edit_code']);
 const GOOGLE = new Set(['email_draft', 'calendar_add', 'drive_upload']);
 const GITHUB = new Set(['github_push']);
 const CHART = new Set(['make_chart']);
+const STUDY = new Set(['study_pack']);
 // Nouns that mean "build something" (generic verbs like make/create do not count, so "make a deck" stays a document).
 const BUILD_NOUN =
   /\b(code|coding|app|apps|website|webpage|web page|page|site|game|dashboard|landing|portfolio|extension|bot|api|script|program|tool|calculator|tracker|quiz|widget|html|css|javascript|js|typescript|python|react|bugs?|errors?|traceback|exception|crash|function|cli|project|build|compile|implement|prototype|mvp|debug|fix|run|tests?)\b/i;
@@ -98,6 +99,9 @@ const TRACEBACK =
   /Traceback \(most recent call last\)|^\s*at .+:\d+:\d+\)?$|\b\w+(Error|Exception): /m;
 
 const GROUP_WORDS: Record<Exclude<Group, 'core' | 'code'>, RegExp[]> = {
+  study: [
+    /\b(study|studying|revise|revision|revising|flash ?cards?|quiz|quizzes|mcqs?|practice questions?|exam prep\w*|test myself)\b/i,
+  ],
   forms: [
     /\b(forms?|apply|applying|application|register|registration|fill|portal|admissions?|enrol|enroll|signup|sign up)\b/i,
     /https?:\/\/\S*(forms\.gle|docs\.google\.com\/forms|forms\.office\.com|forms\.cloud\.microsoft|form|apply|register|portal|admission)/i,
@@ -123,6 +127,7 @@ export function groupOf(name: string): Group | undefined {
   if (GOOGLE.has(name)) return 'google';
   if (GITHUB.has(name)) return 'github';
   if (CHART.has(name)) return 'chart';
+  if (STUDY.has(name)) return 'study';
   return undefined; // unknown groups are always sent
 }
 
@@ -176,6 +181,7 @@ Files (decks, documents, PDFs, spreadsheets):
 - Decks: use research images on image layouts (url, caption, credit), a chart or big stat when there are numbers, a timeline for history or process, a quote only if sourced, and speaker notes. Documents: theme, cover, section images with credit, callouts, styled tables, references.
 - Write the full content and self-review it for accuracy and length, then call the file tool once. Never paste file content into chat; the user sees a file card. Finish with a 2-4 sentence recap.
 - For facts that may have changed, use web_search and fetch_page and cite sources with dates.
+- Study help ("study", "revise", "flashcards", "quiz", "exam prep"): call study_pack once with notes, flashcards and questions written from the material (or from your own knowledge if none is given). Each question has 4 distinct options, one correct index 0-3, and a short why. Mention the file card; do not paste the cards into chat.
 Building code:
 - Make real projects with write_project. For more than 3 files or unclear requirements, write a short spec first (spec field) and stick to it.
 - Web apps: plain HTML/CSS/JS, index.html at the root, no build step, no installs. Put logic in .mjs modules imported with <script type="module">; test them with node --test in *.test.mjs.

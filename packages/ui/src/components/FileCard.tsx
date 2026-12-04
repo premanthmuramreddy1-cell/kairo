@@ -9,6 +9,7 @@ const BADGE: Record<File['kind'], string> = {
   pdf: 'PDF',
   xlsx: 'XLS',
   svg: 'SVG',
+  html: 'STUDY',
   project: 'CODE',
   edit: 'DIFF',
 };
@@ -21,6 +22,7 @@ const GLYPH: Record<File['kind'], string> = {
   pdf: 'M7 3h7l4 4v14H7z M10 11h5 M10 14h3',
   xlsx: 'M4 4h16v16H4z M4 9h16 M4 14h16 M10 4v16',
   svg: 'M4 20V4 M4 20h16 M8 16v-5 M12 16V8 M16 16v-3',
+  html: 'M4 5h7v14H4z M13 5h7v14h-7z M6.5 9h2 M6.5 12h2 M15.5 9h2 M15.5 12h2',
   project: 'M9 8l-4 4 4 4 M15 8l4 4-4 4',
   edit: 'M12 7v10 M7 12h10',
 };

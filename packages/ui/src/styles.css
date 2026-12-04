@@ -158,6 +158,7 @@ a { color: var(--accent); }
 .badge-svg { background: var(--accent); }
 .file-card:has(.chart-preview) { flex-wrap: wrap; }
 .chart-preview { flex-basis: 100%; width: 100%; height: auto; border-radius: var(--r-control); background: #fff; }
+.badge-html { background: var(--accent); }
 .file-meta { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .file-meta strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .file-meta .muted { font-size: var(--t-sm); }
