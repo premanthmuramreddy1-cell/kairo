@@ -500,7 +500,7 @@ export const documentTool: Tool = {
       xml && (!probe || xml.includes(probe)),
       'file check failed: title missing from the document',
     );
-    const saved = saveNew(ctx.outDir, args.title, 'docx', data);
+    const saved = saveNew(ctx.outDir, args.title, 'docx', data, ctx.versions);
     const summary = `${sections.length} sections${shown ? `, ${shown} image${shown === 1 ? '' : 's'}` : ''}${refs.length ? `, ${refs.length} sources` : ''}`;
     const note =
       (skipped.length

@@ -6,6 +6,7 @@ export * from './router.js';
 export * from './agent.js';
 export * from './store.js';
 export * from './service.js';
+export * from './versions.js';
 export { TOOLS } from './tools/index.js';
 export { calculateTool } from './tools/calc.js';
 export type { Tool, ToolContext, ToolResult } from './tools/index.js';

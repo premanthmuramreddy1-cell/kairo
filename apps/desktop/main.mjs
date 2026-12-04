@@ -54,6 +54,8 @@ async function setupKairo(win) {
   handle('previewUrl', (path) => kairo.previewUrl(path));
   handle('applyEdit', (id) => kairo.applyEdit(id));
   handle('discardEdit', (id) => kairo.discardEdit(id));
+  handle('listVersions', (threadId, path) => kairo.listVersions(threadId, path));
+  handle('restoreVersion', (threadId, path, versionId) => kairo.restoreVersion(threadId, path, versionId));
   // A final form submit needs the hold-to-confirm in the UI and then Touch ID where the Mac has it.
   handle('answerWait', async (id, answer) => {
     const kind = kairo.waitKind(id);

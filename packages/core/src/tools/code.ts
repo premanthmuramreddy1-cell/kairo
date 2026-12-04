@@ -201,6 +201,7 @@ export const writeProjectTool: Tool = {
       const full = resolve(dir, normalize(f.path));
       need(full.startsWith(dir + sep), `"${f.path}" would land outside the project.`);
       mkdirSync(dirname(full), { recursive: true });
+      ctx.versions?.before(full);
       writeFileSync(full, f.content);
     }
     const folder = basename(dir);
@@ -731,6 +732,7 @@ export const editCodeTool: Tool = {
       };
     }
     mkdirSync(dirname(full), { recursive: true });
+    ctx.versions?.before(full);
     writeFileSync(full, after);
     return {
       content: `Saved ${a.path}.\n${diff}`,

@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('kairo', {
   previewUrl: (path) => call('previewUrl', path),
   applyEdit: (id) => call('applyEdit', id),
   discardEdit: (id) => call('discardEdit', id),
+  listVersions: (threadId, path) => call('listVersions', threadId, path),
+  restoreVersion: (threadId, path, versionId) => call('restoreVersion', threadId, path, versionId),
   answerWait: (id, answer) => call('answerWait', id, answer),
   getLocalModel: () => call('getLocalModel'),
   setLocalModel: (name) => call('setLocalModel', name),

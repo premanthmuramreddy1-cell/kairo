@@ -888,7 +888,7 @@ export const presentationTool: Tool = {
     }
     const data = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 
-    const saved = saveNew(ctx.outDir, args.title, 'pptx', data);
+    const saved = saveNew(ctx.outDir, args.title, 'pptx', data, ctx.versions);
     const summary = `${slides.length} slides, ${themeName} theme`;
     const warn = notes.length ? ` Not fully done: ${notes.join('; ')}.` : '';
     return {

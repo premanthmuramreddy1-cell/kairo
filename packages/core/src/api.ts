@@ -7,6 +7,7 @@ import type { Skill } from './skills.js';
 import type { IntegrationStatus } from './integrations.js';
 import type { Thread, ThreadSummary } from './store.js';
 import type { ProviderUsage } from './router.js';
+import type { VersionInfo } from './versions.js';
 
 export interface KeyStatus {
   provider: Provider;
@@ -30,6 +31,8 @@ export interface KairoAPI {
   previewUrl(path: string): Promise<string>; // live preview of a web project page
   applyEdit(editId: string): Promise<void>; // the user approved a diff to their own file
   discardEdit(editId: string): Promise<void>;
+  listVersions(threadId: string, path: string): Promise<VersionInfo[]>; // Undo: earlier versions of a chat file, newest first
+  restoreVersion(threadId: string, path: string, versionId: string): Promise<void>;
   answerWait(id: string, answer: 'approved' | 'declined'): Promise<void>; // submit (after hold + biometric), hand-off Done, risky site
   getLocalModel(): Promise<string>; // Ollama model picked in Settings; '' = first chat model installed
   setLocalModel(name: string): Promise<string>;

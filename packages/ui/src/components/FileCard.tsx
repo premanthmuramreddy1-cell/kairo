@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { FileCard as File } from '@kairo/core';
+import type { FileCard as File, VersionInfo } from '@kairo/core';
 import { api } from '../api';
 import { DiffView } from './DiffView';
 
@@ -33,14 +33,36 @@ export function FileCard({
   index = 0,
   onPreview,
   onChanged,
+  threadId,
 }: {
   file: File;
   index?: number;
   onPreview?: (f: File) => void;
   onChanged?: () => void;
+  threadId?: string;
 }) {
   const [error, setError] = useState('');
   const [status, setStatus] = useState(file.status);
+  const [versions, setVersions] = useState<VersionInfo[] | null>(null); // null = list closed
+  // Undo works on files Kairo wrote; on a project card it covers every file in the folder.
+  const canUndo = Boolean(threadId) && file.kind !== 'edit';
+  const undo = () =>
+    api
+      .listVersions(threadId!, file.path)
+      .then((vs) => (vs[0] ? api.restoreVersion(threadId!, file.path, vs[0].id) : Promise.reject(new Error('Nothing to undo for this file.'))))
+      .then(
+        () => (setError(''), setVersions(null), onChanged?.()),
+        (e) => setError(e.message),
+      );
+  const showVersions = () =>
+    versions
+      ? setVersions(null)
+      : api.listVersions(threadId!, file.path).then(setVersions, (e) => setError(e.message));
+  const restore = (v: VersionInfo) =>
+    api.restoreVersion(threadId!, file.path, v.id).then(
+      () => (setError(''), setVersions(null), onChanged?.()),
+      (e) => setError(e.message),
+    );
   const act = (fn: (p: string) => Promise<void>) => () =>
     fn(file.path).then(
       () => setError(''),
@@ -130,7 +152,30 @@ export function FileCard({
                 {file.kind === 'project' ? 'Export .zip' : 'Export'}
               </button>
             )}
+            {canUndo && <button onClick={undo}>Undo</button>}
+            {canUndo && <button onClick={showVersions} aria-expanded={Boolean(versions)}>Versions</button>}
           </>
+        )}
+        {versions && (
+          <ul className="version-list" aria-label="Earlier versions of this file">
+            {versions.length === 0 && <li className="muted">No earlier versions yet.</li>}
+            {versions.map((v) => (
+              <li key={v.id}>
+                <span className="muted">
+                  {file.kind === 'project' && v.file ? `${v.file} · ` : ''}
+                  {new Date(v.at).toLocaleString()} ·{' '}
+                  {v.skipped ? 'over 50 MB, no copy kept' : v.created ? 'file did not exist yet' : size(v.bytes)}
+                </span>
+                <button
+                  onClick={() => restore(v)}
+                  disabled={v.skipped}
+                  aria-label={`Restore version from ${new Date(v.at).toLocaleString()}`}
+                >
+                  Restore
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
       {file.kind === 'edit' && file.diff && <DiffView diff={file.diff} />}

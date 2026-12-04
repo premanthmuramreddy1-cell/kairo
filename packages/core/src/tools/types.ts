@@ -37,6 +37,7 @@ export interface FormsHost {
 
 export interface ToolContext {
   outDir: string; // where this thread's files go
+  versions?: { before(full: string): void }; // Undo: called before any write so the old version is kept
   emit: Emit;
   fetch: typeof fetch;
   signal?: AbortSignal;

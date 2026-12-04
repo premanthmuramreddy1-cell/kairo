@@ -210,7 +210,7 @@ export function App() {
   const shownThreads = threads.filter((t) => t.title.toLowerCase().includes(search.toLowerCase()));
   const last = messages.at(-1);
   const askEvent = !running && last?.role === 'assistant' ? (last.steps?.find((s) => s.type === 'ask') as Extract<KairoEvent, { type: 'ask' }> | undefined) : undefined;
-  const cards: CardActions = { onPreview: setPreviewing, onChanged: () => activeId && loadThread(activeId) };
+  const cards: CardActions = { onPreview: setPreviewing, onChanged: () => activeId && loadThread(activeId), threadId: activeId ?? undefined };
   const liveFiles = (activeLive?.steps.filter((s) => s.type === 'file') ?? []).map((s) => (s as Extract<KairoEvent, { type: 'file' }>).file);
   // Form runs: the latest field chips (live, or saved with the last reply) and any wait on the user.
   const formSteps = activeLive?.steps ?? last?.steps ?? [];
@@ -332,6 +332,7 @@ function Message({ m, onSettings, cards, shots }: { m: ThreadMessage; onSettings
 interface CardActions {
   onPreview: (f: File) => void;
   onChanged: () => void;
+  threadId?: string; // the chat the card belongs to (for Undo / Versions)
 }
 const Files = ({ files, ...actions }: { files: File[] } & CardActions) =>
   files.length ? <div className="files">{files.map((f, i) => <FileCard key={f.editId ?? f.path} file={f} index={i} {...actions} />)}</div> : null;

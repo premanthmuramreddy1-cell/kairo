@@ -1,4 +1,4 @@
-import type { KairoAPI, KairoEvent } from '@kairo/core';
+import type { KairoAPI, KairoEvent, VersionInfo } from '@kairo/core';
 
 declare global {
   interface Window {
@@ -53,6 +53,12 @@ const httpApi: KairoAPI = {
   previewUrl: (path) => call<{ url: string }>(`/api/preview?path=${encodeURIComponent(path)}`).then((r) => r.url),
   applyEdit: (id) => call(`/api/edits/${encodeURIComponent(id)}/apply`, {}),
   discardEdit: (id) => call(`/api/edits/${encodeURIComponent(id)}/discard`, {}),
+  listVersions: (threadId, path) =>
+    call<{ versions: VersionInfo[] }>(
+      `/api/versions?threadId=${encodeURIComponent(threadId)}&path=${encodeURIComponent(path)}`,
+    ).then((r) => r.versions),
+  restoreVersion: (threadId, path, versionId) =>
+    call('/api/versions/restore', { threadId, path, versionId }),
   answerWait: (id, answer) => call(`/api/waits/${encodeURIComponent(id)}`, { answer }),
   getLocalModel: () => call('/api/local-model'),
   setLocalModel: (name: string) => call('/api/local-model', { name }),

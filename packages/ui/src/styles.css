@@ -382,3 +382,6 @@ a { color: var(--accent); }
 .math-rad { border-top: 1px solid currentColor; padding: 0 2px; }
 .math-root { font-size: 0.7em; }
 .math-box { display: inline-block; border: 1px solid currentColor; border-radius: var(--r-control); padding: 0 var(--s-1); }
+
+.version-list { list-style: none; margin: 0; padding: 0; flex-basis: 100%; display: flex; flex-direction: column; gap: var(--s-1); font-size: var(--t-sm); }
+.version-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

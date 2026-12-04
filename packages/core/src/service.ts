@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import JSZip from 'jszip';
 import { runAgent } from './agent.js';
 import type { KairoEvent, WaitKind } from './events.js';
@@ -27,6 +27,7 @@ import { createRouter, type ChatMessage } from './router.js';
 import { createThreadStore, type ThreadMessage } from './store.js';
 import { TOOLS, type FormsHost } from './tools/index.js';
 import { safeName } from './tools/util.js';
+import { chatVersions } from './versions.js';
 
 const MAX_PARALLEL_RUNS = 3;
 const MAX_MESSAGE_CHARS = 20_000;
@@ -137,6 +138,17 @@ export function createKairo(opts: {
     { kind: WaitKind; resolve: (a: 'approved' | 'declined') => void }
   >();
 
+  // A chat's output folder; its id keeps same-titled chats apart.
+  const chatFolder = (thread: { id: string; title: string }) =>
+    join(outRoot, `${safeName(thread.title, 'Untitled chat')} ${thread.id}`);
+  // Undo: the version store of one chat, and the path inside its output folder (absolute paths from a file card are made relative).
+  const chatVersionStore = async (threadId: unknown, path: unknown) => {
+    const thread = typeof threadId === 'string' ? await threads.get(threadId) : null;
+    if (!thread) throw new Error('That chat is gone.');
+    const out = chatFolder(thread);
+    const rel = typeof path === 'string' && isAbsolute(path) ? relative(out, resolve(path)) : path;
+    return { store: chatVersions(join(opts.dataDir, 'versions', thread.id), out), rel: rel as string };
+  };
   // Records approve/discard on the saved edit card so reopening the chat shows what happened.
   const markEdit = async (id: string, status: 'applied' | 'discarded', threadId: string) => {
     decided.set(id, status);
@@ -282,7 +294,7 @@ export function createKairo(opts: {
       const usedTools = thread.messages.flatMap((m) =>
         (m.steps ?? []).flatMap((s) => (s.type === 'tool:start' ? [s.name] : [])),
       );
-      const chatOut = join(outRoot, `${safeName(thread.title, 'Untitled chat')} ${thread.id}`); // id keeps same-titled chats apart
+      const chatOut = chatFolder(thread);
       const hasProject = (() => {
         try {
           return (
@@ -324,6 +336,7 @@ export function createKairo(opts: {
             tools: TOOLS,
             ctx: {
               outDir: chatOut,
+              versions: chatVersions(join(opts.dataDir, 'versions', thread.id), chatOut),
               fetch: doFetch,
               proposeEdit: (edit) => {
                 const id = randomUUID();
@@ -413,6 +426,18 @@ export function createKairo(opts: {
       w.resolve(answer === 'approved' ? 'approved' : 'declined');
     },
     waitKind: (id: string) => waiters.get(id)?.kind,
+
+    // Undo: earlier versions of a file Kairo made in a chat, newest first.
+    async listVersions(threadId: unknown, path: unknown) {
+      const { store, rel } = await chatVersionStore(threadId, path);
+      return store.list(rel);
+    },
+    // Undo: puts a file back to an earlier version (a created file is removed). The current state is kept as a version too.
+    async restoreVersion(threadId: unknown, path: unknown, versionId: unknown) {
+      const { store, rel } = await chatVersionStore(threadId, path);
+      if (typeof versionId !== 'string') throw new Error('Pick a version to restore.');
+      store.restore(rel, versionId);
+    },
 
     listRadar: radar.list,
     removeRadar: radar.remove,

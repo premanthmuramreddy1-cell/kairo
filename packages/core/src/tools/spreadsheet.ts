@@ -127,7 +127,7 @@ export const spreadsheetTool: Tool = {
     const check = new ExcelJS.Workbook();
     await check.xlsx.load(data as any);
     need(check.worksheets.length === sheets.length, 'file check failed: sheet count mismatch');
-    const saved = saveNew(ctx.outDir, args.title, 'xlsx', data);
+    const saved = saveNew(ctx.outDir, args.title, 'xlsx', data, ctx.versions);
     const rowCount = sheets.reduce((n, s) => n + s.rows.length, 0);
     const summary = `${sheets.length} sheet${sheets.length === 1 ? '' : 's'}, ${rowCount} rows`;
     return {

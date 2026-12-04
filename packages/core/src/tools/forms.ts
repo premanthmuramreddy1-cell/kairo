@@ -494,7 +494,7 @@ export const browserSaveProofTool: Tool = {
     const w = 595.28;
     const height = img.height * (w / img.width);
     pdf.addPage([w, height]).drawImage(img, { x: 0, y: 0, width: w, height });
-    const saved = saveNew(ctx.outDir, `${a.title} - proof`, 'pdf', await pdf.save());
+    const saved = saveNew(ctx.outDir, `${a.title} - proof`, 'pdf', await pdf.save(), ctx.versions);
     await h.logApplication({ title: a.title, url: page.url(), proof: saved.path });
     h.state.read = undefined; // this form is finished
     h.state.pages = 0;

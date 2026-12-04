@@ -14,11 +14,18 @@ export const safeName = (title: string, fallback = 'Kairo file') =>
   title.replace(/[^\w\- ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || fallback;
 
 // Safe file name; never overwrites: "Notes.pdf" -> "Notes (2).pdf".
-export function saveNew(outDir: string, title: string, ext: string, data: Buffer | Uint8Array) {
+export function saveNew(
+  outDir: string,
+  title: string,
+  ext: string,
+  data: Buffer | Uint8Array,
+  versions?: { before(full: string): void },
+) {
   mkdirSync(outDir, { recursive: true });
   const base = safeName(title);
   let path = join(outDir, `${base}.${ext}`);
   for (let n = 2; exists(path); n++) path = join(outDir, `${base} (${n}).${ext}`);
+  versions?.before(path);
   writeFileSync(path, data, { flag: 'wx' });
   return { path, name: path.slice(outDir.length + 1), size: statSync(path).size };
 }

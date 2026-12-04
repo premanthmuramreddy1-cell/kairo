@@ -81,6 +81,21 @@ export function buildServer(token: string, kairo: Kairo) {
     ),
   );
 
+  app.get<{ Querystring: { threadId?: string; path?: string } }>('/api/versions', (req, reply) =>
+    kairo.listVersions(req.query.threadId, req.query.path).then(
+      (versions) => ({ versions }),
+      (e) => fail(reply, e),
+    ),
+  );
+  app.post<{ Body: { threadId?: string; path?: string; versionId?: string } }>(
+    '/api/versions/restore',
+    (req, reply) =>
+      kairo.restoreVersion(req.body?.threadId, req.body?.path, req.body?.versionId).then(
+        () => ({ ok: true }),
+        (e) => fail(reply, e),
+      ),
+  );
+
   // shortcut: web mode approves submits with the hold-to-confirm only; add a WebAuthn passkey check before beta.
   app.post<{ Params: { id: string }; Body: { answer?: unknown } }>('/api/waits/:id', (req, reply) =>
     kairo.answerWait(req.params.id, req.body?.answer).then(

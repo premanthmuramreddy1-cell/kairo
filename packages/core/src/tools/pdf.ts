@@ -406,7 +406,7 @@ export const pdfTool: Tool = {
       (await PDFDocument.load(data)).getPageCount() === pages,
       'file check failed: page count mismatch',
     );
-    const saved = saveNew(ctx.outDir, args.title, 'pdf', data);
+    const saved = saveNew(ctx.outDir, args.title, 'pdf', data, ctx.versions);
     const summary = `${pages} page${pages === 1 ? '' : 's'}`;
     const lostList = [...lost];
     const notes = [
