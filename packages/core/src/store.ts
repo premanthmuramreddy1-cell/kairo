@@ -13,12 +13,19 @@ export interface ThreadMessage {
   model?: string;
   durationMs?: number;
 }
+// Summary of the first `covers` messages of a long chat, reused until newer messages pile up.
+export interface ChatSummary {
+  text: string;
+  covers: number;
+  failedAt?: number; // set when the last summary try failed; no new try until the backoff passes
+}
 export interface Thread {
   id: string;
   title: string;
   createdAt: number;
   updatedAt: number;
   messages: ThreadMessage[];
+  summary?: ChatSummary;
 }
 export type ThreadSummary = Pick<Thread, 'id' | 'title' | 'updatedAt'>;
 

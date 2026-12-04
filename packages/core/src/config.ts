@@ -47,6 +47,18 @@ export const MAX_BUSY_WAIT_MS = 90_000; // all models rate-limited: wait up to t
 // Older tool results and file contents are trimmed before each request: heavy tasks otherwise resend
 // every file they wrote on every step and hit the free tiers' token-per-minute limits.
 export const CONTEXT_LIMITS = { keepRecent: 6, trimTo: 600 };
+// Long chats: past either limit, older messages become one cached summary; the newest keepRecent stay verbatim
+// (each capped at recentChars). The summarizer sees at most summaryTail messages / summaryChars characters.
+export const HISTORY_LIMITS = {
+  maxChars: 24_000,
+  maxMessages: 30,
+  keepRecent: 10,
+  refreshAfter: 4,
+  summaryTail: 40,
+  summaryChars: 12_000,
+  recentChars: 1_500,
+  failBackoffMs: 10 * 60_000,
+};
 
 // What Kairo can fill for the user. Stored encrypted on this device only.
 export const PROFILE_FIELDS = [
