@@ -80,6 +80,9 @@ const CORE = new Set([
   'use_skill',
   'set_reminder',
   'watch_site',
+  'routine_add',
+  'routine_list',
+  'routine_pause',
   'export_file',
   'calculate',
 ]);

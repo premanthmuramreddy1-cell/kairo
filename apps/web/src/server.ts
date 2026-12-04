@@ -120,6 +120,12 @@ export function buildServer(token: string, kairo: Kairo) {
     ),
   );
   app.get('/api/skills', () => kairo.listSkills());
+  app.get('/api/routines', () => kairo.listRoutines());
+  app.post<{ Params: { id: string; action: string } }>('/api/routines/:id/:action', (req, reply) => {
+    const { id, action } = req.params;
+    if (action !== 'pause' && action !== 'resume') return reply.code(400).send({ error: 'Use pause or resume.' });
+    return kairo.setRoutinePaused(id, action === 'pause').then(() => ({ ok: true }), (e) => fail(reply, e));
+  });
   app.post<{ Params: { id: string } }>('/api/skills/:id/remove', (req, reply) =>
     kairo.removeSkill(req.params.id).then(
       () => ({ ok: true }),

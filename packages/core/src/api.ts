@@ -4,6 +4,7 @@ import type { Profile } from './forms/profile.js';
 import type { Application } from './service.js';
 import type { Reminder, Watch } from './radar.js';
 import type { Skill } from './skills.js';
+import type { Routine } from './routines.js';
 import type { IntegrationStatus } from './integrations.js';
 import type { Thread, ThreadSummary } from './store.js';
 import type { ProviderUsage } from './router.js';
@@ -54,6 +55,8 @@ export interface KairoAPI {
   transcribe(audio: ArrayBuffer, mime: string): Promise<string>;
   listRadar(): Promise<{ reminders: Reminder[]; watches: Watch[] }>; // Deadline Radar in Settings
   removeRadar(id: string): Promise<void>;
+  listRoutines(): Promise<Routine[]>; // Autopilot Routines in Settings
+  setRoutinePaused(id: string, paused: boolean): Promise<void>;
   listSkills(): Promise<Skill[]>; // Skill Forge: Settings list + command palette
   removeSkill(id: string): Promise<void>;
   // Settings → Connections. Secrets go in, only status comes out.

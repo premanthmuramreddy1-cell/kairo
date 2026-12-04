@@ -22,7 +22,7 @@ export interface Watch {
   pendingAlert?: RadarAlert; // a change nobody has received yet; delivered on a later tick, not re-fetched
 }
 export interface RadarAlert {
-  kind: 'reminder' | 'watch';
+  kind: 'reminder' | 'watch' | 'routine';
   title: string;
   body: string;
   url?: string;

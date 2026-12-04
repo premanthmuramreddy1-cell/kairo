@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld('kairo', {
   removeRadar: (id) => call('removeRadar', id),
   listSkills: () => call('listSkills'),
   removeSkill: (id) => call('removeSkill', id),
+  listRoutines: () => call('listRoutines'),
+  setRoutinePaused: (id, paused) => call('setRoutinePaused', id, paused),
   integrationStatus: () => call('integrationStatus'),
   googleConnect: (id, secret) => call('googleConnect', id, secret),
   googleDisconnect: () => call('googleDisconnect'),

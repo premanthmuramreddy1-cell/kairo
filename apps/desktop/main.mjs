@@ -98,6 +98,8 @@ async function setupKairo(win) {
   handle('removeRadar', (id) => kairo.removeRadar(id));
   handle('listSkills', () => kairo.listSkills());
   handle('removeSkill', (id) => kairo.removeSkill(id));
+  handle('listRoutines', () => kairo.listRoutines());
+  handle('setRoutinePaused', (id, paused) => kairo.setRoutinePaused(id, paused));
   handle('integrationStatus', () => kairo.integrationStatus());
   handle('googleConnect', (id, secret) => kairo.googleConnect(id, secret));
   handle('googleDisconnect', () => kairo.googleDisconnect());

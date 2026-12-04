@@ -15,6 +15,7 @@ import { planTool, planUpdateTool } from './plan.js';
 import { presentationTool } from './presentation.js';
 import { setReminderTool, watchSiteTool } from './radar.js';
 import { saveSkillTool, useSkillTool } from './skills.js';
+import { routineAddTool, routineListTool, routinePauseTool } from './routines.js';
 import { calendarAddTool, driveUploadTool, emailDraftTool } from './google.js';
 import { githubPushTool } from './github.js';
 import { spreadsheetTool } from './spreadsheet.js';
@@ -47,6 +48,9 @@ export const TOOLS: Tool[] = [
   watchSiteTool,
   saveSkillTool,
   useSkillTool,
+  routineAddTool,
+  routineListTool,
+  routinePauseTool,
   emailDraftTool,
   calendarAddTool,
   driveUploadTool,

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { transcribe } from './voice.js';
 import { createRadar } from './radar.js';
 import { createSkills } from './skills.js';
+import { createRoutines } from './routines.js';
 import { createIntegrations } from './integrations.js';
 import {
   existsSync,
@@ -142,6 +143,16 @@ export function createKairo(opts: {
     fetch: doFetch,
   });
   const skills = createSkills({ file: join(opts.dataDir, 'skills.enc'), cipher: opts.cipher });
+  // A routine run is an ordinary chat turn, so it gets the same tools, limits and saved history.
+  const routines = createRoutines({
+    file: join(opts.dataDir, 'routines.enc'),
+    cipher: opts.cipher,
+    run: async (task: string, threadId?: string): Promise<string> => {
+      const known = threadId && (await threads.get(threadId)) ? threadId : undefined;
+      return (await kairo.send(known, `Routine you set up: ${task}`)).threadId;
+    },
+    notify: (title: string, body: string) => broadcast({ type: 'alert', runId: '', kind: 'routine', title, body }),
+  });
   const readApps = (): Application[] =>
     existsSync(appsFile) ? JSON.parse(readFileSync(appsFile, 'utf8')) : [];
   // Form state and browser tab per chat, so a form survives an ask_user pause between messages.
@@ -246,9 +257,12 @@ export function createKairo(opts: {
     return received;
   };
 
-  if (opts.background !== false) radar.start(); // reminders and watchers run while Kairo is open
+  if (opts.background !== false) {
+    radar.start(); // reminders and watchers run while Kairo is open
+    routines.start();
+  }
 
-  return {
+  const kairo = {
     listKeys: keystore.listKeys,
     setKey: keystore.setKey,
     getUsage: async () => router.getUsage(),
@@ -268,6 +282,7 @@ export function createKairo(opts: {
     onEvent(listener: (e: KairoEvent) => boolean | void) {
       listeners.add(listener);
       void radar.tick().catch(() => {}); // a UI that just opened gets reminders that came due while it was closed
+      void routines.tick().catch(() => {});
       return () => void listeners.delete(listener);
     },
 
@@ -361,6 +376,7 @@ export function createKairo(opts: {
               forms: formsHost(thread.id, emit, controller.signal),
               radar,
               skills,
+              routines,
               integrations,
               confirm: waitFor(emit, controller.signal),
             },
@@ -512,6 +528,10 @@ export function createKairo(opts: {
     removeRadar: radar.remove,
     listSkills: skills.list,
     removeSkill: skills.remove,
+    listRoutines: routines.list,
+    async setRoutinePaused(id: unknown, paused: unknown) {
+      await routines.setPaused(String(id), paused === true);
+    },
     integrationStatus: integrations.status,
     googleConnect: integrations.googleConnect,
     googleDisconnect: integrations.googleDisconnect,
@@ -525,6 +545,7 @@ export function createKairo(opts: {
 
     async close() {
       radar.stop();
+      routines.stop();
       integrations.close();
       preview.close();
       (await portal)?.close();
@@ -533,5 +554,6 @@ export function createKairo(opts: {
 
     resolveFile,
   };
+  return kairo;
 }
 export type Kairo = ReturnType<typeof createKairo>;

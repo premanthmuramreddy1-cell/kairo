@@ -4,6 +4,7 @@ import type { FormRead } from '../forms/page.js';
 import type { Profile } from '../forms/profile.js';
 import type { Template } from '../forms/templates.js';
 import type { Radar } from '../radar.js';
+import type { Routines } from '../routines.js';
 import type { Skills } from '../skills.js';
 import type { Integrations } from '../integrations.js';
 
@@ -50,6 +51,7 @@ export interface ToolContext {
   forms?: FormsHost;
   radar?: Pick<Radar, 'addReminder' | 'addWatch'>;
   skills?: Pick<Skills, 'save' | 'get'>;
+  routines?: Pick<Routines, 'add' | 'list' | 'setPaused'>;
   integrations?: Pick<Integrations, 'googleFetch' | 'githubFetch' | 'githubLogin'>;
   // Approval card only the user's own click answers (same as form submits).
   confirm?(req: {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Application, DataSummary, IntegrationStatus, KeyStatus, Profile, Provider, ProviderUsage, Reminder, Skill, Watch } from '@kairo/core';
+import type { Application, DataSummary, IntegrationStatus, KeyStatus, Profile, Provider, ProviderUsage, Reminder, Routine, Skill, Watch } from '@kairo/core';
 import { PROFILE_FIELDS } from '@kairo/core/config';
 import { api } from '../api';
 import { HoldButton } from './WaitCard';
@@ -25,6 +25,8 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
   const loadRadar = () => api.listRadar().then(setRadar, (e) => setError(e.message));
   const [skills, setSkills] = useState<Skill[]>([]);
   const loadSkills = () => api.listSkills().then(setSkills, (e) => setError(e.message));
+  const [routines, setRoutines] = useState<Routine[]>([]);
+  const loadRoutines = () => api.listRoutines().then(setRoutines, (e) => setError(e.message));
 
   useEffect(() => {
     api.listKeys().then(setStatus, (e) => setError(e.message));
@@ -34,6 +36,7 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
     api.listApplications().then(setApps, () => {});
     loadRadar();
     loadSkills();
+    loadRoutines();
   }, []);
 
   async function saveProfile() {
@@ -211,6 +214,30 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
           </ul>
         ) : (
           <p className="muted">No skills saved yet.</p>
+        )}
+        <h2>Routines</h2>
+        <p className="muted">Tasks Kairo runs on a schedule, like "every Monday 8am". They run while Kairo is open. Ask Kairo to set one up; pause it here any time.</p>
+        {routines.length ? (
+          <ul className="apps">
+            {routines.map((r) => (
+              <li key={r.id}>
+                <span>{r.task}</span>
+                <span className="muted small">
+                  {r.when}
+                  {r.paused ? ' · paused' : ` · next ${new Date(r.nextAt).toLocaleString()}`}
+                </span>
+                {r.lastError && <span className="error small">Last run failed: {r.lastError}</span>}
+                <button
+                  aria-label={`${r.paused ? 'Resume' : 'Pause'} ${r.task}`}
+                  onClick={() => api.setRoutinePaused(r.id, !r.paused).then(loadRoutines, (e) => setError(e.message))}
+                >
+                  {r.paused ? 'Resume' : 'Pause'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">No routines yet.</p>
         )}
         <Connections />
         <YourData />
