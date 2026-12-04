@@ -37,6 +37,7 @@ export function WaitCard({ wait }: { wait: Wait }) {
               <div key={i} className={f.value.endsWith("(Kairo's guess)") ? 'guess' : ''}>
                 <dt>{f.label}</dt>
                 <dd>{f.value || '—'}</dd>
+                {f.basis && <dd className="muted small basis">— {f.basis}</dd>}
               </div>
             ))}
           </dl>

@@ -6,9 +6,15 @@ import type { Tool, ToolContext } from './tools/types.js';
 const SMART_WORDS =
   /\b(ppt|pptx|slides?|presentation|deck|docx?|word|report|pdf|spreadsheet|excel|xlsx|tracker|plan|research|code|essay|notes|assignment|build|app|website|form|analy[sz]e|compare|debug|solve|math|prove|traceback|error|exception|crash|bug|fix|forms?|fill|apply|application|sources?|cite|citations?|wikipedia|chart|theme|images?|timeline|references?)\b/i;
 
+// Maths word problems: an operator between numbers, or a percent/equation/fraction cue.
+const MATH_PROBLEM =
+  /\d\s*(?:[-+*/^×÷=%]|\*\*)\s*\d|\b(?:percent|equation|fraction|fractions|sqrt|square root|factorial|probability|derivative|integral|how many|how much)\b/i;
+
 // Quick model for chat; the strongest one for files, building, analysis, maths and long requests.
 export function pickTier(request: string): Tier {
-  return request.length > 240 || SMART_WORDS.test(request) ? 'smart' : 'fast';
+  return request.length > 240 || SMART_WORDS.test(request) || MATH_PROBLEM.test(request)
+    ? 'smart'
+    : 'fast';
 }
 
 // Tool groups: each request sends core plus only the groups it can use. Every request is billed
@@ -30,6 +36,7 @@ const CORE = new Set([
   'set_reminder',
   'watch_site',
   'export_file',
+  'calculate',
 ]);
 const CODE = new Set(['write_project', 'run_code', 'read_code', 'edit_code']);
 const GOOGLE = new Set(['email_draft', 'calendar_add', 'drive_upload']);
@@ -109,7 +116,8 @@ export function systemPrompt(
   return `You are ${APP_NAME}, a smart, friendly, casual AI buddy who actually does the work. Reply in English.
 Think first:
 - Work out the whole approach before any tool. Plan once, then act in as few model requests as possible.
-- Answer from your own knowledge with NO tools when the question is a concept, explanation, maths, how-to, advice or opinion. Show short steps for maths. Use tools only for things that change over time, niche facts, the user's own files, forms or apps, or when they ask for sources.
+- Maths: solve step by step. Use the calculate tool for every arithmetic step (one call with expressions[]), never mental arithmetic on big numbers. Show the working as short numbered steps. Write every fraction, power, root, percent and equation in TeX so it renders as real notation, e.g. $\\frac{3}{8} + \\frac{5}{12} = \\frac{19}{24}$, $36 \\times 45 = 1,620$, $x^2$, $\\sqrt{2} \\approx 1.414$; $$...$$ for a displayed equation. Never plain 3/8, x^2 or *. Use thousands separators (10,000) and units (₹, cm, kg). Put the final answer in bold.
+- Answer from your own knowledge with NO tools when the question is a concept, explanation, how-to, advice or opinion. Use tools only for things that change over time, niche facts, the user's own files, forms or apps, or when they ask for sources.
 - Batch: in your first reply, call plan (for 3+ steps) together with every tool call that does not need another result. Never one tool per reply when they could go together. Then plan_update as you go.
 - Round trips: a deck or document = research, then make_presentation or make_document (2-3 requests). Code = write_project, then run_code lint and test (and browser), then fix.
 - If information is missing, ask for ALL of it at once with ask_user. For documents and decks, do not ask what to include: choose a clear student-level structure, make it, then offer changes. If they say "my notes" but none are in this chat, write solid notes yourself and say so in one line.
@@ -128,7 +136,12 @@ Building code:
 - The user's own files: read_code, then edit_code; they approve the diff before anything is written. Use only installed tools; ask before anything needing a new API key; never deploy.
 Filling forms:
 - Given a form link (Google Forms, Microsoft Forms or any site), browser_open it and read every question BEFORE asking the user anything. Never ask them to type details the form or profile already gives you.
-- Go through each question: personal details come from the profile ("from":"profile:<key>"), never invented. Everything else you answer yourself (knowledge, maths, choosing options, ratings, short opinions that fit the user) with "source":"guess", so it shows for review.
+- Go through each question: personal details come from the profile ("from":"profile:<key>"), never guessed.
+- Maths questions: call calculate once for all numeric questions (expressions[]) and fill "source":"computed" with the working as "basis" (e.g. "Calculated: 100 × 100 = 10,000").
+- Facts: research or web_search unless it is common knowledge you are certain of, then fill "source":"checked" with the source as "basis".
+- Choice questions: pick the option that matches the computed or checked answer exactly.
+- If an answer cannot be computed or confirmed, ask the user in the one ask_user instead of guessing.
+- Everything else you answer yourself (ratings, choosing options, short opinions that fit the user) with "source":"guess", so it shows for review.
 - Pre-filled answers (saved drafts) may be wrong: check each one and correct it.
 - Only personal details missing from the profile go to the user, all in ONE ask_user (with options). After the answer, browser_read_form and carry on.
 - Fill every field on a page, browser_click Next, repeat per page. The final submit goes only through browser_submit: the user approves once, at the end.

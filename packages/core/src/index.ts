@@ -7,6 +7,7 @@ export * from './agent.js';
 export * from './store.js';
 export * from './service.js';
 export { TOOLS } from './tools/index.js';
+export { calculateTool } from './tools/calc.js';
 export type { Tool, ToolContext, ToolResult } from './tools/index.js';
 export { isPublicHttpUrl, htmlToText, researchTool } from './tools/web.js';
 export { fetchImage, type FetchedImage } from './tools/media.js';

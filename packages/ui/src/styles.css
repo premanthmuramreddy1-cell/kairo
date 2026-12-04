@@ -362,3 +362,14 @@ a { color: var(--accent); }
   button, .link, .md-copy { min-height: 44px; }
   .plan-head .progress { min-width: 80px; }
 }
+
+/* TeX math from texToHtml (math.ts) */
+.math-inline { white-space: nowrap; }
+.md-math-block { display: block; text-align: center; margin: var(--s-1) 0; font-size: 1.15em; overflow-x: auto; }
+.math-frac { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0 2px; line-height: 1.25; }
+.math-frac > .num { padding: 0 4px; border-bottom: 1px solid currentColor; }
+.math-frac > .den { padding: 0 4px; }
+.math-sqrt { white-space: nowrap; }
+.math-rad { border-top: 1px solid currentColor; padding: 0 2px; }
+.math-root { font-size: 0.7em; }
+.math-box { display: inline-block; border: 1px solid currentColor; border-radius: var(--r-control); padding: 0 var(--s-1); }

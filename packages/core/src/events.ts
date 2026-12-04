@@ -17,6 +17,7 @@ export interface FieldChip {
   label: string;
   status: 'green' | 'amber' | 'red' | 'todo';
   value?: string;
+  basis?: string; // how a computed or checked answer was worked out or confirmed
 }
 export interface PlanStep {
   text: string;
@@ -36,7 +37,7 @@ export type KairoEvent = (
   | { type: 'ask'; runId: string; questions: string[] }
   | { type: 'form'; runId: string; title: string; url: string; fields: FieldChip[]; page: number }
   | { type: 'screenshot'; runId: string; image: string } // jpeg data URL of the live browser view
-  | { type: 'wait'; runId: string; id: string; kind: WaitKind; title: string; detail: string; fields?: { label: string; value: string }[] }
+  | { type: 'wait'; runId: string; id: string; kind: WaitKind; title: string; detail: string; fields?: { label: string; value: string; basis?: string }[] }
   | { type: 'wait:end'; runId: string; id: string; answer: 'approved' | 'declined' }
   | { type: 'export'; runId: string; path: string } // opens the save dialog (desktop) or a download (web)
   | { type: 'final'; runId: string; text: string }

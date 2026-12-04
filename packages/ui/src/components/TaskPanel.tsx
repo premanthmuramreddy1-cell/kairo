@@ -72,6 +72,7 @@ export function TaskPanel({
             <span className="chip-dot" aria-hidden />
             <span className="chip-label">{f.label || 'Unnamed field'}</span>
             {f.value && <span className="chip-value">{f.value}</span>}
+            {f.basis && <span className="chip-basis muted small">— {f.basis}</span>}
             <span className="sr-only">({STATUS_TEXT[f.status]})</span>
           </li>
         ))}

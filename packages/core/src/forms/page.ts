@@ -216,14 +216,18 @@ export const glow = (page: Page, id: string, color: 'typing' | 'done') =>
     )
     .catch(() => {});
 
-const pick = (options: string[], want: string) => {
-  const w = want.trim().toLowerCase();
-  const i = options.findIndex((o) => o.toLowerCase() === w);
-  return i >= 0
-    ? i
-    : options.findIndex(
-        (o) => o.toLowerCase().includes(w) || (w.length > 2 && w.includes(o.toLowerCase())),
-      );
+// Exact option first (case, spacing and punctuation ignored). Otherwise only a single whole-word match counts:
+// "Not applicable" must never pick "No", and a value matching two options is refused, not guessed.
+const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export const pick = (options: string[], want: string) => {
+  const w = norm(want);
+  const exact = options.findIndex((o) => norm(o) === w);
+  if (exact >= 0 || !w) return exact;
+  const words = (t: string) => ` ${norm(t)} `;
+  const hits = options
+    .map((o, i) => ({ i, o: norm(o) }))
+    .filter(({ o }) => o && (words(want).includes(` ${o} `) || words(o).includes(` ${w} `)));
+  return hits.length === 1 ? hits[0].i : -1;
 };
 const truthy = (v: string) => /^(yes|true|checked|on|1|agree|i agree)$/i.test(v.trim());
 

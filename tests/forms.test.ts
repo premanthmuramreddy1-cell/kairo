@@ -535,3 +535,143 @@ describe('form engine on the bundled portal', () => {
     expect(waits[0].fields).toEqual([{ label: 'Email', value: 'asha@example.com' }]);
   });
 });
+
+describe('form answers are exact, with their basis', () => {
+  let browser: Browser;
+  let portal: Awaited<ReturnType<typeof startPortal>>;
+  beforeAll(async () => {
+    browser = await chromium.launch();
+    portal = await startPortal();
+  });
+  afterAll(async () => {
+    await browser?.close();
+    portal?.close();
+  });
+
+  // The academics page: two number fields and a course select (with options).
+  const open = async () => {
+    const page = await browser.newPage();
+    await page.goto(portal.url('/academics'));
+    const waits: any[] = [];
+    const forms: FormsHost = {
+      state: { filled: new Map(), pages: 1 },
+      page: async () => page,
+      portalUrl: async (p) => portal.url(p),
+      profile: async () => PROFILE,
+      waitForUser: async (req) => (waits.push(req), 'declined'),
+      logApplication: async () => {},
+    };
+    const { ctx, events } = toolCtx({ forms });
+    const read = await tool('browser_read_form').run({}, ctx);
+    const id = (label: string) =>
+      read.content.match(new RegExp(`- (k\\d+) \\[[^\\]]*\\] "${label}`))![1];
+    return {
+      page,
+      ctx,
+      events,
+      waits,
+      forms,
+      id,
+      button: (t: string) => read.content.match(new RegExp(`- (k\\d+) "${t}`))![1],
+    };
+  };
+
+  it('a computed answer with its basis fills, shows a green chip with the basis, and reaches the submit card', async () => {
+    const s = await open();
+    const r = await tool('browser_fill').run(
+      {
+        fills: [
+          {
+            id: s.id('Class 10 marks'),
+            value: '91.4',
+            source: 'computed',
+            basis: 'Calculated: 2 × 45.7 = 91.4',
+          },
+        ],
+      },
+      s.ctx,
+    );
+    expect(r.content).toContain('Filled 1');
+    const chip = s.events
+      .filter((e) => e.type === 'form')
+      .at(-1)
+      .fields.find((f: any) => f.label.includes('Class 10'));
+    expect(chip.status).toBe('green');
+    expect(chip.basis).toBe('Calculated: 2 × 45.7 = 91.4');
+
+    await tool('browser_submit').run({ id: s.button('Next') }, s.ctx);
+    const card = s.waits.at(-1).fields.find((f: any) => f.label.includes('Class 10'));
+    expect(card).toEqual(
+      expect.objectContaining({ value: '91.4', basis: 'Calculated: 2 × 45.7 = 91.4' }),
+    );
+  });
+
+  it('refuses a computed or checked answer that gives no basis', async () => {
+    const s = await open();
+    for (const source of ['computed', 'checked']) {
+      const r = await tool('browser_fill').run(
+        { fills: [{ id: s.id('Class 10 marks'), value: '91.4', source }] },
+        s.ctx,
+      );
+      expect(r.content).toContain('Say how you got it in "basis"');
+      expect(r.content).toContain('Filled 0');
+    }
+    expect(s.forms.state.filled.size).toBe(0);
+  });
+
+  it("keeps old calls working: a fill with no source is the user's answer, not a guess", async () => {
+    const s = await open();
+    await tool('browser_fill').run({ fills: [{ id: s.id('Class 10 marks'), value: '90' }] }, s.ctx);
+    const chip = s.events
+      .filter((e) => e.type === 'form')
+      .at(-1)
+      .fields.find((f: any) => f.label.includes('Class 10'));
+    expect(chip.status).toBe('green');
+    expect(chip.basis).toBeUndefined();
+  });
+
+  it('refuses a choice answer that is not one of the options, and lists them', async () => {
+    const s = await open();
+    const r = await tool('browser_fill').run(
+      {
+        fills: [
+          {
+            id: s.id('Course applying'),
+            value: 'Martian Studies',
+            source: 'checked',
+            basis: 'Matches nothing',
+          },
+        ],
+      },
+      s.ctx,
+    );
+    expect(r.content).toContain('B.Sc Computer Science');
+    expect(r.content).toContain('BBA');
+    expect(s.forms.state.filled.size).toBe(0);
+  });
+
+  it('keeps a guess amber', async () => {
+    const s = await open();
+    await tool('browser_fill').run(
+      { fills: [{ id: s.id('Class 12 marks'), value: '88', source: 'guess' }] },
+      s.ctx,
+    );
+    const chip = s.events
+      .filter((e) => e.type === 'form')
+      .at(-1)
+      .fields.find((f: any) => f.label.includes('Class 12'));
+    expect(chip.status).toBe('amber');
+  });
+});
+
+describe('choice matching', () => {
+  it('never maps an answer onto an option it merely contains', async () => {
+    const { pick } = await import('../packages/core/src/forms/page');
+    expect(pick(['Yes', 'No'], 'Not applicable')).toBe(-1);
+    expect(pick(['Yes', 'No'], ' no. ')).toBe(1);
+    expect(pick(['1', '10', '100'], '10')).toBe(1);
+    expect(pick(['Red', 'Dark red'], 'red')).toBe(0);
+    expect(pick(['Option A', 'Option B'], 'option')).toBe(-1);
+    expect(pick(['B.Sc Computer Science', 'BBA'], 'BBA')).toBe(1);
+  });
+});

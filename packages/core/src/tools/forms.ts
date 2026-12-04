@@ -87,6 +87,7 @@ function chips(h: FormsHost, read: FormRead, profile: Profile): FieldChip[] {
         label: f.label,
         status: done.source === 'guess' ? 'amber' : 'green',
         value: done.value,
+        basis: done.basis,
       };
     const key = matchProfileKey(f);
     if (f.value) return { id: f.id, label: f.label, status: 'green' };
@@ -260,13 +261,17 @@ interface Fill {
   id: string;
   value?: string;
   from?: string;
-  source?: 'user' | 'guess';
+  source?: AnswerSource;
+  basis?: string;
   files?: string[];
 }
+type AnswerSource = 'user' | 'computed' | 'checked' | 'guess';
+const SOURCES: AnswerSource[] = ['user', 'computed', 'checked', 'guess'];
+const BASIS_MAX = 160;
 
 export const browserFillTool: Tool = {
   name: 'browser_fill',
-  description: `Fill fields on the current page. Saved details: {"id","from":"profile:<key>"} (the value comes from the user's profile). Answers the user gave you: {"id","value","source":"user"}. Your own best guess: "source":"guess" (shown amber for the user to check). Never invent personal details. ${IDS}`,
+  description: `Fill fields on the current page. Saved details: {"id","from":"profile:<key>"} (the value comes from the user's profile). Answers the user gave you: {"id","value","source":"user"}. Worked out with the calculate tool: {"id","value","source":"computed","basis":"Calculated: 100 × 100 = 10,000"}. Confirmed from research or the web: {"id","value","source":"checked","basis":"<source>"}. "basis" is required for computed and checked. Your own best guess: "source":"guess" (shown amber for the user to check). Never invent personal details. ${IDS}`,
   parameters: {
     type: 'object',
     properties: {
@@ -278,7 +283,8 @@ export const browserFillTool: Tool = {
             id: { type: 'string' },
             value: { type: 'string' },
             from: { type: 'string', description: 'profile:<key>, e.g. profile:email' },
-            source: { type: 'string', enum: ['user', 'guess'] },
+            source: { type: 'string', enum: SOURCES },
+            basis: { type: 'string', description: 'computed/checked: how it was worked out or confirmed, max 160 chars' },
             files: {
               type: 'array',
               items: { type: 'string' },
@@ -318,11 +324,11 @@ export const browserFillTool: Tool = {
         continue;
       }
       try {
-        const { value, source } = resolveValue(f, field, profile);
+        const { value, source, basis } = resolveValue(f, field, profile);
         const files = f.files?.map((p) => userFile(p));
         await fillField(page, field, value, files);
         const shown = files ? files.map((p) => p.split('/').pop()).join(', ') : value;
-        h.state.filled.set(keys.get(field.id)!, { label: field.label, value: shown, source });
+        h.state.filled.set(keys.get(field.id)!, { label: field.label, value: shown, source, basis });
         done.push(`"${field.label}"${source === 'profile' ? ' (from profile)' : ''}`);
       } catch (e) {
         problems.push(`"${field.label}": ${(e as Error).message.split('\n')[0]}`);
@@ -351,7 +357,7 @@ function resolveValue(
   f: Fill,
   field: FormField,
   profile: Profile,
-): { value: string; source: 'profile' | 'user' | 'guess' } {
+): { value: string; source: 'profile' | AnswerSource; basis?: string } {
   if (f.from) {
     const key = f.from.replace(/^profile:/, '');
     need(PROFILE_KEYS.has(key), `Unknown profile field "${key}".`);
@@ -363,7 +369,15 @@ function resolveValue(
     typeof f.value === 'string' && (f.value.trim() || field.kind === 'file'),
     'Give a value, or "from":"profile:<key>".',
   );
-  return { value: f.value!.trim(), source: f.source === 'guess' ? 'guess' : 'user' };
+  const source = f.source ?? 'user';
+  need(SOURCES.includes(source), `"source" must be one of ${SOURCES.join(', ')}.`);
+  // Maths and facts must say how they were worked out, so the user can check them.
+  const basis = f.basis?.trim().slice(0, BASIS_MAX) || undefined;
+  need(
+    basis || (source !== 'computed' && source !== 'checked'),
+    `Say how you got it in "basis" (e.g. "Calculated: 100 × 100 = 10,000" or the source you confirmed), or fill it as a guess.`,
+  );
+  return { value: f.value!.trim(), source, basis };
 }
 
 export const browserClickTool: Tool = {
@@ -415,6 +429,7 @@ export const browserSubmitTool: Tool = {
     const fields = [...h.state.filled.values()].map((f) => ({
       label: f.label,
       value: f.source === 'guess' ? `${f.value} (Kairo's guess)` : f.value,
+      basis: f.basis,
     }));
     const answer = await h.waitForUser({
       kind: 'submit',

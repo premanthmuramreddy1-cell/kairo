@@ -12,7 +12,15 @@ export interface FormsHost {
   state: {
     startUrl?: string;
     read?: FormRead;
-    filled: Map<string, { label: string; value: string; source: 'profile' | 'user' | 'guess' }>;
+    filled: Map<
+      string,
+      {
+        label: string;
+        value: string;
+        source: 'profile' | 'user' | 'computed' | 'checked' | 'guess';
+        basis?: string;
+      }
+    >;
     pages: number;
   };
   portalUrl(path: string): Promise<string>;

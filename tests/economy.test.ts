@@ -175,7 +175,9 @@ describe('system prompt', () => {
       expect(prompt).toContain(theme);
   });
   it('reads a pasted form first and answers non-personal questions itself', () => {
-    expect(prompt).toMatch(/browser_open it and read every question BEFORE asking the user anything/);
+    expect(prompt).toMatch(
+      /browser_open it and read every question BEFORE asking the user anything/,
+    );
     expect(prompt).toMatch(/Everything else you answer yourself/);
     expect(prompt).toMatch(/Only personal details missing from the profile go to the user/);
     expect(prompt).toMatch(/Pre-filled answers .* may be wrong/);
@@ -185,6 +187,15 @@ describe('system prompt', () => {
   });
   it('tells the model to answer knowledge questions without tools', () => {
     expect(prompt).toMatch(/NO tools/);
+  });
+  it('tells the model to calculate maths, write TeX, and fill computed or checked answers with a basis', () => {
+    expect(prompt).toMatch(/calculate/);
+    expect(prompt).toMatch(/solve step by step/);
+    expect(prompt).toMatch(/\$\.\.\.\$/);
+    expect(prompt).toMatch(/\$\$\.\.\.\$\$/);
+    expect(prompt).toMatch(/"source":"computed"/);
+    expect(prompt).toMatch(/"source":"checked"/);
+    expect(prompt).toMatch(/never guessed/);
   });
 });
 

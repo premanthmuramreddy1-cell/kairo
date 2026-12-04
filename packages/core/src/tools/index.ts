@@ -6,6 +6,7 @@ import {
   runCodeTool,
   writeProjectTool,
 } from './code.js';
+import { calculateTool } from './calc.js';
 import { documentTool } from './document.js';
 import { FORM_TOOLS } from './forms.js';
 import { pdfTool } from './pdf.js';
@@ -24,6 +25,7 @@ export const TOOLS: Tool[] = [
   planTool,
   planUpdateTool,
   askUserTool,
+  calculateTool,
   webSearchTool,
   researchTool,
   fetchPageTool,

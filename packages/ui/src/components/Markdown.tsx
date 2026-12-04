@@ -1,23 +1,36 @@
 import { useState, type ReactNode } from 'react';
+import { texToHtml } from '../math';
 
 // Small, safe markdown: paragraphs, lists, headings, quotes, tables, fenced code, **bold**, `code`,
-// [label](https://…) links and [n] citation chips. Builds React elements only, never raw HTML, so
-// model output can't inject markup. Links are limited to http(s).
+// [label](https://…) links, [n] citation chips and TeX math ($…$, \(…\), $$…$$, \[…\]). Math is
+// escaped by texToHtml, the only HTML path. Links are limited to http(s).
 function inline(text: string): ReactNode[] {
-  const re = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\[(\d{1,2})\]/g;
+  // $…$: no space after the opening $ or before the closing $, and no digit after the closing $ (so
+  // "$5 and $10" stays currency). Math never spans a backtick, so code spans are not touched.
+  const re =
+    /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\[(\d{1,2})\]|\$(?=\S)([^$`\n]*?\S)\$(?!\d)|\\\(([^`\n]+?)\\\)/g;
   const out: ReactNode[] = [];
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
     const k = out.length;
-    if (m[1] !== undefined) out.push(<strong key={k}>{m[1]}</strong>);
+    if (m[1] !== undefined)
+      out.push(<strong key={k}>{inline(m[1])}</strong>); // bold answers often hold math
     else if (m[2] !== undefined) out.push(<code key={k}>{m[2]}</code>);
     else if (m[3] !== undefined)
       out.push(
         <a key={k} href={m[4]} target="_blank" rel="noreferrer">
           {m[3]}
         </a>,
+      );
+    else if (m[6] !== undefined || m[7] !== undefined)
+      out.push(
+        <span
+          key={k}
+          className="math-inline"
+          dangerouslySetInnerHTML={{ __html: texToHtml(m[6] ?? m[7]) }}
+        />,
       );
     else
       out.push(
@@ -79,6 +92,46 @@ export function Markdown({ text }: { text: string }) {
       i++; // closing fence, or end of text if the model never closed it
       blocks.push(<CodeBlock key={k} lang={fence[1]} code={body.join('\n')} />);
       continue;
+    }
+
+    // Display math: $$…$$ or \[…\], each on one line or across lines. Unclosed markers stay text.
+    const disp = line.trim().match(/^(\$\$|\\\[)(.*)$/);
+    if (disp) {
+      const close = disp[1] === '$$' ? '$$' : '\\]';
+      const at = disp[2].indexOf(close);
+      let tex: string | null = null;
+      if (at >= 0 && disp[2].slice(at + close.length).trim() === '') {
+        tex = disp[2].slice(0, at);
+        i++;
+      } else if (at < 0) {
+        const parts = [disp[2]];
+        let j = i + 1;
+        for (; j < lines.length; j++) {
+          const end = lines[j].indexOf(close);
+          if (end >= 0) {
+            parts.push(lines[j].slice(0, end));
+            break;
+          }
+          parts.push(lines[j]);
+        }
+        if (
+          j < lines.length &&
+          lines[j].slice(lines[j].indexOf(close) + close.length).trim() === ''
+        ) {
+          tex = parts.join('\n');
+          i = j + 1;
+        }
+      }
+      if (tex !== null) {
+        blocks.push(
+          <div
+            key={k}
+            className="md-math-block"
+            dangerouslySetInnerHTML={{ __html: texToHtml(tex) }}
+          />,
+        );
+        continue;
+      }
     }
 
     if (isTableRow(line) && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1] ?? '')) {

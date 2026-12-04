@@ -111,6 +111,8 @@ async function setupKairo(win) {
 }
 
 app.setName(APP_NAME);
+// One Kairo at a time: a second copy would fight over the same data and the form browser's profile.
+if (!app.requestSingleInstanceLock()) app.exit(0);
 app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1200,
@@ -132,6 +134,7 @@ app.whenReady().then(async () => {
   });
   const show = () => (win.show(), win.focus());
   app.on('activate', show); // macOS Dock click
+  app.on('second-instance', show); // launching Kairo again brings this window forward
   tray = new Tray(join(here, 'trayTemplate.png')); // kept in a module variable so it is not garbage-collected
   tray.setToolTip(APP_NAME);
   tray.setContextMenu(
