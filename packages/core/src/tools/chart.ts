@@ -32,7 +32,13 @@ type Chart = {
   yLabel: string;
 };
 
-const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const ESC: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]);
 // Counts code points, not UTF-16 units, so an emoji is never split into a lone surrogate.
 const shorten = (s: string, n = 12) => {
@@ -78,8 +84,14 @@ function checkChart(a: any): Chart {
       `a pie chart takes at most ${CHART_PALETTE.length} slices, one colour each`,
     );
     const v = series[0].values;
-    need(v.every((x) => x >= 0), 'pie values cannot be negative');
-    need(v.some((x) => x > 0), 'pie needs at least one value above zero');
+    need(
+      v.every((x) => x >= 0),
+      'pie values cannot be negative',
+    );
+    need(
+      v.some((x) => x > 0),
+      'pie needs at least one value above zero',
+    );
     need(Number.isFinite(v.reduce((x, y) => x + y, 0)), 'pie values are too large to add up');
   }
   return {
@@ -162,7 +174,11 @@ function bars(c: Chart) {
   c.labels.forEach((l, i) => {
     out += `<text x="${(PLOT.l + group * i + group / 2).toFixed(1)}" y="${catY}" font-size="11" fill="${INK}" text-anchor="middle">${esc(shorten(l))}</text>`;
   });
-  return out + `<line x1="${PLOT.l}" x2="${PLOT.r}" y1="${zero}" y2="${zero}" stroke="${MUTED}"/>` + legend(c);
+  return (
+    out +
+    `<line x1="${PLOT.l}" x2="${PLOT.r}" y1="${zero}" y2="${zero}" stroke="${MUTED}"/>` +
+    legend(c)
+  );
 }
 
 function lines(c: Chart) {
@@ -259,7 +275,11 @@ export const chartTool: Tool = {
           type: 'object',
           properties: {
             name: { type: 'string' },
-            values: { type: 'array', items: { type: 'number' }, description: 'One number per label.' },
+            values: {
+              type: 'array',
+              items: { type: 'number' },
+              description: 'One number per label.',
+            },
           },
           required: ['name', 'values'],
         },
@@ -273,7 +293,7 @@ export const chartTool: Tool = {
   async run(args, ctx) {
     const c = checkChart(args);
     const svg = chartSvg(c);
-    const saved = saveNew(ctx.outDir, c.title, 'svg', Buffer.from(svg, 'utf8'));
+    const saved = saveNew(ctx.outDir, c.title, 'svg', Buffer.from(svg, 'utf8'), ctx.versions);
     const summary = `${c.type} chart, ${c.labels.length} points`;
     // The markup travels with the card so the chat can show it inline without another file read.
     return {

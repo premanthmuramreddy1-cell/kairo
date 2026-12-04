@@ -44,20 +44,30 @@ export function createKeystore(file: string, cipher: Cipher) {
   const status = (keys: Partial<Record<Provider, string>>): KeyStatus[] =>
     PROVIDERS.map((provider) => ({ provider, set: Boolean(keys[provider]) }));
 
+  // Each save reads the whole file, so saves run one after another or a concurrent one is lost.
+  let queue: Promise<unknown> = Promise.resolve();
+  const serial = <T>(job: () => Promise<T>): Promise<T> => {
+    const run = queue.then(job);
+    queue = run.catch(() => {});
+    return run;
+  };
+
   return {
     async listKeys() {
       return status(await read());
     },
-    async setKey(provider: unknown, key: unknown) {
-      if (!PROVIDERS.includes(provider as Provider)) throw new Error('Unknown provider');
-      if (typeof key !== 'string') throw new Error('Key must be text');
-      const trimmed = key.trim();
-      if (trimmed.length > MAX_KEY_LENGTH) throw new Error('Key is too long');
-      const keys = await read();
-      if (trimmed) keys[provider as Provider] = trimmed;
-      else delete keys[provider as Provider]; // empty input clears the key
-      writePrivate(file, await cipher.encrypt(JSON.stringify(keys)));
-      return status(keys);
+    setKey(provider: unknown, key: unknown) {
+      return serial(async () => {
+        if (!PROVIDERS.includes(provider as Provider)) throw new Error('Unknown provider');
+        if (typeof key !== 'string') throw new Error('Key must be text');
+        const trimmed = key.trim();
+        if (trimmed.length > MAX_KEY_LENGTH) throw new Error('Key is too long');
+        const keys = await read();
+        if (trimmed) keys[provider as Provider] = trimmed;
+        else delete keys[provider as Provider]; // empty input clears the key
+        writePrivate(file, await cipher.encrypt(JSON.stringify(keys)));
+        return status(keys);
+      });
     },
     removeAll() {
       rmSync(file, { force: true });

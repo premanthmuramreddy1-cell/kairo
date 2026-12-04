@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createKairo, createRadar, TOOLS, type RadarAlert } from '@kairo/core';
@@ -50,6 +50,21 @@ describe('Deadline Radar', () => {
     await radar.tick();
     expect(alerts).toHaveLength(1); // only once
     expect((await radar.list()).reminders).toEqual([]);
+  });
+
+  it('survives a damaged radar.enc: no throw, one plain alert, file left untouched', async () => {
+    const { radar, alerts, file } = setup();
+    writeFileSync(file, Buffer.from('damaged, not encrypted'));
+    await expect(radar.tick()).resolves.toBeUndefined();
+    await radar.tick();
+    expect(alerts).toEqual([
+      {
+        kind: 'reminder',
+        title: 'Deadline Radar',
+        body: 'Deadline Radar could not read its saved list. Your file was left as it is.',
+      },
+    ]);
+    expect(readFileSync(file).toString()).toBe('damaged, not encrypted');
   });
 
   it('keeps a due reminder pending until an alert is actually delivered', async () => {
@@ -289,5 +304,36 @@ describe('Deadline Radar', () => {
       payload: {},
     });
     expect(gone.json()).toEqual({ error: 'That reminder or watch is already gone.' });
+  });
+});
+
+describe('radar: damaged file and erase during a check', () => {
+  it('list returns empty lists when radar.enc cannot be read, so export and stats still work', async () => {
+    const file = join(tempDir(), 'radar.enc');
+    writeFileSync(file, 'damaged');
+    const radar = createRadar({ file, cipher: testCipher(), alert: () => true });
+    await expect(radar.list()).resolves.toEqual({ reminders: [], watches: [] });
+  });
+
+  it('a page check still running during erase does not write its watch back to disk', async () => {
+    let t = Date.parse('2026-12-03T10:00:00');
+    let calls = 0;
+    let respond!: (r: Response) => void;
+    const fetch = (async () =>
+      ++calls === 1
+        ? page(['one'])
+        : new Promise<Response>((ok) => (respond = ok))) as unknown as typeof globalThis.fetch;
+    const file = join(tempDir(), 'radar.enc');
+    const cipher = testCipher();
+    const radar = createRadar({ file, cipher, fetch, alert: () => true, now: () => t });
+    await radar.addWatch('https://example.com/fees', 'Fees');
+    t += 61 * MIN;
+    const running = radar.tick();
+    await vi.waitFor(() => expect(respond).toBeDefined());
+    const erased = radar.clear();
+    respond(page(['changed']));
+    await Promise.all([running, erased]);
+    const reopened = createRadar({ file, cipher, alert: () => true });
+    expect((await reopened.list()).watches).toEqual([]);
   });
 });

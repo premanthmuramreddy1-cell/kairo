@@ -49,10 +49,16 @@ export function createRadar(opts: {
   const now = opts.now ?? Date.now;
   const doFetch = opts.fetch ?? fetch;
   let cache: Promise<Data> | undefined;
-  const load = () =>
-    (cache ??= existsSync(opts.file)
+  const read = (): Promise<Data> =>
+    existsSync(opts.file)
       ? opts.cipher.decrypt(readFileSync(opts.file)).then((t) => JSON.parse(t) as Data)
-      : Promise.resolve({ reminders: [], watches: [] }));
+      : Promise.resolve({ reminders: [], watches: [] });
+  // A failed read is not cached, so the next check tries the file again.
+  const load = () =>
+    (cache ??= read().catch((e) => {
+      cache = undefined;
+      throw e;
+    }));
   // One write at a time, so a tick and a new reminder never overwrite each other.
   let saving = Promise.resolve();
   const save = (d: Data) =>
@@ -108,8 +114,22 @@ export function createRadar(opts: {
 
   let running: Promise<void> | undefined;
   // Fires due reminders (also ones missed while Kairo was closed) and checks watches that are due.
+  let unreadableAlerted = false;
   async function tick() {
-    const d = await load();
+    let d: Data;
+    try {
+      d = await load();
+    } catch {
+      // A damaged file is left as it is (no save happens without a successful read) and the app keeps running.
+      if (!unreadableAlerted)
+        unreadableAlerted = safeAlert({
+          kind: 'reminder',
+          title: 'Deadline Radar',
+          body: 'Deadline Radar could not read its saved list. Your file was left as it is.',
+        });
+      return;
+    }
+    unreadableAlerted = false;
     const t = now();
     const delivered = new Set<string>();
     for (const r of d.reminders) {
@@ -135,12 +155,19 @@ export function createRadar(opts: {
     if (d.reminders.length !== before || stale.length || pending.length) await save(d);
   }
 
+  // Resolves once a tick in flight has finished (and saved), so an erase never races a late write.
+  const idle = async () => {
+    await running?.catch(() => {});
+  };
+
   let timer: ReturnType<typeof setInterval> | undefined;
   return {
+    idle,
     tick: () => (running ??= tick().finally(() => (running = undefined))),
     start() {
-      void this.tick();
-      timer ??= setInterval(() => void this.tick(), TICK_MS);
+      // A damaged radar.enc fails the check, not the app: the error is kept for list() and the next tick retries.
+      this.tick().catch(() => {});
+      timer ??= setInterval(() => this.tick().catch(() => {}), TICK_MS);
       timer.unref?.(); // never keeps a test or a quitting app alive
     },
     stop() {
@@ -148,7 +175,8 @@ export function createRadar(opts: {
       timer = undefined;
     },
     async list() {
-      const d = await load();
+      // A damaged file lists as empty, so export and stats still work; the tick keeps the alert.
+      const d = await load().catch((): Data => ({ reminders: [], watches: [] }));
       return {
         reminders: [...d.reminders].sort((a, b) => a.at - b.at),
         watches: d.watches.map(({ text: _t, hash: _h, pendingAlert: _p, ...w }) => w),
@@ -191,6 +219,7 @@ export function createRadar(opts: {
       return w;
     },
     async clear() {
+      await idle(); // a check in flight must save before the erase, not after it
       const empty: Data = { reminders: [], watches: [] };
       cache = Promise.resolve(empty);
       await save(empty);

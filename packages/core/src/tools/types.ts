@@ -24,11 +24,15 @@ export interface FormsHost {
       }
     >;
     pages: number;
+    submitted?: boolean; // the user approved a browser_submit and the site accepted it; proof needs it
     healed?: Map<string, string>; // field id on the current page -> note shown on the submit card
   };
   portalUrl(path: string): Promise<string>;
   profile(): Promise<Profile>;
-  templates?: { get(key: string): Promise<Template>; save(key: string, t: Template): Promise<void> };
+  templates?: {
+    get(key: string): Promise<Template>;
+    save(key: string, t: Template): Promise<void>;
+  };
   // Resolves only from the user's own click in the UI (hold-to-confirm for submits); the model cannot answer it.
   waitForUser(req: {
     kind: WaitKind;

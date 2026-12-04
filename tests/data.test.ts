@@ -22,18 +22,31 @@ async function seed() {
   await createThreadStore(join(dataDir, 'threads'), cipher).save({
     id: threadId,
     title: 'Scholarship essay',
+    folder: 'Essay project', // the chat owns this output folder
     createdAt: 1,
     updatedAt: 1,
     messages: [{ role: 'user', text: 'Help me with my essay', at: 1 }],
   });
   mkdirSync(join(outRoot, 'Essay project'), { recursive: true });
   writeFileSync(join(outRoot, 'Essay project', 'notes.md'), '# notes');
-  await createProfileStore(join(dataDir, 'profile.enc'), cipher).set({ fullName: 'Asha Rao', city: 'Pune' });
-  await createSkills({ file: join(dataDir, 'skills.enc'), cipher }).save('Summarise', 'Short summaries', '1. Read\n2. Shorten');
-  await createRadar({ file: join(dataDir, 'radar.enc'), cipher, alert: () => false }).addReminder('Submit form', Date.now() + 60_000);
+  await createProfileStore(join(dataDir, 'profile.enc'), cipher).set({
+    fullName: 'Asha Rao',
+    city: 'Pune',
+  });
+  await createSkills({ file: join(dataDir, 'skills.enc'), cipher }).save(
+    'Summarise',
+    'Short summaries',
+    '1. Read\n2. Shorten',
+  );
+  await createRadar({ file: join(dataDir, 'radar.enc'), cipher, alert: () => false }).addReminder(
+    'Submit form',
+    Date.now() + 60_000,
+  );
   writeFileSync(
     join(dataDir, 'applications.json'),
-    JSON.stringify([{ title: 'Summer intern', url: 'https://example.com/job', proof: 'Applied on Monday', at: 1 }]),
+    JSON.stringify([
+      { title: 'Summer intern', url: 'https://example.com/job', proof: 'Applied on Monday', at: 1 },
+    ]),
   );
   const kairo = createKairo({ dataDir, outRoot, cipher, background: false });
   return { kairo, dataDir, outRoot, cipher, threadId };
@@ -89,6 +102,17 @@ describe('Your data', () => {
     expect(await zip.file('chats/unreadable.txt')!.async('string')).toContain(badId);
   });
 
+  it('delete everything also removes the output folder of a chat that cannot be decrypted', async () => {
+    const { kairo, outRoot, dataDir } = await seed();
+    const badId = randomUUID();
+    writeFileSync(join(dataDir, 'threads', `${badId}.enc`), 'not encrypted data');
+    const dir = join(outRoot, `Lost chat ${badId}`);
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'notes.txt'), 'kept by the unreadable chat');
+    await kairo.deleteEverything();
+    expect(existsSync(dir)).toBe(false);
+  });
+
   it('delete everything removes chats, files, profile, skills, applications and reminders', async () => {
     const { kairo, outRoot, dataDir } = await seed();
     await kairo.deleteEverything();
@@ -134,7 +158,10 @@ describe('Your data', () => {
     const app = buildServer('t0ken', kairo);
     const auth = { 'x-kairo-token': 't0ken', 'content-type': 'application/json' };
     await kairo.setKey('groq', 'test-key-not-real-abcdef');
-    expect((await app.inject({ method: 'POST', url: '/api/data/delete', headers: auth, payload: {} })).statusCode).toBe(200);
+    expect(
+      (await app.inject({ method: 'POST', url: '/api/data/delete', headers: auth, payload: {} }))
+        .statusCode,
+    ).toBe(200);
     expect((await kairo.listKeys()).find((k) => k.provider === 'groq')?.set).toBe(true);
     await kairo.setKey('groq', 'test-key-not-real-abcdef');
     const res = await app.inject({
@@ -150,7 +177,10 @@ describe('Your data', () => {
   it('web export route returns the zip with the applications file', async () => {
     const { kairo } = await seed();
     const app = buildServer('t0ken', kairo);
-    const res = await app.inject({ url: '/api/data/export', headers: { 'x-kairo-token': 't0ken' } });
+    const res = await app.inject({
+      url: '/api/data/export',
+      headers: { 'x-kairo-token': 't0ken' },
+    });
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toContain('application/zip');
     const zip = await JSZip.loadAsync(res.rawPayload);

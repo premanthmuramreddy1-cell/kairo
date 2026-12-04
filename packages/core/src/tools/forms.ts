@@ -275,6 +275,7 @@ export const browserOpenTool: Tool = {
       }
     }
     h.state.filled.clear();
+    h.state.submitted = false;
     h.state.pages = 1;
     h.state.startUrl = url;
     const kind = DEMO_KIND[a.url.trim()] ?? formKind(url);
@@ -469,6 +470,9 @@ export const browserClickTool: Tool = {
   },
 };
 
+// Words a site shows only after it accepted a form.
+const CONFIRMATION = /thank you|submitted|response recorded|application id/i;
+
 export const browserSubmitTool: Tool = {
   name: 'browser_submit',
   description: `Final submit. Shows the user every filled field and a screenshot; they approve with hold-to-confirm. Fill every page first: one approval at the very end. ${IDS}`,
@@ -505,11 +509,29 @@ export const browserSubmitTool: Tool = {
         content:
           'The user did not approve, so nothing was submitted. Ask what they want to change.',
       };
+    const before = page.url();
+    const textBefore = await page
+      .locator('body')
+      .innerText()
+      .catch(() => '');
     await page.locator(`[data-kairo-id="${b.id}"]`).first().click();
+    await page.waitForURL((u) => u.href !== before, { timeout: 3000 }).catch(() => {}); // a page that stays put times out
     await page.waitForLoadState('domcontentloaded').catch(() => {});
     await page.waitForTimeout(500);
+    const textAfter = await page
+      .locator('body')
+      .innerText()
+      .catch(() => '');
+    // Accepted when confirmation words appear that were not there before, or the page moved to a
+    // non-error address. A redirect to an error page (e.g. /apply?error=1) is a rejection, not a submission.
+    const movedOn = page.url() !== before && !/error|invalid|fail|retry|#err/i.test(page.url());
+    const accepted = movedOn || (CONFIRMATION.test(textAfter) && !CONFIRMATION.test(textBefore));
+    h.state.submitted = accepted;
     const r = await advance(ctx, page, read);
-    return { content: `Pressed "${b.text}" with the user's approval.\n${r.content}` };
+    const note = accepted
+      ? ''
+      : 'The site did not show a confirmation, so nothing is recorded as submitted.\n';
+    return { content: `Pressed "${b.text}" with the user's approval.\n${note}${r.content}` };
   },
 };
 
@@ -550,6 +572,10 @@ export const browserSaveProofTool: Tool = {
   async run(a, ctx) {
     const h = host(ctx);
     need(isText(a.title), 'Give the application a short title.');
+    need(
+      h.state.submitted,
+      'Nothing was submitted and confirmed in this form. Submit it with browser_submit and the user approval first, then save proof.',
+    );
     const page = await h.page();
     const png = await page.screenshot({ type: 'png', fullPage: true });
     const pdf = await PDFDocument.create();
@@ -561,6 +587,7 @@ export const browserSaveProofTool: Tool = {
     await h.logApplication({ title: a.title, url: page.url(), proof: saved.path });
     h.state.read = undefined; // this form is finished
     h.state.pages = 0;
+    h.state.submitted = false; // one proof per accepted submission
     return {
       content: `Saved the confirmation as ${saved.name} and logged "${a.title}" in the application tracker.`,
       file: {

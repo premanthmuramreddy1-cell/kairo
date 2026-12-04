@@ -386,3 +386,125 @@ describe('kairo service: forms', () => {
     await kairo.close();
   });
 });
+
+describe('kairo service: erasure, export scope and routine outcomes', () => {
+  const until2 = (kairo: ReturnType<typeof createKairo>, type: KairoEvent['type']) =>
+    new Promise<KairoEvent>((resolve) => {
+      const off = kairo.onEvent((e) => e.type === type && (off(), resolve(e)));
+    });
+
+  it('exports and erases only the chat folders this store owns in the shared output root', async () => {
+    const dataDir = tempDir();
+    const outRoot = tempDir();
+    const cipher = testCipher();
+    const fetch = vi.fn(async () => modelReply({ content: 'Hello.' }));
+    const kairo = createKairo({
+      dataDir,
+      outRoot,
+      cipher,
+      fetch: fetch as typeof globalThis.fetch,
+      background: false,
+    });
+    await kairo.setKey('groq', 'groq-key');
+    const done = until2(kairo, 'done');
+    const { threadId } = await kairo.send(null, 'Say hello');
+    await done;
+
+    const own = `Say hello ${threadId}`;
+    mkdirSync(join(outRoot, own), { recursive: true });
+    writeFileSync(join(outRoot, own, 'mine.txt'), 'mine');
+    mkdirSync(join(outRoot, 'Other shell chat'), { recursive: true });
+    writeFileSync(join(outRoot, 'Other shell chat', 'theirs.txt'), 'theirs');
+
+    const zip = await JSZip.loadAsync(await kairo.exportEverything());
+    const names = Object.keys(zip.files);
+    expect(names).toContain(`files/${own}/mine.txt`);
+    expect(names.some((n) => n.includes('Other shell chat'))).toBe(false);
+
+    await kairo.deleteEverything();
+    expect(existsSync(join(outRoot, own))).toBe(false);
+    expect(readFileSync(join(outRoot, 'Other shell chat', 'theirs.txt'), 'utf8')).toBe('theirs');
+  });
+
+  it('erasing everything removes routines, form templates and the browser profile, and nothing comes back', async () => {
+    const dataDir = tempDir();
+    const outRoot = tempDir();
+    const cipher = testCipher();
+    let call = 0;
+    const fetch = vi.fn(async () =>
+      call++ === 0
+        ? modelReply({
+            calls: [['routine_add', { task: 'Check my notices', when: 'every day at 8am' }]],
+          })
+        : modelReply({ content: 'Routine set.' }),
+    );
+    const kairo = createKairo({
+      dataDir,
+      outRoot,
+      cipher,
+      fetch: fetch as typeof globalThis.fetch,
+      background: false,
+    });
+    await kairo.setKey('groq', 'groq-key');
+    kairo.onEvent((e) => {
+      if (e.type === 'wait') void kairo.answerWait((e as any).id, 'approved');
+    });
+    const done = until2(kairo, 'done');
+    await kairo.send(null, 'Remind me every day');
+    await done;
+    expect(await kairo.listRoutines()).toHaveLength(1);
+
+    mkdirSync(join(dataDir, 'browser', 'Default'), { recursive: true });
+    writeFileSync(join(dataDir, 'browser', 'Default', 'Cookies'), 'x');
+    writeFileSync(join(dataDir, 'form-templates.enc'), await cipher.encrypt('{}'));
+
+    await kairo.deleteEverything();
+    expect(await kairo.listRoutines()).toEqual([]);
+    expect(existsSync(join(dataDir, 'browser'))).toBe(false);
+    expect(existsSync(join(dataDir, 'form-templates.enc'))).toBe(false);
+    expect(await kairo.listThreads()).toEqual([]);
+  });
+
+  it('a routine whose run fails is recorded as failed and never reports Routine ran', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 4, 7, 0));
+      let call = 0;
+      const fetch = vi.fn(async () => {
+        const n = call++;
+        if (n === 0)
+          return modelReply({
+            calls: [['routine_add', { task: 'Check notices', when: 'every 2 hours' }]],
+          });
+        if (n === 1) return modelReply({ content: 'Routine set.' });
+        return new Response('{"error":"provider down"}', { status: 500 });
+      });
+      const kairo = createKairo({
+        dataDir: tempDir(),
+        outRoot: tempDir(),
+        cipher: testCipher(),
+        fetch: fetch as typeof globalThis.fetch,
+        background: false,
+      });
+      await kairo.setKey('groq', 'groq-key');
+      const alerts: string[] = [];
+      kairo.onEvent((e) => {
+        if (e.type === 'wait') void kairo.answerWait((e as any).id, 'approved');
+        if (e.type === 'alert') alerts.push((e as any).title);
+        return true;
+      });
+      const done = until2(kairo, 'done');
+      await kairo.send(null, 'Check notices every 2 hours');
+      await done;
+
+      vi.setSystemTime(new Date(2026, 11, 4, 9, 30));
+      kairo.onEvent(() => {}); // a listener opening triggers the routine check
+      await vi.waitFor(async () => expect((await kairo.listRoutines())[0].failures).toBe(1), {
+        timeout: 20_000,
+      });
+      expect(alerts).not.toContain('Routine ran');
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 30_000);
+});

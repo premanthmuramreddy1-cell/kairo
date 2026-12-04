@@ -184,7 +184,10 @@ export function createKairo(opts: {
     cipher: opts.cipher,
     run: async (task: string, threadId?: string): Promise<string> => {
       const known = threadId && (await threads.get(threadId)) ? threadId : undefined;
-      return (await kairo.send(known, `Routine you set up: ${task}`)).threadId;
+      const run = await kairo.sendRun(known, `Routine you set up: ${task}`);
+      const failure = await run.outcome; // a routine counts as run only when its chat turn finished
+      if (failure) throw new Error(failure);
+      return run.threadId;
     },
     notify: (title: string, body: string) =>
       broadcast({ type: 'alert', runId: '', kind: 'routine', title, body }),
@@ -203,6 +206,9 @@ export function createKairo(opts: {
   const folderName = (thread: Thread) =>
     thread.folder ?? `${safeName(thread.title, 'Untitled chat')} ${thread.id}`;
   const chatFolder = (thread: Thread) => join(outRoot, folderName(thread));
+  // Only the output folders this store's own chats point to. The desktop and web shells share the root, so never sweep it.
+  const ownedFolders = (chats: Thread[]) =>
+    [...new Set(chats.map(chatFolder))].filter((dir) => dir.startsWith(outRoot + sep));
   // Deleted chats wait here for 30 days so Undo can bring them back.
   const trashRoot = join(opts.dataDir, 'trash');
   const TRASH_MS = 30 * 24 * 60 * 60 * 1000;
@@ -398,8 +404,13 @@ export function createKairo(opts: {
     })();
     const steps: KairoEvent[] = [];
     active.set(runId, { threadId: thread.id, steps });
+    // The run's first error, if any; `outcome` settles with it when the run ends (undefined = finished cleanly).
+    let failure: string | undefined;
+    let settle!: (failure?: string) => void;
+    const outcome = new Promise<string | undefined>((ok) => (settle = ok));
     const emit = (e: any) => {
       const ev = { ...e, runId, at: Date.now() } as KairoEvent; // at: Time-Travel Log timeline
+      if (ev.type === 'error') failure ??= ev.message;
       if (ev.type !== 'thinking' && ev.type !== 'screenshot') steps.push(ev);
       broadcast(ev);
     };
@@ -470,11 +481,13 @@ export function createKairo(opts: {
         .catch((e) => emit({ type: 'error', message: `Could not save this chat: ${e.message}` }));
       unreserve(thread.id, runId);
       active.delete(runId);
+      settle(failure ?? (controller.signal.aborted ? 'Stopped.' : undefined));
       emit({ type: 'done', threadId: thread.id });
     })();
 
-    return { threadId: thread.id, runId };
+    return { threadId: thread.id, runId, outcome };
   };
+  const started = (r: ReturnType<typeof launch>) => ({ threadId: r.threadId, runId: r.runId });
 
   const kairo = {
     listKeys: keystore.listKeys,
@@ -532,7 +545,13 @@ export function createKairo(opts: {
       runs.get(runId)?.abort();
     },
 
-    async send(threadId: unknown, text: unknown, secondOpinion?: unknown, attachmentIds?: unknown) {
+    // Starts a chat turn. `outcome` (on the result) settles when the turn ends; the shells use send() below.
+    async sendRun(
+      threadId: unknown,
+      text: unknown,
+      secondOpinion?: unknown,
+      attachmentIds?: unknown,
+    ) {
       const ids = Array.isArray(attachmentIds) ? attachmentIds : [];
       if (typeof text !== 'string' || (!text.trim() && !ids.length))
         throw new Error('Type a message first.');
@@ -571,6 +590,10 @@ export function createKairo(opts: {
       return launch(thread, history, runId, controller, text, files, secondOpinion);
     },
 
+    async send(threadId: unknown, text: unknown, secondOpinion?: unknown, attachmentIds?: unknown) {
+      return started(await kairo.sendRun(threadId, text, secondOpinion, attachmentIds));
+    },
+
     // Re-runs the last question and replaces the last reply.
     async regenerate(threadId: unknown) {
       const thread = await loadChat(threadId);
@@ -589,7 +612,7 @@ export function createKairo(opts: {
         const history = thread.messages.slice(0, idx).map(toChat);
         thread.messages.length = idx + 1; // keeps the question, drops the old reply
         await threads.save(thread);
-        return launch(thread, history, runId, controller, question.text, files, undefined);
+        return started(launch(thread, history, runId, controller, question.text, files, undefined));
       } catch (e) {
         unreserve(thread.id, runId);
         throw e;
@@ -620,7 +643,7 @@ export function createKairo(opts: {
         });
         thread.updatedAt = at;
         await threads.save(thread);
-        return launch(thread, history, runId, controller, text.trim(), files, undefined);
+        return started(launch(thread, history, runId, controller, text.trim(), files, undefined));
       } catch (e) {
         unreserve(thread.id, runId);
         throw e;
@@ -775,7 +798,7 @@ export function createKairo(opts: {
         skills.list(),
         radar.list(),
       ]);
-      const files = listFiles(outRoot);
+      const files = ownedFolders(chats).flatMap((dir) => listFiles(dir));
       return {
         chats: chats.length,
         chatsUnreadable: unreadable.length,
@@ -799,7 +822,9 @@ export function createKairo(opts: {
           'chats/unreadable.txt',
           `These chats could not be read, so they are not in this export:\n${unreadable.join('\n')}\n`,
         );
-      for (const f of listFiles(outRoot)) zip.file(`files/${f.rel}`, readFileSync(f.full));
+      for (const dir of ownedFolders(chats))
+        for (const f of listFiles(dir))
+          zip.file(`files/${relative(outRoot, f.full).split(sep).join('/')}`, readFileSync(f.full));
       zip.file('profile.json', JSON.stringify(await profile.get(), null, 2));
       zip.file('skills.json', JSON.stringify(await skills.list(), null, 2));
       zip.file('reminders.json', JSON.stringify(await radar.list(), null, 2));
@@ -810,20 +835,42 @@ export function createKairo(opts: {
     // Wipes chats, files, profile, skills, reminders, radar, applications and connections. API keys stay unless alsoKeys.
     async deleteEverything(alsoKeys = false) {
       if (runs.size) throw new Error('Stop the tasks that are running first, then delete.');
-      threads.removeAll();
-      rmSync(join(opts.dataDir, 'versions'), { recursive: true, force: true }); // plaintext copies of saved versions
-      rmSync(trashRoot, { recursive: true, force: true });
-      for (const e of existsSync(outRoot) ? readdirSync(outRoot) : [])
-        rmSync(join(outRoot, e), { recursive: true, force: true });
-      await profile.set({});
-      await skills.clear();
-      await radar.clear();
-      rmSync(appsFile, { force: true });
-      await integrations.clear();
-      formsByThread.clear();
-      pendingEdits.clear();
-      decided.clear();
-      if (alsoKeys) keystore.removeAll();
+      // Schedulers stop first, so no routine or watch can start a chat while data is erased.
+      radar.stop();
+      routines.stop();
+      await routines.idle();
+      try {
+        const { threads: chats, unreadable } = await threads.loadAll();
+        threads.removeAll();
+        // An unreadable chat's folder is named `<title> <id>`, so its id still finds it.
+        const lost = existsSync(outRoot)
+          ? readdirSync(outRoot)
+              .filter((n) => unreadable.some((id) => n.endsWith(` ${id}`)))
+              .map((n) => join(outRoot, n))
+          : [];
+        for (const dir of [...ownedFolders(chats), ...lost])
+          rmSync(dir, { recursive: true, force: true });
+        rmSync(join(opts.dataDir, 'versions'), { recursive: true, force: true }); // plaintext copies of saved versions
+        rmSync(trashRoot, { recursive: true, force: true });
+        await profile.set({});
+        await skills.clear();
+        await radar.clear();
+        await routines.clear();
+        await templates.clear();
+        rmSync(appsFile, { force: true });
+        await integrations.clear();
+        await browser.close();
+        rmSync(join(opts.dataDir, 'browser'), { recursive: true, force: true }); // logins and cookies of the browser profile
+        formsByThread.clear();
+        pendingEdits.clear();
+        decided.clear();
+        if (alsoKeys) keystore.removeAll();
+      } finally {
+        if (opts.background !== false) {
+          radar.start();
+          routines.start();
+        }
+      }
     },
 
     // The user's answer to a submit / hand-off / risky-site card. Shells check biometrics before approving a submit.

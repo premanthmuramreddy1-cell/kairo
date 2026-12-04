@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Cipher } from '../keystore.js';
 import type { FormField } from './page.js';
@@ -73,6 +73,10 @@ export function createTemplateStore(file: string, cipher: Cipher) {
       m[key] = template;
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, await cipher.encrypt(JSON.stringify(m)), { mode: 0o600 });
+    },
+    // Erases every template; works even when the file is unreadable.
+    async clear(): Promise<void> {
+      rmSync(file, { force: true });
     },
   };
 }

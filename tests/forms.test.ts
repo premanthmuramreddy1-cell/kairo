@@ -216,15 +216,42 @@ describe('form engine on the bundled portal', () => {
     expect(page.url()).toContain('/address');
   });
 
-  it('hands over to the user, then saves proof and logs the application', async () => {
+  it('does not record proof after a hand-off, because no submit was approved', async () => {
     const { ctx, page, apps } = await setup(['approved']);
     await page.goto(portal.url('/done'));
     await tool('browser_read_form').run({}, ctx);
-    const handoff = await tool('browser_wait_for_user').run(
+    await tool('browser_wait_for_user').run(
       { instruction: 'Pay the fee in the browser, then click Done.' },
       ctx,
     );
-    expect(handoff.content).toContain('The user is done');
+    await expect(
+      tool('browser_save_proof').run({ title: 'Sunrise College application' }, ctx),
+    ).rejects.toThrow(/submit/i);
+    expect(apps).toEqual([]);
+  });
+
+  it('saves proof and logs the application only after an approved submit the site accepted', async () => {
+    const { ctx, page, waits, apps } = await setup(['approved']);
+    await page.goto(portal.url('/address'));
+    const r = (await tool('browser_read_form').run({}, ctx)).content;
+    const f = ids(r);
+    await tool('browser_fill').run(
+      {
+        fills: [
+          { id: f['Address'], from: 'profile:address' },
+          { id: f['City'], from: 'profile:city' },
+          { id: f['PIN code'], from: 'profile:pincode' },
+          {
+            id: Object.entries(f).find(([k]) => k.startsWith('I declare'))![1],
+            value: 'yes',
+            source: 'user',
+          },
+        ],
+      },
+      ctx,
+    );
+    await tool('browser_submit').run({ id: button(r, 'Submit application') }, ctx);
+    expect(waits).toHaveLength(1);
     const proof = await tool('browser_save_proof').run(
       { title: 'Sunrise College application' },
       ctx,
@@ -235,6 +262,48 @@ describe('form engine on the bundled portal', () => {
       title: 'Sunrise College application',
       proof: proof.file!.path,
     });
+  });
+
+  it('refuses proof when a submit lands on an error page without a confirmation', async () => {
+    const { ctx, page, apps } = await setup(['approved']);
+    await page.route('**/pay', (r) =>
+      r.fulfill({
+        contentType: 'text/html',
+        body: '<script>location.replace("/address?error=1")</script>',
+      }),
+    );
+    await page.goto(portal.url('/address'));
+    const r = (await tool('browser_read_form').run({}, ctx)).content;
+    const f = ids(r);
+    await tool('browser_fill').run(
+      {
+        fills: [
+          { id: f['Address'], from: 'profile:address' },
+          { id: f['City'], from: 'profile:city' },
+          { id: f['PIN code'], from: 'profile:pincode' },
+          {
+            id: Object.entries(f).find(([k]) => k.startsWith('I declare'))![1],
+            value: 'yes',
+            source: 'user',
+          },
+        ],
+      },
+      ctx,
+    );
+    await tool('browser_submit').run({ id: button(r, 'Submit application') }, ctx);
+    await expect(
+      tool('browser_save_proof').run({ title: 'Rejected application' }, ctx),
+    ).rejects.toThrow(/submit/i);
+    expect(apps).toEqual([]);
+  });
+
+  it('refuses to save proof of a submission on a fresh tab where nothing was submitted', async () => {
+    const { ctx, page, apps } = await setup();
+    await page.goto(portal.url('/done'));
+    await expect(tool('browser_save_proof').run({ title: 'Never sent' }, ctx)).rejects.toThrow(
+      /submit/i,
+    );
+    expect(apps).toEqual([]);
   });
 
   it('asks before opening a risky site and stays away if declined', async () => {
@@ -474,7 +543,7 @@ describe('form engine on the bundled portal', () => {
       { label: 'City', value: 'Pune' },
       { label: 'Zip', value: '411001' },
     ]);
-  });
+  }, 60_000); // real browser: several page loads
 
   it('treats "Email *" and "Email required" as one question across reads', async () => {
     const { ctx, page, waits } = await setup(['approved']);

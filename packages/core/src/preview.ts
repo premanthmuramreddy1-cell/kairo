@@ -25,6 +25,7 @@ export function createPreviewServer(root: string) {
   const base = resolve(root);
   const token = randomBytes(16).toString('hex');
   let server: Server | undefined;
+  let starting: Promise<void> | undefined;
   let port = 0;
 
   const handle: Parameters<typeof createServer>[1] = (req, res) => {
@@ -55,11 +56,13 @@ export function createPreviewServer(root: string) {
       const full = resolve(page);
       if (!full.startsWith(base + sep))
         throw new Error('Only projects Kairo made can be previewed.');
-      if (!server) {
+      // Every caller waits for the same start, so none gets the port 0 of a server still starting.
+      starting ??= (async () => {
         server = createServer(handle);
         await new Promise<void>((ok) => server!.listen(0, '127.0.0.1', ok));
         port = (server.address() as { port: number }).port;
-      }
+      })();
+      await starting;
       const path = relative(base, full).split(sep).map(encodeURIComponent).join('/');
       return `http://127.0.0.1:${port}/${token}/${path}`;
     },

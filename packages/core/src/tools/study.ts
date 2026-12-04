@@ -30,7 +30,9 @@ function checkNotes(v: unknown): NoteIn[] {
   return list(v, 'notes').map((s, i) => {
     need(s && isText(s.heading), `Note section ${i + 1} needs a heading.`);
     need(
-      Array.isArray(s.points) && s.points.length > 0 && textList(s.points).length === s.points.length,
+      Array.isArray(s.points) &&
+        s.points.length > 0 &&
+        textList(s.points).length === s.points.length,
       `Note section ${i + 1} needs points, and none may be empty.`,
     );
     return { heading: s.heading.trim(), points: textList(s.points) };
@@ -53,7 +55,10 @@ function checkQuestions(v: unknown): QuestionIn[] {
       `Question ${n} needs exactly 4 non-empty options.`,
     );
     const options = c.options.map((o: string) => o.trim());
-    need(new Set(options.map((o: string) => o.toLowerCase())).size === 4, `Question ${n} has duplicate options.`);
+    need(
+      new Set(options.map((o: string) => o.toLowerCase())).size === 4,
+      `Question ${n} has duplicate options.`,
+    );
     need(
       Number.isInteger(c.answer) && c.answer >= 0 && c.answer <= 3,
       `Question ${n} answer must be the index (0-3) of the one correct option.`,
@@ -66,7 +71,10 @@ function checkQuestions(v: unknown): QuestionIn[] {
 // Model text goes into the page as text only. https:// is written with an entity colon so the file never holds a web link.
 const esc = (s: string) =>
   s
-    .replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
+    .replace(
+      /[&<>"']/g,
+      (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!,
+    )
     .replace(/(https?):\/\//gi, '$1&#58;//');
 
 const STYLE = `
@@ -237,7 +245,10 @@ export function buildStudyHtml(
   const tab = (id: string, label: string, on: boolean) =>
     `<button role="tab" id="tab-${id}" aria-controls="panel-${id}" aria-selected="${on}" tabindex="${on ? 0 : -1}">${label}</button>`;
   const notesHtml = notes
-    .map((s) => `<h2>${esc(s.heading)}</h2>\n<ul>${s.points.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`)
+    .map(
+      (s) =>
+        `<h2>${esc(s.heading)}</h2>\n<ul>${s.points.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`,
+    )
     .join('\n');
   const cardsHtml = cards
     .map(
@@ -354,8 +365,16 @@ export const studyPackTool: Tool = {
           properties: {
             q: { type: 'string' },
             options: { type: 'array', items: { type: 'string' }, minItems: 4, maxItems: 4 },
-            answer: { type: 'integer', minimum: 0, maximum: 3, description: 'Index of the one correct option.' },
-            why: { type: 'string', description: 'One or two sentences shown after a wrong answer.' },
+            answer: {
+              type: 'integer',
+              minimum: 0,
+              maximum: 3,
+              description: 'Index of the one correct option.',
+            },
+            why: {
+              type: 'string',
+              description: 'One or two sentences shown after a wrong answer.',
+            },
           },
           required: ['q', 'options', 'answer', 'why'],
         },
@@ -377,7 +396,13 @@ export const studyPackTool: Tool = {
     // A random id keeps progress separate for two packs with the same title ("study-cells (2).html").
     const key = `${slug}-${randomUUID().slice(0, 8)}`;
     const html = buildStudyHtml(args.title.trim(), key, notes, cards, questions);
-    const saved = saveNew(ctx.outDir, `study-${slug}`, 'html', Buffer.from(html, 'utf8'));
+    const saved = saveNew(
+      ctx.outDir,
+      `study-${slug}`,
+      'html',
+      Buffer.from(html, 'utf8'),
+      ctx.versions,
+    );
     const summary = [
       notes.length && `${notes.length} note sections`,
       cards.length && `${cards.length} flashcards`,

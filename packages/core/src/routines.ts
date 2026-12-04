@@ -178,6 +178,7 @@ export function createRoutines(opts: {
   async function tick() {
     const t = now();
     for (const r of (await load()).filter((x) => !x.paused && x.nextAt <= t)) {
+      if (!(await load()).some((x) => x.id === r.id)) continue; // erased earlier in this tick
       let threadId: string | undefined;
       let error: string | undefined;
       let deferred = false;
@@ -233,6 +234,17 @@ export function createRoutines(opts: {
     },
     async list() {
       return [...(await load())].sort((a, b) => a.nextAt - b.nextAt);
+    },
+    // Waits for a tick that is in progress, so nothing starts after the caller returns.
+    async idle() {
+      await running?.catch(() => {});
+    },
+    // Erases every routine. Works even when routines.enc is unreadable.
+    clear() {
+      cache = Promise.resolve([]);
+      return mutate((d) => {
+        d.length = 0;
+      });
     },
     async add(task: string, when: string) {
       task = task.trim().slice(0, MAX_TASK_CHARS);

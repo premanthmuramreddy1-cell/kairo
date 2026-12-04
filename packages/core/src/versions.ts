@@ -19,6 +19,7 @@ export interface VersionInfo {
   at: number;
   bytes: number;
   created: boolean; // true = the file did not exist before this write; restoring it deletes the file
+  seq?: number; // save order within the chat; breaks ties when two saves share a millisecond
   skipped?: boolean; // true = the file was too big to copy, so no copy was kept and this version cannot be restored
   file?: string; // set by list(): the workspace-relative file this version belongs to (a folder lists all its files)
 }
@@ -63,8 +64,8 @@ export function chatVersions(dir: string, outDir: string) {
         .reduce((n, v) => n + (v.skipped ? 0 : v.bytes), 0);
     while (total() > MAX_VERSION_BYTES) {
       const oldest = Object.entries(index)
-        .flatMap(([key, list]) => list.map((v, i) => ({ key, i, at: v.at })))
-        .sort((a, b) => a.at - b.at)[0];
+        .flatMap(([key, list]) => list.map((v, i) => ({ key, i, at: v.at, seq: v.seq ?? 0 })))
+        .sort((a, b) => a.at - b.at || a.seq - b.seq)[0];
       if (!oldest) break;
       drop(oldest.key, oldest.i);
     }
@@ -85,11 +86,16 @@ export function chatVersions(dir: string, outDir: string) {
       copyFileSync(full, blob(id));
       chmodSync(blob(id), 0o600);
     }
+    const seq =
+      Object.values(index)
+        .flat()
+        .reduce((n, v) => Math.max(n, v.seq ?? 0), 0) + 1;
     (index[key] ??= []).push({
       id,
       at: Date.now(),
       bytes,
       created,
+      seq,
       ...(skipped ? { skipped } : {}),
     });
     evict(index);
@@ -99,7 +105,7 @@ export function chatVersions(dir: string, outDir: string) {
   // Versions of a file, or of every file in a folder, newest first.
   const list = (path: string): VersionInfo[] =>
     under(readIndex(), keyOfPath(path))
-      .sort((a, b) => b[1].at - a[1].at)
+      .sort((a, b) => b[1].at - a[1].at || (b[1].seq ?? 0) - (a[1].seq ?? 0))
       .map(([file, v]) => ({ ...v, file }));
 
   // Restores one version. The current file is saved first, so the restore can itself be undone.
