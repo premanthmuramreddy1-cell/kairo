@@ -1,4 +1,4 @@
-import type { Provider } from './config.js';
+import type { Brain } from './config.js';
 
 export interface FileCard {
   name: string;
@@ -28,7 +28,7 @@ export interface PlanStep {
 export type KairoEvent = (
   | { type: 'start'; runId: string; threadId: string }
   | { type: 'thinking'; runId: string }
-  | { type: 'model'; runId: string; provider: Provider; model: string; remaining?: number }
+  | { type: 'model'; runId: string; provider: Brain; model: string; remaining?: number }
   | { type: 'busy'; runId: string; seconds: number } // every model is rate-limited; Kairo waits, then retries
   | { type: 'plan'; runId: string; steps: PlanStep[] }
   | { type: 'tool:start'; runId: string; id: string; name: string; label: string }

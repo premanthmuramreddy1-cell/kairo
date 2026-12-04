@@ -10,6 +10,7 @@ const call = (name, ...args) =>
 contextBridge.exposeInMainWorld('kairo', {
   platform: 'desktop',
   listKeys: () => call('listKeys'),
+  getUsage: () => call('getUsage'),
   setKey: (provider, key) => call('setKey', provider, key),
   listThreads: () => call('listThreads'),
   getThread: (id) => call('getThread', id),
@@ -22,6 +23,8 @@ contextBridge.exposeInMainWorld('kairo', {
   applyEdit: (id) => call('applyEdit', id),
   discardEdit: (id) => call('discardEdit', id),
   answerWait: (id, answer) => call('answerWait', id, answer),
+  getLocalModel: () => call('getLocalModel'),
+  setLocalModel: (name) => call('setLocalModel', name),
   getProfile: () => call('getProfile'),
   setProfile: (profile) => call('setProfile', profile),
   listApplications: () => call('listApplications'),

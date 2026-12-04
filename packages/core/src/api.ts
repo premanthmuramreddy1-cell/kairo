@@ -6,6 +6,7 @@ import type { Reminder, Watch } from './radar.js';
 import type { Skill } from './skills.js';
 import type { IntegrationStatus } from './integrations.js';
 import type { Thread, ThreadSummary } from './store.js';
+import type { ProviderUsage } from './router.js';
 
 export interface KeyStatus {
   provider: Provider;
@@ -17,6 +18,7 @@ export interface KairoAPI {
   platform: 'desktop' | 'web';
   listKeys(): Promise<KeyStatus[]>;
   setKey(provider: Provider, key: string): Promise<KeyStatus[]>;
+  getUsage(): Promise<ProviderUsage[]>; // Limits Meter: today's use per provider, for Settings
   listThreads(): Promise<ThreadSummary[]>;
   getThread(id: string): Promise<Thread | null>;
   send(threadId: string | null, text: string): Promise<{ threadId: string; runId: string }>;
@@ -29,6 +31,8 @@ export interface KairoAPI {
   applyEdit(editId: string): Promise<void>; // the user approved a diff to their own file
   discardEdit(editId: string): Promise<void>;
   answerWait(id: string, answer: 'approved' | 'declined'): Promise<void>; // submit (after hold + biometric), hand-off Done, risky site
+  getLocalModel(): Promise<string>; // Ollama model picked in Settings; '' = first chat model installed
+  setLocalModel(name: string): Promise<string>;
   getProfile(): Promise<Profile>;
   setProfile(profile: Profile): Promise<Profile>;
   listApplications(): Promise<Application[]>;

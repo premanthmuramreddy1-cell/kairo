@@ -32,6 +32,7 @@ async function setupKairo(win) {
   });
   const handle = (name, fn) => ipcMain.handle(`kairo:${name}`, (_e, ...args) => fn(...args));
   handle('listKeys', () => kairo.listKeys());
+  handle('getUsage', () => kairo.getUsage());
   handle('setKey', (provider, key) => kairo.setKey(provider, key));
   handle('listThreads', () => kairo.listThreads());
   handle('getThread', (id) => kairo.getThread(id));
@@ -76,6 +77,8 @@ async function setupKairo(win) {
   });
   handle('getProfile', () => kairo.getProfile());
   handle('setProfile', (profile) => kairo.setProfile(profile));
+  handle('getLocalModel', () => kairo.getLocalModel());
+  handle('setLocalModel', (name) => kairo.setLocalModel(String(name ?? '')));
   handle('listApplications', () => kairo.listApplications());
   handle('snapshot', () => kairo.snapshot());
   handle('listRadar', () => kairo.listRadar());

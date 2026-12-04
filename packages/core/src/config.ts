@@ -5,12 +5,20 @@ export const APP_NAME = 'Kairo';
 export const PROVIDERS = ['gemini', 'groq', 'openrouter', 'nvidia'] as const;
 export type Provider = (typeof PROVIDERS)[number];
 export type Tier = 'fast' | 'smart';
+// Who can answer: a cloud provider, or a model running on this machine (Ollama, no key, last resort).
+export type Brain = Provider | 'ollama';
 
-export const ENDPOINTS: Record<Provider, string> = {
+// Local Ollama server; it has no key and is only asked after every cloud model failed.
+export const OLLAMA_URL = 'http://127.0.0.1:11434';
+export const OLLAMA_PROBE_MS = 800;
+export const OLLAMA_CACHE_MS = 30_000;
+
+export const ENDPOINTS: Record<Brain, string> = {
   gemini: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
   groq: 'https://api.groq.com/openai/v1/chat/completions',
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
   nvidia: 'https://integrate.api.nvidia.com/v1/chat/completions',
+  ollama: `${OLLAMA_URL}/v1/chat/completions`,
 };
 
 export interface Route {

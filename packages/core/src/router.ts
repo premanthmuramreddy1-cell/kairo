@@ -3,8 +3,13 @@ import {
   ENDPOINTS,
   HANG_COOLDOWN_MS,
   MAX_BUSY_WAIT_MS,
+  OLLAMA_CACHE_MS,
+  OLLAMA_PROBE_MS,
+  OLLAMA_URL,
+  PROVIDERS,
   REQUEST_TIMEOUT_MS,
   ROUTES,
+  type Brain,
   type Provider,
   type Tier,
 } from './config.js';
@@ -27,9 +32,19 @@ export interface ToolSpec {
 }
 export interface RouterReply {
   message: ChatMessage;
-  provider: Provider;
+  provider: Brain;
   model: string;
   remaining?: number; // requests left, when the provider reports it (Limits Meter)
+}
+// Limits Meter row: what one provider has used today, plus its limits when the provider reports them.
+export interface ProviderUsage {
+  provider: Brain;
+  requests: number;
+  tokens: number;
+  remaining?: number;
+  limit?: number;
+  remainingTokens?: number;
+  limitTokens?: number;
 }
 export interface Router {
   // onWait: every model is rate-limited, so the router waits this long before one more try.
@@ -40,7 +55,18 @@ export interface Router {
     signal?: AbortSignal;
     onWait?: (ms: number) => void;
   }): Promise<RouterReply>;
+  getUsage(): ProviderUsage[];
 }
+
+interface Meter extends Omit<ProviderUsage, 'provider'> {
+  day: string;
+  requests: number;
+  tokens: number;
+}
+const num = (h: Headers, name: string) => {
+  const n = Number(h.get(name));
+  return h.has(name) && Number.isFinite(n) ? n : undefined;
+};
 
 export class AllProvidersFailed extends Error {}
 
@@ -78,13 +104,59 @@ export function createRouter(opts: {
   now?: () => number;
   timeoutMs?: number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  ollamaModel?: () => string | undefined; // local model the user picked in Settings; read on every fallback
 }): Router {
   const doFetch = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now;
   const coolingUntil: Record<string, number> = {};
   const rateLimited = new Set<string>(); // cooling because of a 429, so worth waiting for // per provider+model: one busy model doesn't bench its siblings
+  const meters: Partial<Record<Brain, Meter>> = {};
+  const today = () => new Date(now()).toDateString();
+  const meter = (p: Brain): Meter => {
+    if (meters[p]?.day !== today()) meters[p] = { day: today(), requests: 0, tokens: 0 };
+    return meters[p]!;
+  };
+  const count = (p: Brain, h: Headers) => {
+    const m = meter(p);
+    m.requests++;
+    m.remaining = num(h, 'x-ratelimit-remaining-requests') ?? m.remaining;
+    m.limit = num(h, 'x-ratelimit-limit-requests') ?? m.limit;
+    m.remainingTokens = num(h, 'x-ratelimit-remaining-tokens') ?? m.remainingTokens;
+    m.limitTokens = num(h, 'x-ratelimit-limit-tokens') ?? m.limitTokens;
+  };
+
+  // Ollama is only probed once every cloud model in the list has failed; the answer is cached briefly.
+  let probe: { at: number; models: string[] } | undefined;
+  const localModels = async (): Promise<string[]> => {
+    if (probe && now() - probe.at < OLLAMA_CACHE_MS) return probe.models;
+    let models: string[] = [];
+    try {
+      const res = await doFetch(`${OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(OLLAMA_PROBE_MS) });
+      if (res.ok) models = ((await res.json()).models ?? []).map((m: { name: string }) => m.name);
+    } catch {
+      // no local server running: nothing to fall back to
+    }
+    probe = { at: now(), models };
+    return models;
+  };
+  async function* candidates(routes: { provider: Brain; model: string }[], signal?: AbortSignal) {
+    yield* routes;
+    const installed = await localModels();
+    // Embedding models answer no chat; shortcut: name-based check, upgrade to Ollama's model details if a chat model is named oddly.
+    const chat = installed.filter((m) => !/embed/i.test(m));
+    const picked = opts.ollamaModel?.();
+    const model = picked && installed.includes(picked) ? picked : chat[0];
+    if (model && installed.length && !signal?.aborted) yield { provider: 'ollama' as const, model };
+  }
 
   return {
+    getUsage() {
+      return (['ollama', ...PROVIDERS] as Brain[]).flatMap((p) => {
+        const m = meters[p]?.day === today() ? meters[p] : undefined;
+        if (!m || (p === 'ollama' && !m.requests)) return [];
+        return [{ provider: p, requests: m.requests, tokens: m.tokens, remaining: m.remaining, limit: m.limit, remainingTokens: m.remainingTokens, limitTokens: m.limitTokens }];
+      });
+    },
     async chat({ messages, tools, tier, signal, onWait }) {
       // The tier's own models first, then the other tier's, so a busy tier doesn't fail the task.
       const routes = [...ROUTES[tier], ...ROUTES[tier === 'smart' ? 'fast' : 'smart']];
@@ -104,9 +176,10 @@ export function createRouter(opts: {
           await (opts.sleep ?? sleepFor)(soonest, signal);
           problems.length = 0;
         }
-        for (const { provider, model } of routes) {
-          const key = await opts.getKey(provider);
-          if (!key) continue;
+        for await (const { provider, model } of candidates(routes, signal)) {
+          const isLocal = provider === 'ollama';
+          const key = isLocal ? undefined : await opts.getKey(provider);
+          if (!key && !isLocal) continue;
           const id = `${provider} (${model})`;
           if ((coolingUntil[id] ?? 0) > now()) {
             problems.push(`${id} is cooling down`);
@@ -120,9 +193,10 @@ export function createRouter(opts: {
                 AbortSignal.timeout(opts.timeoutMs ?? REQUEST_TIMEOUT_MS[tier]),
                 ...(signal ? [signal] : []),
               ]),
-              headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+              headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
               body: JSON.stringify({ model, messages, ...(tools?.length ? { tools } : {}) }),
             });
+            count(provider, res.headers);
             if (res.ok) rateLimited.delete(id);
           else {
               const body = await res.text().catch(() => '');
@@ -134,6 +208,7 @@ export function createRouter(opts: {
               throw new Error(`${id} answered ${res.status}`);
             }
             const data = await res.json();
+            meter(provider).tokens += Number(data?.usage?.total_tokens) || 0;
             const message = data?.choices?.[0]?.message as ChatMessage | undefined;
             if (!message || (!message.content && !message.tool_calls?.length)) {
               throw new Error(`${id} sent an empty reply`);

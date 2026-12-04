@@ -91,7 +91,15 @@ export function createKairo(opts: {
   const doFetch = opts.fetch ?? fetch;
   const keystore = createKeystore(join(opts.dataDir, 'keys.enc'), opts.cipher);
   const threads = createThreadStore(join(opts.dataDir, 'threads'), opts.cipher);
-  const router = createRouter({ getKey: keystore.getKey, fetch: doFetch });
+  // The local Ollama model picked in Settings; empty means "first chat model installed". Not a secret.
+  const localModelFile = join(opts.dataDir, 'local-model.txt');
+  let localModel: string | undefined;
+  try {
+    localModel = readFileSync(localModelFile, 'utf8').trim() || undefined;
+  } catch {
+    localModel = undefined; // never picked yet
+  }
+  const router = createRouter({ getKey: keystore.getKey, fetch: doFetch, ollamaModel: () => localModel });
   const listeners = new Set<(e: KairoEvent) => boolean | void>();
   const runs = new Map<string, AbortController>();
   const busy = new Set<string>(); // threads with a run in progress
@@ -216,6 +224,13 @@ export function createKairo(opts: {
   return {
     listKeys: keystore.listKeys,
     setKey: keystore.setKey,
+    getUsage: async () => router.getUsage(),
+    getLocalModel: async () => localModel ?? '',
+    setLocalModel: async (name: string) => {
+      localModel = name.trim() || undefined;
+      writeFileSync(localModelFile, localModel ?? '');
+      return localModel ?? '';
+    },
     // Push-to-talk audio from either shell; the UI never calls the speech model itself.
     transcribe: (audio: Uint8Array, mime: string) =>
       transcribe(audio, mime, { getKey: keystore.getKey, fetch: doFetch }),

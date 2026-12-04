@@ -151,7 +151,7 @@ describe('heavy tasks under rate limits', () => {
     const r = await router.chat({ messages: msgs, tier: 'fast', onWait });
     expect(r.message.content).toBe('done');
     expect(onWait).toHaveBeenCalledWith(10_000);
-    expect(fetch).toHaveBeenCalledTimes(3); // 20b busy, 120b busy, then 20b again after the wait
+    expect(fetch.mock.calls.filter(([u]) => isGroq(u))).toHaveLength(3); // 20b busy, 120b busy, then 20b again after the wait
   });
 
   it('still fails with a clear message when the wait would be too long', async () => {

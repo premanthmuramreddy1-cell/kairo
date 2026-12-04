@@ -23,6 +23,7 @@ export function buildServer(token: string, kairo: Kairo) {
   });
 
   app.get('/api/keys', () => kairo.listKeys());
+  app.get('/api/usage', () => kairo.getUsage());
   app.post<{ Body: { provider?: unknown; key?: unknown } }>('/api/keys', (req, reply) =>
     kairo.setKey(req.body?.provider, req.body?.key).catch((e) => fail(reply, e)),
   );
@@ -86,6 +87,10 @@ export function buildServer(token: string, kairo: Kairo) {
       () => ({ ok: true }),
       (e) => fail(reply, e),
     ),
+  );
+  app.get('/api/local-model', () => kairo.getLocalModel());
+  app.post<{ Body: { name: string } }>('/api/local-model', (req, reply) =>
+    kairo.setLocalModel(String(req.body?.name ?? '')).catch((e) => fail(reply, e)),
   );
   app.get('/api/profile', () => kairo.getProfile());
   app.post<{ Body: unknown }>('/api/profile', (req, reply) =>

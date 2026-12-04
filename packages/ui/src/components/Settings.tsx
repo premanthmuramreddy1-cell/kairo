@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Application, IntegrationStatus, KeyStatus, Profile, Provider, Reminder, Skill, Watch } from '@kairo/core';
+import type { Application, IntegrationStatus, KeyStatus, Profile, Provider, ProviderUsage, Reminder, Skill, Watch } from '@kairo/core';
 import { PROFILE_FIELDS } from '@kairo/core/config';
 import { api } from '../api';
 
@@ -13,10 +13,12 @@ const LABELS: Record<Provider, { name: string; url: string }> = {
 // Settings sheet: API keys (encrypted by the shell; the UI only sees set/unset), theme, motion.
 export function Settings(props: { theme: string; setTheme: (t: string) => void; motion: boolean; setMotion: (m: boolean) => void; speak: boolean; setSpeak: (v: boolean) => void; alerts: boolean; setAlerts: (v: boolean) => void; onClose: () => void }) {
   const [status, setStatus] = useState<KeyStatus[]>([]);
+  const [usage, setUsage] = useState<ProviderUsage[]>([]);
   const [drafts, setDrafts] = useState<Partial<Record<Provider, string>>>({});
   const [error, setError] = useState('');
   const [profile, setProfile] = useState<Profile>({});
   const [profileNote, setProfileNote] = useState('');
+  const [localModel, setLocalModel] = useState('');
   const [apps, setApps] = useState<Application[]>([]);
   const [radar, setRadar] = useState<{ reminders: Reminder[]; watches: Watch[] }>({ reminders: [], watches: [] });
   const loadRadar = () => api.listRadar().then(setRadar, (e) => setError(e.message));
@@ -25,6 +27,8 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
 
   useEffect(() => {
     api.listKeys().then(setStatus, (e) => setError(e.message));
+    api.getUsage().then(setUsage, () => {});
+    api.getLocalModel().then(setLocalModel, () => {});
     api.getProfile().then(setProfile, (e) => setError(e.message));
     api.listApplications().then(setApps, () => {});
     loadRadar();
@@ -79,6 +83,47 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
             <a className="key-link" href={LABELS[provider].url} target="_blank" rel="noreferrer">Get a free {LABELS[provider].name} key ↗</a>
           </form>
         ))}
+        <h3>Free limits today</h3>
+        <table className="usage">
+          <caption className="muted">What each model provider has done today. Counts reset at midnight.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Provider</th>
+              <th scope="col">Requests</th>
+              <th scope="col">Tokens</th>
+              <th scope="col">Left</th>
+            </tr>
+          </thead>
+          <tbody>
+            {usage.length === 0 && (
+              <tr>
+                <td colSpan={4} className="muted">No requests yet today.</td>
+              </tr>
+            )}
+            {usage.map((u) => (
+              <tr key={u.provider}>
+                <th scope="row">{u.provider === 'ollama' ? 'On this computer (Ollama)' : LABELS[u.provider].name}</th>
+                <td>{u.requests}</td>
+                <td>{u.tokens}</td>
+                <td>{u.remaining !== undefined ? `${u.remaining}${u.limit ? ` of ${u.limit}` : ''} requests` : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            api.setLocalModel(localModel).then(
+              (saved) => setLocalModel(saved),
+              (err) => setError(err.message),
+            );
+          }}
+        >
+          <label htmlFor="local-model">Model on this computer (Ollama), used if the cloud is down</label>
+          <p className="muted">Leave empty to use the first chat model you have installed.</p>
+          <input id="local-model" value={localModel} placeholder="e.g. llama3.2" onChange={(e) => setLocalModel(e.target.value)} />
+          <button type="submit">Save</button>
+        </form>
         {error && <p className="error" role="alert">{error}</p>}
         <h2>Your details for forms</h2>
         <p className="muted">Kairo fills the forms you ask for from these. They stay encrypted on this device and are never sent to the AI model; nothing is submitted until you approve.</p>

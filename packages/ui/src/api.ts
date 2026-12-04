@@ -36,6 +36,7 @@ const download = (path: string) => {
 const httpApi: KairoAPI = {
   platform: 'web',
   listKeys: () => call('/api/keys'),
+  getUsage: () => call('/api/usage'),
   setKey: (provider, key) => call('/api/keys', { provider, key }),
   listThreads: () => call('/api/threads'),
   getThread: (id) => call(`/api/threads/${encodeURIComponent(id)}`),
@@ -53,6 +54,8 @@ const httpApi: KairoAPI = {
   applyEdit: (id) => call(`/api/edits/${encodeURIComponent(id)}/apply`, {}),
   discardEdit: (id) => call(`/api/edits/${encodeURIComponent(id)}/discard`, {}),
   answerWait: (id, answer) => call(`/api/waits/${encodeURIComponent(id)}`, { answer }),
+  getLocalModel: () => call('/api/local-model'),
+  setLocalModel: (name: string) => call('/api/local-model', { name }),
   getProfile: () => call('/api/profile'),
   setProfile: (profile) => call('/api/profile', profile),
   listApplications: () => call('/api/applications'),

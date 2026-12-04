@@ -338,6 +338,9 @@ a { color: var(--accent); }
 .md table { width: 100%; border-collapse: collapse; font-size: var(--t-sm); }
 .md th, .md td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
 .md th { background: var(--raised); font-weight: 600; }
+.usage { width: 100%; border-collapse: collapse; font-size: var(--t-sm); margin: 0 0 var(--s-2); }
+.usage caption { text-align: left; padding-bottom: var(--s-1); }
+.usage th, .usage td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--border); }
 .md tbody tr:nth-child(even) { background: color-mix(in srgb, var(--raised) 50%, transparent); }
 
 .badge { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 12px; }
