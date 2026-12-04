@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname } from 'node:path';
 import type { Cipher } from './keystore.js';
@@ -394,6 +394,15 @@ export function createIntegrations(opts: {
     },
     githubLogin: async () => (await load()).github?.login,
 
+    // Disconnects Google and GitHub and deletes the stored tokens.
+    clear: () => {
+      stopPending();
+      device?.cancel();
+      device = undefined;
+      access = undefined;
+      cache = undefined;
+      return (saving = saving.then(() => rmSync(opts.file, { force: true })));
+    },
     close: () => (stopPending(), device?.cancel()),
   };
 }

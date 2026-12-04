@@ -11,7 +11,7 @@ import {
   systemPreferences,
   Tray,
 } from 'electron';
-import { copyFileSync } from 'node:fs';
+import { copyFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { APP_NAME, createKairo } from '@kairo/core';
@@ -52,6 +52,17 @@ async function setupKairo(win) {
     if (!canceled && filePath) copyFileSync(from, filePath);
   });
   handle('previewUrl', (path) => kairo.previewUrl(path));
+  handle('dataSummary', () => kairo.dataSummary());
+  handle('exportData', async () => {
+    const bytes = await kairo.exportEverything();
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      defaultPath: join(app.getPath('downloads'), `Kairo export ${new Date().toISOString().slice(0, 10)}.zip`),
+    });
+    if (canceled || !filePath) return false;
+    writeFileSync(filePath, bytes);
+    return true;
+  });
+  handle('deleteEverything', (alsoKeys) => kairo.deleteEverything(alsoKeys === true));
   handle('applyEdit', (id) => kairo.applyEdit(id));
   handle('discardEdit', (id) => kairo.discardEdit(id));
   handle('listVersions', (threadId, path) => kairo.listVersions(threadId, path));

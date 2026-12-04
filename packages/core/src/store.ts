@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FileCard, KairoEvent } from './events.js';
 import type { Cipher } from './keystore.js';
@@ -43,6 +43,26 @@ export function createThreadStore(dir: string, cipher: Cipher) {
     return existsSync(file) ? JSON.parse(await cipher.decrypt(readFileSync(file))) : null;
   };
 
+  // A thread that cannot be decrypted is reported as unreadable, never silently dropped.
+  async function loadAll(): Promise<{ threads: Thread[]; unreadable: string[] }> {
+    const ids = readdirSync(dir)
+      .filter((f) => f.endsWith('.enc'))
+      .map((f) => f.slice(0, -4));
+    const threads: Thread[] = [];
+    const unreadable: string[] = [];
+    await Promise.all(
+      ids.map(async (id) => {
+        try {
+          const t = await get(id);
+          if (t) threads.push(t);
+        } catch {
+          unreadable.push(id);
+        }
+      }),
+    );
+    return { threads, unreadable };
+  }
+
   return {
     get,
     async save(thread: Thread) {
@@ -55,14 +75,15 @@ export function createThreadStore(dir: string, cipher: Cipher) {
     },
     // shortcut: decrypts every thread to list them; fine for hundreds, add an index file past that.
     async list(): Promise<ThreadSummary[]> {
-      const ids = readdirSync(dir)
-        .filter((f) => f.endsWith('.enc'))
-        .map((f) => f.slice(0, -4));
-      const threads = await Promise.all(ids.map((id) => get(id).catch(() => null)));
+      const { threads } = await loadAll();
       return threads
-        .filter((t): t is Thread => t !== null)
         .map(({ id, title, updatedAt }) => ({ id, title, updatedAt }))
         .sort((a, b) => b.updatedAt - a.updatedAt);
+    },
+    // Every saved thread, decrypted, plus the ids that could not be read (corrupt or wrong key).
+    loadAll,
+    removeAll() {
+      for (const f of readdirSync(dir)) if (f.endsWith('.enc')) rmSync(join(dir, f));
     },
   };
 }

@@ -190,6 +190,11 @@ export function createRadar(opts: {
       await save(d);
       return w;
     },
+    async clear() {
+      const empty: Data = { reminders: [], watches: [] };
+      cache = Promise.resolve(empty);
+      await save(empty);
+    },
     async remove(id: unknown) {
       const d = await load();
       const before = d.reminders.length + d.watches.length;

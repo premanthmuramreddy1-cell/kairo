@@ -89,6 +89,10 @@ export function createSkills(opts: { file: string; cipher: Cipher; now?: () => n
       cache = Promise.resolve(next);
       await save(next);
     },
+    async clear() {
+      cache = Promise.resolve([]);
+      await save([]);
+    },
   };
 }
 export type Skills = ReturnType<typeof createSkills>;

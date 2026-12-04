@@ -41,6 +41,9 @@ contextBridge.exposeInMainWorld('kairo', {
   githubConnect: (token) => call('githubConnect', token),
   githubDeviceStart: () => call('githubDeviceStart'),
   githubDisconnect: () => call('githubDisconnect'),
+  dataSummary: () => call('dataSummary'),
+  exportData: () => call('exportData'),
+  deleteEverything: (alsoKeys) => call('deleteEverything', alsoKeys),
   onEvent: (listener) => {
     const wrapped = (_e, event) => listener(event);
     ipcRenderer.on('kairo:event', wrapped);

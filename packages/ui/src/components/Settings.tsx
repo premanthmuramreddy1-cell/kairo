@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Application, IntegrationStatus, KeyStatus, Profile, Provider, ProviderUsage, Reminder, Skill, Watch } from '@kairo/core';
+import type { Application, DataSummary, IntegrationStatus, KeyStatus, Profile, Provider, ProviderUsage, Reminder, Skill, Watch } from '@kairo/core';
 import { PROFILE_FIELDS } from '@kairo/core/config';
 import { api } from '../api';
+import { HoldButton } from './WaitCard';
 
 const LABELS: Record<Provider, { name: string; url: string }> = {
   gemini: { name: 'Gemini', url: 'https://aistudio.google.com/apikey' },
@@ -212,6 +213,7 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
           <p className="muted">No skills saved yet.</p>
         )}
         <Connections />
+        <YourData />
         <h2>Look and feel</h2>
         <div className="toggles">
           <label>
@@ -223,6 +225,91 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
         </div>
       </section>
     </div>
+  );
+}
+
+const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+// Settings → Your data: see what Kairo holds, export it, or delete it (hold to confirm, after typing DELETE).
+function YourData() {
+  const [sum, setSum] = useState<DataSummary>();
+  const [typed, setTyped] = useState('');
+  const [keysToo, setKeysToo] = useState(false);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const load = () => api.dataSummary().then(setSum, (e) => setError(e.message));
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function exportAll() {
+    setError('');
+    setNote('');
+    try {
+      const saved = await api.exportData();
+      setNote(saved ? 'Your export is ready.' : 'Export cancelled. Nothing was saved.');
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function wipe() {
+    setError('');
+    try {
+      await api.deleteEverything(keysToo);
+      setNote(keysToo ? 'Everything is deleted, including your API keys.' : 'Everything is deleted. Your API keys are still saved.');
+      setTyped('');
+      setKeysToo(false);
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  const rows: [string, string][] = sum
+    ? [
+        ['Chats', sum.chatsUnreadable ? `${sum.chats} (${sum.chatsUnreadable} could not be read)` : String(sum.chats)],
+        ['Files', `${sum.files} · ${size(sum.fileBytes)}`],
+        ['Profile fields filled', String(sum.profileFields)],
+        ['Skills', String(sum.skills)],
+        ['Applications tracked', String(sum.applications)],
+        ['Reminders and watched pages', String(sum.reminders + sum.watches)],
+      ]
+    : [];
+
+  return (
+    <>
+      <h2>Your data</h2>
+      <p className="muted">Everything Kairo keeps on this device. Export it any time, or delete it for a clean start.</p>
+      <ul className="apps">
+        {rows.map(([label, value]) => (
+          <li key={label}>
+            <span>{label}</span>
+            <span className="muted small">{value}</span>
+          </li>
+        ))}
+      </ul>
+      <p>
+        <button onClick={exportAll}>Export everything</button>
+        {note && <span className="muted small" role="status"> {note}</span>}
+      </p>
+      <div className="toggles">
+        <label>
+          <input type="checkbox" checked={keysToo} onChange={(e) => setKeysToo(e.target.checked)} /> Also remove my API keys
+        </label>
+      </div>
+      <p>
+        <label>
+          Type DELETE to confirm{' '}
+          <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+        </label>
+      </p>
+      <p>
+        <p className="muted small">Also disconnects Google and GitHub.</p>
+        <HoldButton label="Hold to delete everything" disabled={typed !== 'DELETE'} onConfirm={wipe} />
+      </p>
+      {error && <p className="error" role="alert">{error}</p>}
+    </>
   );
 }
 

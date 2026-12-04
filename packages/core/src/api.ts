@@ -14,6 +14,18 @@ export interface KeyStatus {
   set: boolean;
 }
 
+export interface DataSummary {
+  chats: number;
+  chatsUnreadable: number;
+  files: number;
+  fileBytes: number;
+  profileFields: number;
+  skills: number;
+  applications: number;
+  reminders: number;
+  watches: number;
+}
+
 // The one interface the UI talks to. Electron implements it over IPC, the web shell over HTTP + SSE.
 export interface KairoAPI {
   platform: 'desktop' | 'web';
@@ -51,4 +63,8 @@ export interface KairoAPI {
   googleDisconnect(): Promise<void>;
   githubConnect(token: string): Promise<string>; // GitHub login
   githubDisconnect(): Promise<void>;
+  // Settings → Your data. Export asks where to save (desktop) or downloads a .zip (web).
+  dataSummary(): Promise<DataSummary>;
+  exportData(): Promise<boolean>; // false when the user cancelled the save dialog
+  deleteEverything(alsoKeys: boolean): Promise<void>;
 }

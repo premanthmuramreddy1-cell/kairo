@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -38,6 +39,17 @@ interface PendingEdit {
   after: string;
   threadId: string;
 }
+
+// Every file under a folder, with its path relative to the folder root and its size.
+const listFiles = (dir: string, root = dir): { full: string; rel: string; size: number }[] =>
+  !existsSync(dir)
+    ? []
+    : readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+        const full = join(dir, e.name);
+        if (e.isDirectory()) return listFiles(full, root);
+        if (!e.isFile()) return [];
+        return [{ full, rel: relative(root, full).split(sep).join('/'), size: statSync(full).size }];
+      });
 
 // Zips a project folder for export, skipping run leftovers.
 async function zipFolder(dir: string) {
@@ -417,6 +429,60 @@ export function createKairo(opts: {
     async exportPath(path: unknown) {
       const full = resolveFile(path);
       return statSync(full).isDirectory() ? zipFolder(full) : full;
+    },
+
+    // Settings → Your data: what Kairo holds on this device.
+    async dataSummary() {
+      const [{ threads: chats, unreadable }, fields, skillList, radarData] = await Promise.all([
+        threads.loadAll(),
+        profile.get(),
+        skills.list(),
+        radar.list(),
+      ]);
+      const files = listFiles(outRoot);
+      return {
+        chats: chats.length,
+        chatsUnreadable: unreadable.length,
+        files: files.length,
+        fileBytes: files.reduce((n, f) => n + f.size, 0),
+        profileFields: Object.keys(fields).length,
+        skills: skillList.length,
+        applications: readApps().length,
+        reminders: radarData.reminders.length,
+        watches: radarData.watches.length,
+      };
+    },
+
+    // One zip with everything, chats decrypted to readable JSON. Keys are never included.
+    async exportEverything(): Promise<Buffer> {
+      const zip = new JSZip();
+      const { threads: chats, unreadable } = await threads.loadAll();
+      for (const t of chats) zip.file(`chats/${t.id}.json`, JSON.stringify(t, null, 2));
+      if (unreadable.length)
+        zip.file('chats/unreadable.txt', `These chats could not be read, so they are not in this export:\n${unreadable.join('\n')}\n`);
+      for (const f of listFiles(outRoot)) zip.file(`files/${f.rel}`, readFileSync(f.full));
+      zip.file('profile.json', JSON.stringify(await profile.get(), null, 2));
+      zip.file('skills.json', JSON.stringify(await skills.list(), null, 2));
+      zip.file('reminders.json', JSON.stringify(await radar.list(), null, 2));
+      zip.file('applications.json', JSON.stringify(readApps(), null, 2));
+      return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    },
+
+    // Wipes chats, files, profile, skills, reminders, radar, applications and connections. API keys stay unless alsoKeys.
+    async deleteEverything(alsoKeys = false) {
+      if (runs.size) throw new Error('Stop the tasks that are running first, then delete.');
+      threads.removeAll();
+      for (const e of existsSync(outRoot) ? readdirSync(outRoot) : [])
+        rmSync(join(outRoot, e), { recursive: true, force: true });
+      await profile.set({});
+      await skills.clear();
+      await radar.clear();
+      rmSync(appsFile, { force: true });
+      await integrations.clear();
+      formsByThread.clear();
+      pendingEdits.clear();
+      decided.clear();
+      if (alsoKeys) keystore.removeAll();
     },
 
     // The user's answer to a submit / hand-off / risky-site card. Shells check biometrics before approving a submit.

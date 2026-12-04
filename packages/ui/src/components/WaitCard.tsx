@@ -91,7 +91,7 @@ export function WaitCard({ wait }: { wait: Wait }) {
 }
 
 // Press and hold (mouse, touch, Space or Enter) for 1.2 s; letting go early cancels.
-function HoldButton({
+export function HoldButton({
   label,
   onConfirm,
   disabled,

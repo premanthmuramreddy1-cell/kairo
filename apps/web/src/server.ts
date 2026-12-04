@@ -126,6 +126,25 @@ export function buildServer(token: string, kairo: Kairo) {
       (e) => fail(reply, e),
     ),
   );
+  app.get('/api/data', (_req, reply) =>
+    kairo.dataSummary().catch((e) => fail(reply, e)),
+  );
+  app.get('/api/data/export', (_req, reply) =>
+    kairo.exportEverything().then(
+      (zip) =>
+        reply
+          .header('content-disposition', 'attachment; filename="Kairo export.zip"')
+          .type('application/zip')
+          .send(zip),
+      (e) => fail(reply, e),
+    ),
+  );
+  app.post<{ Body: { alsoKeys?: unknown } }>('/api/data/delete', (req, reply) =>
+    kairo.deleteEverything(req.body?.alsoKeys === true).then(
+      () => ({ ok: true }),
+      (e) => fail(reply, e),
+    ),
+  );
   app.get('/api/integrations', () => kairo.integrationStatus());
   const done = (p: Promise<unknown>, reply: any) =>
     p.then(

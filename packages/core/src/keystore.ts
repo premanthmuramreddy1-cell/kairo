@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { PROVIDERS, type Provider } from './config.js';
 import type { KeyStatus } from './api.js';
@@ -58,6 +58,9 @@ export function createKeystore(file: string, cipher: Cipher) {
       else delete keys[provider as Provider]; // empty input clears the key
       writePrivate(file, await cipher.encrypt(JSON.stringify(keys)));
       return status(keys);
+    },
+    removeAll() {
+      rmSync(file, { force: true });
     },
     // For the brain only (Phase 1 router); never exposed to the UI.
     async getKey(provider: Provider): Promise<string | undefined> {

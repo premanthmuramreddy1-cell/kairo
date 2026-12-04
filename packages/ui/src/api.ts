@@ -81,6 +81,20 @@ const httpApi: KairoAPI = {
     if (!res.ok) throw new Error(data.error ?? 'Voice did not work. Try again, or type instead.');
     return data.text;
   },
+  dataSummary: () => call('/api/data'),
+  exportData: async () => {
+    // Header, not ?token=, so the whole-account token stays out of URLs and history.
+    const res = await fetch('/api/data/export', { headers: { 'x-kairo-token': webToken() } });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Export did not work. Try again.');
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Kairo export.zip';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  },
+  deleteEverything: (alsoKeys) => call('/api/data/delete', { alsoKeys }),
   showInFolder: async () => {
     throw new Error('Show in folder works in the desktop app. In the browser, use Export.');
   },
