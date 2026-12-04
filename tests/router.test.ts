@@ -19,33 +19,51 @@ describe('router', () => {
   });
 
   it('sends hard tasks to the strongest model, and falls back silently when its key is revoked (401)', async () => {
-    const ok = await createRouter({ getKey: allKeys, fetch: vi.fn(async () => reply('x')) }).chat({ messages: msgs, tier: 'smart' });
+    const ok = await createRouter({ getKey: allKeys, fetch: vi.fn(async () => reply('x')) }).chat({
+      messages: msgs,
+      tier: 'smart',
+    });
     expect(ok).toMatchObject({ provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b' });
     const fetch = vi.fn(async (url: string | URL | Request) =>
       String(url).includes('nvidia.com') ? new Response('{}', { status: 401 }) : reply('from groq'),
     );
-    const r = await createRouter({ getKey: allKeys, fetch }).chat({ messages: msgs, tier: 'smart' });
+    const r = await createRouter({ getKey: allKeys, fetch }).chat({
+      messages: msgs,
+      tier: 'smart',
+    });
     expect(r).toMatchObject({ provider: 'groq', model: 'openai/gpt-oss-120b' });
   });
 
   it('benches only the busy model, not the rest of its provider', async () => {
     // Gemini Flash is overloaded but Flash-Lite is fine: a hard task's failure must not block chat on Gemini.
     const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) =>
-      JSON.parse(String(init!.body)).model === 'gemini-flash-latest' ? new Response('{}', { status: 503 }) : reply('ok'),
+      JSON.parse(String(init!.body)).model === 'gemini-flash-latest'
+        ? new Response('{}', { status: 503 })
+        : reply('ok'),
     );
     const getKey = async (p: string) => (p === 'gemini' ? 'k' : undefined);
     const router = createRouter({ getKey, fetch });
     // The hard task falls back to Flash-Lite instead of failing, and Flash stays benched for chat too.
-    expect((await router.chat({ messages: msgs, tier: 'smart' })).model).toBe('gemini-flash-lite-latest');
-    expect((await router.chat({ messages: msgs, tier: 'fast' })).model).toBe('gemini-flash-lite-latest');
-    expect(fetch.mock.calls.filter(([, i]) => JSON.parse(String(i!.body)).model === 'gemini-flash-latest')).toHaveLength(1);
+    expect((await router.chat({ messages: msgs, tier: 'smart' })).model).toBe(
+      'gemini-flash-lite-latest',
+    );
+    expect((await router.chat({ messages: msgs, tier: 'fast' })).model).toBe(
+      'gemini-flash-lite-latest',
+    );
+    expect(
+      fetch.mock.calls.filter(
+        ([, i]) => JSON.parse(String(i!.body)).model === 'gemini-flash-latest',
+      ),
+    ).toHaveLength(1);
   });
 
   it('gives up on a provider that never answers and moves on', async () => {
     // Groq hangs until aborted; the router must not wait for it forever.
     const fetch = vi.fn((url: string | URL | Request, init?: RequestInit) =>
       String(url).includes('groq')
-        ? new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)))
+        ? new Promise<Response>((_, reject) =>
+            init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)),
+          )
         : Promise.resolve(reply('from gemini')),
     );
     let t = 0;
@@ -80,14 +98,17 @@ describe('router', () => {
       if (String(url).includes('groq')) throw new TypeError('network down');
       return new Response(JSON.stringify({ choices: [{ message: { content: '' } }] }));
     });
-    await expect(createRouter({ getKey, fetch }).chat({ messages: msgs, tier: 'fast' })).rejects.toThrow(
-      /network down.*empty reply/,
-    );
+    await expect(
+      createRouter({ getKey, fetch }).chat({ messages: msgs, tier: 'fast' }),
+    ).rejects.toThrow(/network down.*empty reply/);
   });
 
   it('says plainly when there are no keys at all', async () => {
     await expect(
-      createRouter({ getKey: async () => undefined, fetch: vi.fn() }).chat({ messages: msgs, tier: 'fast' }),
+      createRouter({ getKey: async () => undefined, fetch: vi.fn() }).chat({
+        messages: msgs,
+        tier: 'fast',
+      }),
     ).rejects.toThrow('Add a free Gemini, Groq, OpenRouter or NVIDIA key');
   });
 
@@ -109,20 +130,30 @@ describe('router', () => {
 });
 
 describe('heavy tasks under rate limits', () => {
-  const busy = (headers: Record<string, string>) => new Response('{"error":"rate limited"}', { status: 429, headers });
+  const busy = (headers: Record<string, string>) =>
+    new Response('{"error":"rate limited"}', { status: 429, headers });
   const isGroq = (u: unknown) => String(u).includes('groq');
 
   it('reads how long a provider wants us to back off', () => {
     expect(backoffMs(new Headers({ 'retry-after': '12' }))).toBe(12_000);
     expect(backoffMs(new Headers({ 'x-ratelimit-reset-tokens': '7.66s' }))).toBe(7660);
-    expect(backoffMs(new Headers({ 'x-ratelimit-reset-requests': '2m59.5s', 'x-ratelimit-reset-tokens': '120ms' }))).toBe(179_500);
+    expect(
+      backoffMs(
+        new Headers({
+          'x-ratelimit-reset-requests': '2m59.5s',
+          'x-ratelimit-reset-tokens': '120ms',
+        }),
+      ),
+    ).toBe(179_500);
     expect(backoffMs(new Headers())).toBeUndefined();
   });
 
   it('benches a rate-limited model only as long as it asks, not a flat minute', async () => {
     let t = 0;
     let groqBusy = true;
-    const fetch = vi.fn(async (u: string | URL | Request) => (isGroq(u) && groqBusy ? busy({ 'retry-after': '6' }) : reply('ok')));
+    const fetch = vi.fn(async (u: string | URL | Request) =>
+      isGroq(u) && groqBusy ? busy({ 'retry-after': '6' }) : reply('ok'),
+    );
     const router = createRouter({ getKey: allKeys, fetch, now: () => t });
     expect((await router.chat({ messages: msgs, tier: 'fast' })).provider).toBe('gemini');
     groqBusy = false;
@@ -132,7 +163,9 @@ describe('heavy tasks under rate limits', () => {
 
   it('skips a model that cannot take a long request without benching it', async () => {
     const fetch = vi.fn(async (u: string | URL | Request, init?: RequestInit) =>
-      isGroq(u) && String(init!.body).length > 100 ? new Response('request_too_large', { status: 413 }) : reply('ok'),
+      isGroq(u) && String(init!.body).length > 100
+        ? new Response('request_too_large', { status: 413 })
+        : reply('ok'),
     );
     const router = createRouter({ getKey: allKeys, fetch });
     const long: ChatMessage[] = [{ role: 'user', content: 'x'.repeat(200) }];
@@ -151,12 +184,18 @@ describe('heavy tasks under rate limits', () => {
     const r = await router.chat({ messages: msgs, tier: 'fast', onWait });
     expect(r.message.content).toBe('done');
     expect(onWait).toHaveBeenCalledWith(10_000);
-    expect(fetch.mock.calls.filter(([u]) => isGroq(u))).toHaveLength(3); // 20b busy, 120b busy, then 20b again after the wait
+    // 20b busy, 120b busy, then 20b again after the wait; the 4th request is the local Ollama probe, nothing else.
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch.mock.calls.filter(([u]) => isGroq(u))).toHaveLength(3);
   });
 
   it('still fails with a clear message when the wait would be too long', async () => {
     const sleep = vi.fn(async () => {});
-    const router = createRouter({ getKey: async (p) => (p === 'groq' ? 'k' : undefined), fetch: vi.fn(async () => busy({ 'retry-after': '600' })), sleep });
+    const router = createRouter({
+      getKey: async (p) => (p === 'groq' ? 'k' : undefined),
+      fetch: vi.fn(async () => busy({ 'retry-after': '600' })),
+      sleep,
+    });
     await expect(router.chat({ messages: msgs, tier: 'fast' })).rejects.toThrow('answered 429');
     expect(sleep).not.toHaveBeenCalled();
   });
@@ -166,9 +205,26 @@ describe('heavy tasks under rate limits', () => {
     const messages: ChatMessage[] = [
       { role: 'system', content: 'rules' },
       { role: 'user', content: 'build an app' },
-      { role: 'assistant', content: null, tool_calls: [{ id: '1', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: 'app.js', content: big }) } }] },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          {
+            id: '1',
+            type: 'function',
+            function: {
+              name: 'write_file',
+              arguments: JSON.stringify({ path: 'app.js', content: big }),
+            },
+          },
+        ],
+      },
       { role: 'tool', tool_call_id: '1', content: big },
-      ...Array.from({ length: 6 }, (_, i): ChatMessage => ({ role: 'tool', tool_call_id: `r${i}`, content: big })),
+      ...Array.from({ length: 6 }, (_, i): ChatMessage => ({
+        role: 'tool',
+        tool_call_id: `r${i}`,
+        content: big,
+      })),
     ];
     const before = JSON.stringify(messages).length;
     compactContext(messages);

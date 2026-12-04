@@ -395,3 +395,32 @@ a { color: var(--accent); }
 .attach-notice { grid-column: 1 / -1; margin: 0; font-size: var(--t-sm); }
 .drop-overlay { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 80%, transparent); border: 2px dashed var(--accent); color: var(--text); font-size: var(--t-lg); pointer-events: none; }
 
+
+/* First-run welcome card on Home */
+.welcome { width: min(560px, 100%); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); padding: var(--s-2); display: grid; gap: var(--s-2); }
+.welcome-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-1); }
+.welcome-head h2 { font-size: var(--t-lg); margin: 0; }
+.welcome-steps { margin: 0; padding-left: var(--s-2); display: grid; gap: var(--s-2); }
+.welcome-steps ul { margin: var(--s-1) 0 0; padding-left: var(--s-2); color: var(--muted); }
+.welcome-steps p { margin: 4px 0; }
+.welcome-keys { display: flex; flex-wrap: wrap; gap: var(--s-1); align-items: center; }
+.welcome-keys a { color: var(--accent); min-height: 44px; display: inline-flex; align-items: center; }
+.welcome button, .welcome-keys button { min-height: 44px; }
+
+/* Privacy lock */
+.lock-screen { position: fixed; inset: 0; display: grid; place-items: center; background: var(--bg); z-index: 20; padding: var(--s-3); }
+.lock-card { width: min(360px, 92vw); display: grid; gap: var(--s-2); justify-items: center; text-align: center; }
+.lock-hold { position: relative; overflow: hidden; min-width: 200px; min-height: 44px; user-select: none; touch-action: none; }
+.lock-fill { position: absolute; inset: 0; background: var(--accent-ink); transform: scaleX(0); transform-origin: left; }
+.lock-hold[data-holding='true'] .lock-fill { transform: scaleX(1); transition: transform 1200ms linear; }
+.lock-label { position: relative; }
+@media (prefers-reduced-motion: reduce) {
+  .lock-hold[data-holding='true'] .lock-fill { transition: none; }
+}
+
+/* Reply feedback and problem report */
+.feedback { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); margin-top: var(--s-1); }
+.feedback button[aria-pressed='true'] { border-color: var(--accent); }
+.feedback-note { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s-1); }
+.feedback-note input { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-control); padding: 6px var(--s-1); min-width: 16rem; }
+.report-preview { width: 100%; min-height: 12rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-control); padding: var(--s-1); font-family: ui-monospace, monospace; font-size: var(--t-sm); }

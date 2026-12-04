@@ -36,6 +36,8 @@ export interface KairoAPI {
   getUsage(): Promise<ProviderUsage[]>; // Limits Meter: today's use per provider, for Settings
   listThreads(): Promise<ThreadSummary[]>;
   getThread(id: string): Promise<Thread | null>;
+  setFeedback(threadId: string, at: number, rating: 'up' | 'down', comment?: string): Promise<void>; // thumbs on a reply
+  problemReport(): Promise<string>; // redacted text the user previews and copies
   send(threadId: string | null, text: string, secondOpinion?: boolean, attachments?: string[]): Promise<{ threadId: string; runId: string }>;
   addAttachment(name: string, base64: string): Promise<Attachment & { id: string }>; // held until send; ids go to send
   stop(runId: string): Promise<void>;

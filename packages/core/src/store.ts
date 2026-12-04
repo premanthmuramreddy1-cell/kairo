@@ -14,6 +14,7 @@ export interface ThreadMessage {
   attachments?: Attachment[]; // chips shown on the sent message
   model?: string;
   durationMs?: number;
+  feedback?: { rating: 'up' | 'down'; comment?: string }; // thumbs on an assistant reply, kept with the thread
 }
 // Summary of the first `covers` messages of a long chat, reused until newer messages pile up.
 export interface ChatSummary {
@@ -65,10 +66,43 @@ export function createThreadStore(dir: string, cipher: Cipher) {
     return { threads, unreadable };
   }
 
+  const write = async (thread: Thread) =>
+    writeFileSync(fileOf(thread.id), await cipher.encrypt(JSON.stringify(thread)), { mode: 0o600 });
+  // Writes to one thread run one at a time, so a run's save and a feedback write cannot overwrite each other.
+  const queues = new Map<string, Promise<unknown>>();
+  const serial = <T>(id: string, job: () => Promise<T>): Promise<T> => {
+    const run = (queues.get(id) ?? Promise.resolve()).then(job);
+    queues.set(
+      id,
+      run.catch(() => undefined),
+    );
+    return run;
+  };
+
   return {
     get,
     async save(thread: Thread) {
-      writeFileSync(fileOf(thread.id), await cipher.encrypt(JSON.stringify(thread)), { mode: 0o600 });
+      await serial(thread.id, async () => {
+        // Feedback is set from outside the run, so the copy on disk wins over the run's snapshot.
+        // An unreadable copy throws here, so the save fails and the original file is kept.
+        const saved = await get(thread.id);
+        for (const m of thread.messages) {
+          if (m.role === 'assistant')
+            m.feedback = saved?.messages.find((s) => s.at === m.at)?.feedback;
+        }
+        await write(thread);
+      });
+    },
+    // Returns false when the thread or the reply is not there.
+    setFeedback(id: string, at: number, feedback: NonNullable<ThreadMessage['feedback']>) {
+      return serial(id, async () => {
+        const thread = await get(id);
+        const reply = thread?.messages.find((m) => m.role === 'assistant' && m.at === at);
+        if (!thread || !reply) return false;
+        reply.feedback = feedback;
+        await write(thread);
+        return true;
+      });
     },
     create(firstMessage: string): Thread {
       const now = Date.now();

@@ -31,11 +31,31 @@ export function buildServer(token: string, kairo: Kairo) {
   app.get<{ Params: { id: string } }>('/api/threads/:id', (req, reply) =>
     kairo.getThread(req.params.id).catch((e) => fail(reply, e)),
   );
-  app.post<{ Body: { threadId?: unknown; text?: unknown; secondOpinion?: unknown; attachments?: unknown } }>('/api/send', (req, reply) =>
-    kairo.send(req.body?.threadId ?? null, req.body?.text, req.body?.secondOpinion, req.body?.attachments).catch((e) => fail(reply, e)),
+  app.post<{ Params: { id: string }; Body: { at?: unknown; rating?: unknown; comment?: unknown } }>(
+    '/api/threads/:id/feedback',
+    (req, reply) =>
+      kairo
+        .setFeedback(req.params.id, req.body?.at, req.body?.rating, req.body?.comment)
+        .then(() => ({ ok: true }))
+        .catch((e) => fail(reply, e)),
+  );
+  app.get('/api/report', () => kairo.problemReport().then((text) => ({ text })));
+  app.post<{
+    Body: { threadId?: unknown; text?: unknown; secondOpinion?: unknown; attachments?: unknown };
+  }>('/api/send', (req, reply) =>
+    kairo
+      .send(
+        req.body?.threadId ?? null,
+        req.body?.text,
+        req.body?.secondOpinion,
+        req.body?.attachments,
+      )
+      .catch((e) => fail(reply, e)),
   );
   app.post<{ Body: { name?: unknown; data?: unknown } }>('/api/attach', (req, reply) =>
-    kairo.addAttachment(req.body?.name as string, req.body?.data as string).catch((e) => fail(reply, e)),
+    kairo
+      .addAttachment(req.body?.name as string, req.body?.data as string)
+      .catch((e) => fail(reply, e)),
   );
   app.post<{ Body: { runId?: unknown } }>('/api/stop', async (req) => {
     await kairo.stop(String(req.body?.runId));
@@ -124,20 +144,25 @@ export function buildServer(token: string, kairo: Kairo) {
   );
   app.get('/api/skills', () => kairo.listSkills());
   app.get('/api/routines', () => kairo.listRoutines());
-  app.post<{ Params: { id: string; action: string } }>('/api/routines/:id/:action', (req, reply) => {
-    const { id, action } = req.params;
-    if (action !== 'pause' && action !== 'resume') return reply.code(400).send({ error: 'Use pause or resume.' });
-    return kairo.setRoutinePaused(id, action === 'pause').then(() => ({ ok: true }), (e) => fail(reply, e));
-  });
+  app.post<{ Params: { id: string; action: string } }>(
+    '/api/routines/:id/:action',
+    (req, reply) => {
+      const { id, action } = req.params;
+      if (action !== 'pause' && action !== 'resume')
+        return reply.code(400).send({ error: 'Use pause or resume.' });
+      return kairo.setRoutinePaused(id, action === 'pause').then(
+        () => ({ ok: true }),
+        (e) => fail(reply, e),
+      );
+    },
+  );
   app.post<{ Params: { id: string } }>('/api/skills/:id/remove', (req, reply) =>
     kairo.removeSkill(req.params.id).then(
       () => ({ ok: true }),
       (e) => fail(reply, e),
     ),
   );
-  app.get('/api/data', (_req, reply) =>
-    kairo.dataSummary().catch((e) => fail(reply, e)),
-  );
+  app.get('/api/data', (_req, reply) => kairo.dataSummary().catch((e) => fail(reply, e)));
   app.get('/api/data/export', (_req, reply) =>
     kairo.exportEverything().then(
       (zip) =>
@@ -203,6 +228,7 @@ export function buildServer(token: string, kairo: Kairo) {
         'content-disposition',
         `attachment; filename*=UTF-8''${encodeURIComponent(basename(path))}`,
       );
+      reply.raw.once('close', () => void kairo.releaseExport(path)); // drops a temporary zip once sent
       return reply.type('application/octet-stream').send(createReadStream(path));
     } catch (e) {
       return fail(reply, e);

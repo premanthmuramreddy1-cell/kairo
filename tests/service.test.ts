@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import JSZip from 'jszip';
@@ -231,6 +231,24 @@ describe('kairo service', () => {
     expect(await (await fetch(url)).text()).toBe('<h1>hi</h1>');
     await expect(kairo.previewUrl('/etc/hosts')).rejects.toThrow('not one Kairo made');
     expect(existsSync(project)).toBe(true);
+    await kairo.close();
+  });
+
+  it('refuses symlinks that lead out of the output folder and removes the export zip once released', async () => {
+    const outRoot = tempDir();
+    const outside = tempDir();
+    writeFileSync(join(outside, 'secret.txt'), 'x');
+    const project = join(outRoot, 'Chat', 'Trip');
+    mkdirSync(project, { recursive: true });
+    symlinkSync(outside, join(project, 'notes'));
+    symlinkSync(join(outside, 'secret.txt'), join(project, 'secret-link.txt'));
+    const kairo = createKairo({ dataDir: tempDir(), outRoot, cipher: testCipher() });
+    expect(() => kairo.resolveFile(join(project, 'notes'))).toThrow('not one Kairo made');
+    expect(() => kairo.resolveFile(join(project, 'secret-link.txt'))).toThrow('not one Kairo made');
+    const zipPath = await kairo.exportPath(project);
+    expect(existsSync(zipPath)).toBe(true);
+    await kairo.releaseExport(zipPath);
+    expect(existsSync(zipPath)).toBe(false);
     await kairo.close();
   });
 

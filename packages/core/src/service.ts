@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { transcribe } from './voice.js';
 import { createRadar } from './radar.js';
 import { createSkills } from './skills.js';
-import { createRoutines } from './routines.js';
+import { createRoutines, Deferred } from './routines.js';
 import { createIntegrations } from './integrations.js';
 import {
   existsSync,
@@ -10,12 +10,13 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import JSZip from 'jszip';
 import { runAgent } from './agent.js';
 import type { KairoEvent, WaitKind } from './events.js';
@@ -28,13 +29,17 @@ import { createKeystore, type Cipher } from './keystore.js';
 import { createPreviewServer } from './preview.js';
 import { createRouter, type ChatMessage } from './router.js';
 import { createThreadStore, type ThreadMessage } from './store.js';
+import { buildReport, type ReportEvent } from './feedback.js';
 import { TOOLS, type FormsHost } from './tools/index.js';
 import { safeName } from './tools/util.js';
 import { chatVersions } from './versions.js';
 import {
+  checkStaged,
   describeAttachment,
   MAX_ATTACHMENTS,
   stageFile,
+  sweepStaging,
+  releaseStaged,
   takeStaged,
   type Attachment,
 } from './attachments.js';
@@ -57,7 +62,9 @@ const listFiles = (dir: string, root = dir): { full: string; rel: string; size: 
         const full = join(dir, e.name);
         if (e.isDirectory()) return listFiles(full, root);
         if (!e.isFile()) return [];
-        return [{ full, rel: relative(root, full).split(sep).join('/'), size: statSync(full).size }];
+        return [
+          { full, rel: relative(root, full).split(sep).join('/'), size: statSync(full).size },
+        ];
       });
 
 // Zips a project folder for export, skipping run leftovers.
@@ -87,11 +94,16 @@ async function zipFolder(dir: string) {
   return out;
 }
 
+// Attachment and made-file names stay in history, so a file-only message is never empty and read_attachment can find it.
 const toChat = (m: ThreadMessage): ChatMessage => ({
   role: m.role,
-  content: m.files?.length
-    ? `${m.text}\n[Files made: ${m.files.map((f) => f.name).join(', ')}]`
-    : m.text,
+  content: [
+    m.text,
+    m.attachments?.length ? `[Files attached: ${m.attachments.map((a) => a.name).join(', ')}]` : '',
+    m.files?.length ? `[Files made: ${m.files.map((f) => f.name).join(', ')}]` : '',
+  ]
+    .filter(Boolean)
+    .join('\n'),
 });
 
 // The brain behind both shells: keys, threads, runs and the event stream.
@@ -109,8 +121,11 @@ export function createKairo(opts: {
   fetch?: typeof fetch;
   headlessBrowser?: boolean;
   background?: boolean;
+  version?: string; // shown in problem reports
 }) {
   const doFetch = opts.fetch ?? fetch;
+  const recent: ReportEvent[] = []; // last events for problem reports; in memory only
+  let lastError: string | undefined;
   const keystore = createKeystore(join(opts.dataDir, 'keys.enc'), opts.cipher);
   const threads = createThreadStore(join(opts.dataDir, 'threads'), opts.cipher);
   // The local Ollama model picked in Settings; empty means "first chat model installed". Not a secret.
@@ -121,12 +136,17 @@ export function createKairo(opts: {
   } catch {
     localModel = undefined; // never picked yet
   }
-  const router = createRouter({ getKey: keystore.getKey, fetch: doFetch, ollamaModel: () => localModel });
+  const router = createRouter({
+    getKey: keystore.getKey,
+    fetch: doFetch,
+    ollamaModel: () => localModel,
+  });
   const listeners = new Set<(e: KairoEvent) => boolean | void>();
   const runs = new Map<string, AbortController>();
   const busy = new Set<string>(); // threads with a run in progress
   const active = new Map<string, { threadId: string; steps: KairoEvent[] }>(); // for clients that reconnect mid-run
   const outRoot = resolve(opts.outRoot);
+  sweepStaging(outRoot);
   const preview = createPreviewServer(outRoot);
   const pendingEdits = new Map<string, PendingEdit>(); // in memory: a restart expires unapproved edits
   const decided = new Map<string, 'applied' | 'discarded'>(); // decisions made while their run was still going
@@ -158,7 +178,8 @@ export function createKairo(opts: {
       const known = threadId && (await threads.get(threadId)) ? threadId : undefined;
       return (await kairo.send(known, `Routine you set up: ${task}`)).threadId;
     },
-    notify: (title: string, body: string) => broadcast({ type: 'alert', runId: '', kind: 'routine', title, body }),
+    notify: (title: string, body: string) =>
+      broadcast({ type: 'alert', runId: '', kind: 'routine', title, body }),
   });
   const readApps = (): Application[] =>
     existsSync(appsFile) ? JSON.parse(readFileSync(appsFile, 'utf8')) : [];
@@ -179,7 +200,10 @@ export function createKairo(opts: {
     if (!thread) throw new Error('That chat is gone.');
     const out = chatFolder(thread);
     const rel = typeof path === 'string' && isAbsolute(path) ? relative(out, resolve(path)) : path;
-    return { store: chatVersions(join(opts.dataDir, 'versions', thread.id), out), rel: rel as string };
+    return {
+      store: chatVersions(join(opts.dataDir, 'versions', thread.id), out),
+      rel: rel as string,
+    };
   };
   // Records approve/discard on the saved edit card so reopening the chat shows what happened.
   const markEdit = async (id: string, status: 'applied' | 'discarded', threadId: string) => {
@@ -191,10 +215,15 @@ export function createKairo(opts: {
     await threads.save(thread);
   };
   // Only files Kairo made (inside the output folder) may be opened, previewed or exported.
+  // Zip files made for export, so each one can be removed once handed over.
+  const zipsMade = new Set<string>();
   const resolveFile = (path: unknown) => {
     if (typeof path !== 'string') throw new Error('Unknown file');
     const full = resolve(path);
     if (!full.startsWith(outRoot + sep) || !existsSync(full))
+      throw new Error('That file is not one Kairo made, or it was moved.');
+    // A symlink inside the folder must not lead out of it (run_code can create one).
+    if (!realpathSync(full).startsWith(realpathSync(outRoot) + sep))
       throw new Error('That file is not one Kairo made, or it was moved.');
     return full;
   };
@@ -253,6 +282,9 @@ export function createKairo(opts: {
 
   // True only if at least one listener returned exactly true (void, false or a throw = not delivered).
   const broadcast = (e: KairoEvent) => {
+    recent.push({ type: e.type, at: Date.now() });
+    if (recent.length > 50) recent.shift();
+    if (e.type === 'error') lastError = e.message;
     let received = false;
     for (const l of listeners) {
       try {
@@ -285,6 +317,28 @@ export function createKairo(opts: {
     listThreads: threads.list,
     getThread: (id: string) => threads.get(id),
 
+    // Thumbs on one assistant reply, identified by its timestamp. Saved with the thread, nothing is sent.
+    async setFeedback(threadId: unknown, at: unknown, rating: unknown, comment: unknown) {
+      if (typeof threadId !== 'string') throw new Error('That reply was not found.');
+      if (rating !== 'up' && rating !== 'down') throw new Error('Pick thumbs up or down.');
+      const note = typeof comment === 'string' ? comment.trim().slice(0, 200) : '';
+      const ok = await threads.setFeedback(
+        threadId,
+        Number(at),
+        note ? { rating, comment: note } : { rating },
+      );
+      if (!ok) throw new Error('That reply was not found.');
+    },
+
+    // The text a user can preview and copy. Redacted; nothing is sent anywhere.
+    problemReport: async () =>
+      buildReport({
+        version: opts.version ?? 'dev',
+        platform: process.platform,
+        events: recent,
+        lastError,
+      }),
+
     // A listener returns true once it has really delivered the event (reminders and alerts depend on it).
     onEvent(listener: (e: KairoEvent) => boolean | void) {
       listeners.add(listener);
@@ -305,7 +359,8 @@ export function createKairo(opts: {
 
     async send(threadId: unknown, text: unknown, secondOpinion?: unknown, attachmentIds?: unknown) {
       const ids = Array.isArray(attachmentIds) ? attachmentIds : [];
-      if (typeof text !== 'string' || (!text.trim() && !ids.length)) throw new Error('Type a message first.');
+      if (typeof text !== 'string' || (!text.trim() && !ids.length))
+        throw new Error('Type a message first.');
       if (ids.length > MAX_ATTACHMENTS)
         throw new Error(`You can attach up to ${MAX_ATTACHMENTS} files to one message.`);
       if (text.length > MAX_MESSAGE_CHARS)
@@ -314,9 +369,10 @@ export function createKairo(opts: {
         typeof threadId === 'string' ? await threads.get(threadId) : threads.create(text);
       if (!thread) throw new Error('That chat no longer exists.');
       // Check and reserve with no await in between, so two quick sends can't both pass.
-      if (busy.has(thread.id)) throw new Error('Still working in this chat. Wait or press Stop.');
+      if (busy.has(thread.id))
+        throw new Deferred('Still working in this chat. Wait or press Stop.');
       if (runs.size >= MAX_PARALLEL_RUNS)
-        throw new Error('Kairo is already on 3 tasks. Stop one or wait a moment.');
+        throw new Deferred('Kairo is already on 3 tasks. Stop one or wait a moment.');
       const runId = randomUUID();
       const controller = new AbortController();
       runs.set(runId, controller);
@@ -347,14 +403,23 @@ export function createKairo(opts: {
           return false; // an unreadable folder must not block the send
         }
       })();
-      let files: (Attachment & { path: string })[];
+      let files: (Attachment & { path: string })[] = [];
       try {
+        checkStaged(outRoot, ids.map(String));
         files = ids.map((id) => takeStaged(outRoot, String(id), chatOut));
         const attachments = files.map((f) => ({ name: f.name, size: f.size, kind: f.kind }));
-        thread.messages.push({ role: 'user', text, at: Date.now(), ...(files.length ? { attachments } : {}) });
+        thread.messages.push({
+          role: 'user',
+          text,
+          at: Date.now(),
+          ...(files.length ? { attachments } : {}),
+        });
         thread.updatedAt = Date.now();
         await threads.save(thread);
+        for (const id of ids) releaseStaged(outRoot, String(id));
       } catch (e) {
+        // The message was not saved: drop the copies so a retry with the same chips does not duplicate them.
+        for (const f of files) rmSync(f.path, { force: true });
         runs.delete(runId);
         busy.delete(thread.id);
         throw e;
@@ -375,7 +440,9 @@ export function createKairo(opts: {
           // Attached files go to the model as untrusted text, after the user's own words.
           const attached = await Promise.all(files.map((f) => describeAttachment(f.path, f)));
           const agentRequest = files.length
-            ? [text.trim() || 'The user attached these files without a message.', ...attached].join('\n\n')
+            ? [text.trim() || 'The user attached these files without a message.', ...attached].join(
+                '\n\n',
+              )
             : text;
           const result = await runAgent({
             request: agentRequest,
@@ -440,7 +507,8 @@ export function createKairo(opts: {
 
     // A dropped or pasted file, held until its message is sent. The UI sends base64 data.
     async addAttachment(name: unknown, data: unknown) {
-      if (typeof name !== 'string' || typeof data !== 'string') throw new Error('Could not read that file.');
+      if (typeof name !== 'string' || typeof data !== 'string')
+        throw new Error('Could not read that file.');
       return stageFile(outRoot, name, Buffer.from(data, 'base64'));
     },
 
@@ -471,7 +539,14 @@ export function createKairo(opts: {
     // A single file to hand over on export: the file itself, or a .zip of a project folder.
     async exportPath(path: unknown) {
       const full = resolveFile(path);
-      return statSync(full).isDirectory() ? zipFolder(full) : full;
+      if (!statSync(full).isDirectory()) return full;
+      const zip = await zipFolder(full);
+      zipsMade.add(zip);
+      return zip;
+    },
+    // Call after the export is handed over (saved or streamed): removes a zip made by exportPath.
+    async releaseExport(path: string) {
+      if (zipsMade.delete(path)) rmSync(dirname(path), { recursive: true, force: true });
     },
 
     // Settings → Your data: what Kairo holds on this device.
@@ -502,7 +577,10 @@ export function createKairo(opts: {
       const { threads: chats, unreadable } = await threads.loadAll();
       for (const t of chats) zip.file(`chats/${t.id}.json`, JSON.stringify(t, null, 2));
       if (unreadable.length)
-        zip.file('chats/unreadable.txt', `These chats could not be read, so they are not in this export:\n${unreadable.join('\n')}\n`);
+        zip.file(
+          'chats/unreadable.txt',
+          `These chats could not be read, so they are not in this export:\n${unreadable.join('\n')}\n`,
+        );
       for (const f of listFiles(outRoot)) zip.file(`files/${f.rel}`, readFileSync(f.full));
       zip.file('profile.json', JSON.stringify(await profile.get(), null, 2));
       zip.file('skills.json', JSON.stringify(await skills.list(), null, 2));
@@ -515,6 +593,7 @@ export function createKairo(opts: {
     async deleteEverything(alsoKeys = false) {
       if (runs.size) throw new Error('Stop the tasks that are running first, then delete.');
       threads.removeAll();
+      rmSync(join(opts.dataDir, 'versions'), { recursive: true, force: true }); // plaintext copies of saved versions
       for (const e of existsSync(outRoot) ? readdirSync(outRoot) : [])
         rmSync(join(outRoot, e), { recursive: true, force: true });
       await profile.set({});

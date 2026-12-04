@@ -5,6 +5,7 @@ export * from './events.js';
 export * from './router.js';
 export * from './agent.js';
 export * from './store.js';
+export * from './feedback.js';
 export * from './attachments.js';
 export * from './service.js';
 export * from './versions.js';
@@ -25,5 +26,12 @@ export { startPortal } from './forms/portal.js';
 export { transcribe, TRANSCRIBE_URL } from './voice.js';
 export { createRadar, type Reminder, type Watch, type RadarAlert } from './radar.js';
 export { createSkills, type Skill } from './skills.js';
-export { createRoutines, parseRoutine, nextRun, type Routine, type Schedule } from './routines.js';
+export {
+  createRoutines,
+  parseRoutine,
+  nextRun,
+  Deferred,
+  type Routine,
+  type Schedule,
+} from './routines.js';
 export { createIntegrations, GOOGLE_SCOPES, type IntegrationStatus } from './integrations.js';

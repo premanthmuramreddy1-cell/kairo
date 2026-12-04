@@ -1,5 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { inWorkspace } from './tools/code.js';
 import type { ToolContext } from './tools/types.js';
@@ -27,7 +36,7 @@ export function chatVersions(dir: string, outDir: string) {
     existsSync(indexFile) ? JSON.parse(readFileSync(indexFile, 'utf8')) : {};
   const writeIndex = (index: Index) => {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(indexFile, JSON.stringify(index));
+    writeFileSync(indexFile, JSON.stringify(index), { mode: 0o600 });
   };
   const blob = (id: string) => join(dir, id);
   const keyOf = (full: string) => relative(root, resolve(full));
@@ -49,7 +58,9 @@ export function chatVersions(dir: string, outDir: string) {
     for (const key of Object.keys(index))
       while (index[key].length > MAX_VERSIONS_PER_FILE) drop(key, 0);
     const total = () =>
-      Object.values(index).flat().reduce((n, v) => n + (v.skipped ? 0 : v.bytes), 0);
+      Object.values(index)
+        .flat()
+        .reduce((n, v) => n + (v.skipped ? 0 : v.bytes), 0);
     while (total() > MAX_VERSION_BYTES) {
       const oldest = Object.entries(index)
         .flatMap(([key, list]) => list.map((v, i) => ({ key, i, at: v.at })))
@@ -69,8 +80,17 @@ export function chatVersions(dir: string, outDir: string) {
     const id = randomUUID();
     const bytes = created ? 0 : statSync(full).size;
     const skipped = bytes > MAX_VERSION_BYTES;
-    if (!created && !skipped) copyFileSync(full, blob(id));
-    (index[key] ??= []).push({ id, at: Date.now(), bytes, created, ...(skipped ? { skipped } : {}) });
+    if (!created && !skipped) {
+      copyFileSync(full, blob(id));
+      chmodSync(blob(id), 0o600);
+    }
+    (index[key] ??= []).push({
+      id,
+      at: Date.now(),
+      bytes,
+      created,
+      ...(skipped ? { skipped } : {}),
+    });
     evict(index);
     writeIndex(index);
   };
@@ -84,10 +104,15 @@ export function chatVersions(dir: string, outDir: string) {
   // Restores one version. The current file is saved first, so the restore can itself be undone.
   const restore = (path: string, versionId: string) => {
     const found = under(readIndex(), keyOfPath(path)).find(([, v]) => v.id === versionId);
-    if (!found) throw new Error('That version is gone (it was older than the last 20 saves or the space limit).');
+    if (!found)
+      throw new Error(
+        'That version is gone (it was older than the last 20 saves or the space limit).',
+      );
     const [key, target] = found;
     if (target.skipped)
-      throw new Error('That version was not kept because the file was over 50 MB when it changed, so it cannot be restored.');
+      throw new Error(
+        'That version was not kept because the file was over 50 MB when it changed, so it cannot be restored.',
+      );
     const full = resolve(root, key);
     const bytes = target.created ? undefined : readFileSync(blob(target.id));
     if (existsSync(full)) before(full);

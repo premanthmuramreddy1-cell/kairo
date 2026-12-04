@@ -40,6 +40,8 @@ const httpApi: KairoAPI = {
   setKey: (provider, key) => call('/api/keys', { provider, key }),
   listThreads: () => call('/api/threads'),
   getThread: (id) => call(`/api/threads/${encodeURIComponent(id)}`),
+  setFeedback: (threadId, at, rating, comment) => call(`/api/threads/${encodeURIComponent(threadId)}/feedback`, { at, rating, comment }).then(() => undefined),
+  problemReport: () => call<{ text: string }>('/api/report').then((r) => r.text),
   send: (threadId, text, secondOpinion, attachments) => call('/api/send', { threadId, text, secondOpinion, attachments }),
   addAttachment: (name, base64) => call('/api/attach', { name, data: base64 }),
   stop: (runId) => call('/api/stop', { runId }),

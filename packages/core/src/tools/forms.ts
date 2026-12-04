@@ -198,12 +198,12 @@ async function describe(ctx: ToolContext, page: Page) {
       'This looks like a graded quiz or test. Fill only personal details (name, roll number, email) and tell the user you will not answer the graded questions.',
     );
   return [
-    `Page ${h.state.pages}: ${read.title}`,
+    `Page ${h.state.pages}`,
     ...warn,
-    // Heal notes quote labels written by the site, so they sit inside the untrusted boundary too.
+    // The title and heal notes quote text written by the site, so they sit inside the untrusted boundary too.
     untrusted(
       read.url,
-      `${notes.map((n) => n + '\n').join('')}Fields:\n${lines.join('\n') || '(none)'}\nButtons:\n${buttons.join('\n') || '(none)'}\nPage text:\n${redact(read.text)}`,
+      `Title: ${read.title}\n${notes.map((n) => n + '\n').join('')}Fields:\n${lines.join('\n') || '(none)'}\nButtons:\n${buttons.join('\n') || '(none)'}\nPage text:\n${redact(read.text)}`,
     ),
   ].join('\n');
 }

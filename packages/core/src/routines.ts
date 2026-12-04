@@ -28,8 +28,23 @@ const MAX_FAILURES = 3;
 const MAX_TASK_CHARS = 300;
 const TICK_MS = 60_000;
 const DAYS: Record<string, number> = {
-  sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tues: 2, tuesday: 2, wed: 3, wednesday: 3,
-  thu: 4, thur: 4, thurs: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6,
+  sun: 0,
+  sunday: 0,
+  mon: 1,
+  monday: 1,
+  tue: 2,
+  tues: 2,
+  tuesday: 2,
+  wed: 3,
+  wednesday: 3,
+  thu: 4,
+  thur: 4,
+  thurs: 4,
+  thursday: 4,
+  fri: 5,
+  friday: 5,
+  sat: 6,
+  saturday: 6,
 };
 const ALL = [0, 1, 2, 3, 4, 5, 6];
 const WEEKDAYS = [1, 2, 3, 4, 5];
@@ -61,7 +76,9 @@ export function parseRoutine(input: string): Schedule | null {
     return hours >= 1 && hours <= 168 ? { kind: 'interval', hours } : null;
   }
   const monthly =
-    /^(?:on the|every month on the) (\d{1,2})(?:st|nd|rd|th)?(?: of every month| of each month| of the month)?(?: at)? (.+)$/.exec(s);
+    /^(?:on the|every month on the) (\d{1,2})(?:st|nd|rd|th)?(?: of every month| of each month| of the month)?(?: at)? (.+)$/.exec(
+      s,
+    );
   if (monthly) {
     const day = Number(monthly[1]);
     const time = parseTime(monthly[2]);
@@ -87,18 +104,33 @@ export function nextRun(s: Schedule, after: Date): Date {
   if (s.kind === 'interval') return new Date(after.getTime() + s.hours * 3_600_000);
   if (s.kind === 'days') {
     for (let i = 0; i < 8; i++) {
-      const c = new Date(after.getFullYear(), after.getMonth(), after.getDate() + i, s.hour, s.minute);
+      const c = new Date(
+        after.getFullYear(),
+        after.getMonth(),
+        after.getDate() + i,
+        s.hour,
+        s.minute,
+      );
       if (c > after && s.days.includes(c.getDay())) return c;
     }
   } else {
     for (let i = 0; i < 3; i++) {
       const last = new Date(after.getFullYear(), after.getMonth() + i + 1, 0).getDate();
-      const c = new Date(after.getFullYear(), after.getMonth() + i, Math.min(s.day, last), s.hour, s.minute);
+      const c = new Date(
+        after.getFullYear(),
+        after.getMonth() + i,
+        Math.min(s.day, last),
+        s.hour,
+        s.minute,
+      );
       if (c > after) return c;
     }
   }
   throw new Error('No next run found for that schedule.');
 }
+
+// The run did not start because the chat is busy or the parallel-run limit is reached: retry next tick, no failure counted.
+export class Deferred extends Error {}
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 
@@ -112,10 +144,18 @@ export function createRoutines(opts: {
 }) {
   const now = opts.now ?? Date.now;
   let cache: Promise<Routine[]> | undefined;
-  const load = () =>
-    (cache ??= existsSync(opts.file)
-      ? opts.cipher.decrypt(readFileSync(opts.file)).then((t) => JSON.parse(t) as Routine[])
-      : Promise.resolve([]));
+  // A failed read is not cached, so a later call can succeed once the cause clears.
+  const load = () => {
+    cache ??= (
+      existsSync(opts.file)
+        ? opts.cipher.decrypt(readFileSync(opts.file)).then((t) => JSON.parse(t) as Routine[])
+        : Promise.resolve([])
+    ).catch((e) => {
+      cache = undefined;
+      throw e;
+    });
+    return cache;
+  };
   // Every write goes through one queue and works on the current list, so a run that finishes
   // late never overwrites a routine added meanwhile. A failed write does not block later ones.
   let queue: Promise<unknown> = Promise.resolve();
@@ -140,15 +180,17 @@ export function createRoutines(opts: {
     for (const r of (await load()).filter((x) => !x.paused && x.nextAt <= t)) {
       let threadId: string | undefined;
       let error: string | undefined;
+      let deferred = false;
       try {
         threadId = await opts.run(r.task, r.threadId);
       } catch (e) {
-        error = e instanceof Error ? e.message : String(e);
+        if (e instanceof Deferred) deferred = true;
+        else error = e instanceof Error ? e.message : String(e);
       }
       let notice: [string, string] | undefined;
       await mutate((d) => {
         const cur = d.find((x) => x.id === r.id);
-        if (!cur) return;
+        if (!cur || deferred) return; // nextAt stays due, so the next tick tries again
         if (error === undefined) {
           cur.threadId = threadId;
           cur.lastRunAt = t;
@@ -164,7 +206,10 @@ export function createRoutines(opts: {
         if (cur.failures >= MAX_FAILURES) {
           cur.paused = true;
           cur.failures = 0;
-          notice = ['Routine paused', `${cur.task}: ${error}. Resume it in Settings after fixing the problem.`];
+          notice = [
+            'Routine paused',
+            `${cur.task}: ${error}. Resume it in Settings after fixing the problem.`,
+          ];
         }
       });
       if (notice) opts.notify?.(...notice);
@@ -199,7 +244,9 @@ export function createRoutines(opts: {
         );
       return mutate((d) => {
         if (d.length >= MAX_ROUTINES)
-          throw new Error(`Kairo keeps at most ${MAX_ROUTINES} routines. Pause some in Settings first.`);
+          throw new Error(
+            `Kairo keeps at most ${MAX_ROUTINES} routines. Pause some in Settings first.`,
+          );
         const t = now();
         const r: Routine = {
           id: randomUUID(),

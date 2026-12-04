@@ -8,7 +8,8 @@ type Chip = { id: string; name: string; size: number };
 const toBase64 = async (file: File) => {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 };
 
@@ -38,13 +39,18 @@ export function Composer({
   const [chips, setChips] = useState<Chip[]>([]); // files staged for the next message
   const [dragging, setDragging] = useState(false);
   const [notice, setNotice] = useState('');
+  // Chips plus uploads in flight. A ref, so two drops in a row cannot both see the same free room.
+  const held = useRef(0);
   const addFiles = async (list: FileList | File[]) => {
     const files = Array.from(list);
-    const room = MAX_FILES - chips.length;
+    const room = MAX_FILES - held.current;
     if (files.length > room) setNotice(`You can attach up to ${MAX_FILES} files to one message.`);
-    for (const file of files.slice(0, Math.max(room, 0))) {
+    const picked = files.slice(0, Math.max(room, 0));
+    held.current += picked.length;
+    for (const file of picked) {
       if (file.size > MAX_BYTES) {
         setNotice(`${file.name} is over 20 MB. Attach a smaller file.`);
+        held.current--;
         continue;
       }
       try {
@@ -53,6 +59,7 @@ export function Composer({
         setNotice('');
       } catch (e) {
         setNotice((e as Error).message);
+        held.current--;
       }
     }
   };
@@ -89,9 +96,7 @@ export function Composer({
       removeEventListener('dragover', over);
       removeEventListener('drop', drop);
     };
-    // addFiles reads the chip count; re-register when it changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chips.length]);
+  }, []);
   useEffect(() => {
     box.current?.focus();
   }, [focusKey]);
@@ -145,9 +150,11 @@ export function Composer({
 
   const send = async () => {
     if ((!text.trim() && !chips.length) || running) return;
-    if (await onSend(text, chips.map((c) => c.id))) {
+    const sent = chips.map((c) => c.id);
+    if (await onSend(text, sent)) {
       setText('');
-      setChips([]);
+      held.current -= sent.length;
+      setChips((all) => all.filter((x) => !sent.includes(x.id)));
     }
   };
   const busy = voice.listening || voice.transcribing;
@@ -171,7 +178,10 @@ export function Composer({
               <button
                 className="chip-x"
                 aria-label={`Remove ${c.name}`}
-                onClick={() => setChips((all) => all.filter((x) => x.id !== c.id))}
+                onClick={() => {
+                  held.current--;
+                  setChips((all) => all.filter((x) => x.id !== c.id));
+                }}
               >
                 ×
               </button>
@@ -258,7 +268,12 @@ export function Composer({
           ■
         </button>
       ) : (
-        <button className="send" onClick={send} disabled={(!text.trim() && !chips.length) || busy} aria-label="Send">
+        <button
+          className="send"
+          onClick={send}
+          disabled={(!text.trim() && !chips.length) || busy}
+          aria-label="Send"
+        >
           ↑
         </button>
       )}

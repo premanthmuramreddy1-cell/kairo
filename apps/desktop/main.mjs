@@ -23,6 +23,7 @@ async function setupKairo(win) {
   if (!(await safeStorage.isAsyncEncryptionAvailable()))
     throw new Error('OS encryption is not available');
   const kairo = createKairo({
+    version: app.getVersion(),
     dataDir: app.getPath('userData'),
     outRoot: join(app.getPath('documents'), APP_NAME),
     cipher: {
@@ -36,7 +37,13 @@ async function setupKairo(win) {
   handle('setKey', (provider, key) => kairo.setKey(provider, key));
   handle('listThreads', () => kairo.listThreads());
   handle('getThread', (id) => kairo.getThread(id));
-  handle('send', (threadId, text, secondOpinion, attachments) => kairo.send(threadId, text, secondOpinion, attachments));
+  handle('setFeedback', (threadId, at, rating, comment) =>
+    kairo.setFeedback(threadId, at, rating, comment),
+  );
+  handle('problemReport', () => kairo.problemReport());
+  handle('send', (threadId, text, secondOpinion, attachments) =>
+    kairo.send(threadId, text, secondOpinion, attachments),
+  );
   handle('addAttachment', (name, base64) => kairo.addAttachment(name, base64));
   handle('stop', (runId) => kairo.stop(runId));
   handle('openFile', async (path) => {
@@ -47,17 +54,24 @@ async function setupKairo(win) {
   // The save dialog is the user's approval for copying a file out of Kairo's folder.
   handle('exportFile', async (path) => {
     const from = await kairo.exportPath(path); // project folders arrive as a .zip
-    const { canceled, filePath } = await dialog.showSaveDialog(win, {
-      defaultPath: join(app.getPath('downloads'), basename(from)),
-    });
-    if (!canceled && filePath) copyFileSync(from, filePath);
+    try {
+      const { canceled, filePath } = await dialog.showSaveDialog(win, {
+        defaultPath: join(app.getPath('downloads'), basename(from)),
+      });
+      if (!canceled && filePath) copyFileSync(from, filePath);
+    } finally {
+      await kairo.releaseExport(from); // the temporary zip is not kept
+    }
   });
   handle('previewUrl', (path) => kairo.previewUrl(path));
   handle('dataSummary', () => kairo.dataSummary());
   handle('exportData', async () => {
     const bytes = await kairo.exportEverything();
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
-      defaultPath: join(app.getPath('downloads'), `Kairo export ${new Date().toISOString().slice(0, 10)}.zip`),
+      defaultPath: join(
+        app.getPath('downloads'),
+        `Kairo export ${new Date().toISOString().slice(0, 10)}.zip`,
+      ),
     });
     if (canceled || !filePath) return false;
     writeFileSync(filePath, bytes);
@@ -67,7 +81,9 @@ async function setupKairo(win) {
   handle('applyEdit', (id) => kairo.applyEdit(id));
   handle('discardEdit', (id) => kairo.discardEdit(id));
   handle('listVersions', (threadId, path) => kairo.listVersions(threadId, path));
-  handle('restoreVersion', (threadId, path, versionId) => kairo.restoreVersion(threadId, path, versionId));
+  handle('restoreVersion', (threadId, path, versionId) =>
+    kairo.restoreVersion(threadId, path, versionId),
+  );
   // A final form submit needs the hold-to-confirm in the UI and then Touch ID where the Mac has it.
   handle('answerWait', async (id, answer) => {
     const kind = kairo.waitKind(id);
@@ -88,6 +104,13 @@ async function setupKairo(win) {
       }
     }
     return kairo.answerWait(id, answer);
+  });
+  // The privacy lock: Touch ID where the Mac has it. 'unavailable' tells the UI to use hold-to-unlock.
+  handle('unlock', async () => {
+    if (process.platform !== 'darwin' || !systemPreferences.canPromptTouchID())
+      return 'unavailable';
+    await systemPreferences.promptTouchID('unlock Kairo'); // throws if not confirmed
+    return 'unlocked';
   });
   handle('getProfile', () => kairo.getProfile());
   handle('setProfile', (profile) => kairo.setProfile(profile));

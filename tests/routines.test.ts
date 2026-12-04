@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { createRoutines, nextRun, parseRoutine, TOOLS, type Schedule } from '@kairo/core';
+import { describe, expect, it, vi } from 'vitest';
+import { createRoutines, Deferred, nextRun, parseRoutine, TOOLS, type Schedule } from '@kairo/core';
 import { tempDir, testCipher, toolCtx } from './helpers';
 
 // Local-time helper so the expectations do not depend on the machine's time zone.
@@ -41,7 +41,7 @@ describe('Autopilot Routines: parseRoutine', () => {
 });
 
 describe('Autopilot Routines: nextRun', () => {
-  it('moves a Monday routine to next week once this week\'s slot has passed', () => {
+  it("moves a Monday routine to next week once this week's slot has passed", () => {
     const s = parseRoutine('every Monday 8am')!;
     // 2026-12-07 is a Monday.
     expect(nextRun(s, at(2026, 12, 7, 7, 59))).toEqual(at(2026, 12, 7, 8, 0));
@@ -170,9 +170,16 @@ describe('Autopilot Routines: chat tools', () => {
   const tool = (name: string) => TOOLS.find((t) => t.name === name)!;
 
   it('adds, lists and pauses routines through the agent tools, never deleting them', async () => {
-    const routines = createRoutines({ file: join(tempDir(), 'routines.enc'), cipher: testCipher(), run: async () => 'c' });
+    const routines = createRoutines({
+      file: join(tempDir(), 'routines.enc'),
+      cipher: testCipher(),
+      run: async () => 'c',
+    });
     const { ctx } = toolCtx({ routines, confirm: async () => 'approved' });
-    const added =await tool('routine_add').run({ task: 'Check JEE notices', when: 'every weekday 9am' }, ctx);
+    const added = await tool('routine_add').run(
+      { task: 'Check JEE notices', when: 'every weekday 9am' },
+      ctx,
+    );
     expect(added.content).toContain('Routine set');
     const listed = await tool('routine_list').run({}, ctx);
     expect(listed.content).toContain('Check JEE notices');
@@ -184,14 +191,25 @@ describe('Autopilot Routines: chat tools', () => {
   });
 
   it('refuses a routine time it cannot read instead of guessing', async () => {
-    const routines = createRoutines({ file: join(tempDir(), 'routines.enc'), cipher: testCipher(), run: async () => 'c' });
+    const routines = createRoutines({
+      file: join(tempDir(), 'routines.enc'),
+      cipher: testCipher(),
+      run: async () => 'c',
+    });
     await expect(
-      tool('routine_add').run({ task: 'Anything', when: 'sometime soon' }, toolCtx({ routines, confirm: async () => 'approved' }).ctx),
+      tool('routine_add').run(
+        { task: 'Anything', when: 'sometime soon' },
+        toolCtx({ routines, confirm: async () => 'approved' }).ctx,
+      ),
     ).rejects.toThrow(/did not understand/);
   });
 
   it('asks the user before setting up a routine and stores nothing when declined', async () => {
-    const routines = createRoutines({ file: join(tempDir(), 'routines.enc'), cipher: testCipher(), run: async () => 'c' });
+    const routines = createRoutines({
+      file: join(tempDir(), 'routines.enc'),
+      cipher: testCipher(),
+      run: async () => 'c',
+    });
     const asked: string[] = [];
     const { ctx } = toolCtx({
       routines,
@@ -200,7 +218,10 @@ describe('Autopilot Routines: chat tools', () => {
         return 'declined';
       },
     });
-    const out = await tool('routine_add').run({ task: 'Forward my mail', when: 'every day at 9am' }, ctx);
+    const out = await tool('routine_add').run(
+      { task: 'Forward my mail', when: 'every day at 9am' },
+      ctx,
+    );
     expect(out.content).toContain('did not approve');
     expect(asked[0]).toContain('every day at 9am');
     expect(await routines.list()).toEqual([]);
@@ -209,8 +230,18 @@ describe('Autopilot Routines: chat tools', () => {
 
 describe('Autopilot Routines: hardening', () => {
   it('reads "a.m." and "p.m." written with full stops', () => {
-    expect(parseRoutine('every day at 9 a.m.')).toEqual({ kind: 'days', days: [0, 1, 2, 3, 4, 5, 6], hour: 9, minute: 0 });
-    expect(parseRoutine('every weekday at 7:30 p.m.')).toEqual({ kind: 'days', days: [1, 2, 3, 4, 5], hour: 19, minute: 30 });
+    expect(parseRoutine('every day at 9 a.m.')).toEqual({
+      kind: 'days',
+      days: [0, 1, 2, 3, 4, 5, 6],
+      hour: 9,
+      minute: 0,
+    });
+    expect(parseRoutine('every weekday at 7:30 p.m.')).toEqual({
+      kind: 'days',
+      days: [1, 2, 3, 4, 5],
+      hour: 19,
+      minute: 30,
+    });
   });
 
   it('keeps a routine added while a run is in flight', async () => {
@@ -219,7 +250,12 @@ describe('Autopilot Routines: hardening', () => {
     let clock = at(2026, 12, 4, 7, 0).getTime();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
-    const routines = createRoutines({ file, cipher, now: () => clock, run: async () => (await gate, 'chat-3') });
+    const routines = createRoutines({
+      file,
+      cipher,
+      now: () => clock,
+      run: async () => (await gate, 'chat-3'),
+    });
     await routines.add('Old task', 'every day at 8am');
     clock = at(2026, 12, 4, 8, 0).getTime();
     const running = routines.tick();
@@ -243,9 +279,69 @@ describe('Autopilot Routines: hardening', () => {
       },
       decrypt: cipher.decrypt.bind(cipher),
     } as typeof cipher;
-    const routines = createRoutines({ file: join(tempDir(), 'routines.enc'), cipher: flaky, run: async () => 'c' });
+    const routines = createRoutines({
+      file: join(tempDir(), 'routines.enc'),
+      cipher: flaky,
+      run: async () => 'c',
+    });
     await expect(routines.add('First', 'every day at 8am')).rejects.toThrow('EACCES');
-    await expect(routines.add('Second', 'every day at 8am')).resolves.toMatchObject({ task: 'Second' });
+    await expect(routines.add('Second', 'every day at 8am')).resolves.toMatchObject({
+      task: 'Second',
+    });
+  });
+
+  it('a busy chat retries on the next tick and never pauses the routine', async () => {
+    const file = join(tempDir(), 'routines.enc');
+    const cipher = testCipher();
+    let clock = at(2026, 12, 4, 7, 0).getTime();
+    let busy = true;
+    const notify = vi.fn();
+    const routines = createRoutines({
+      file,
+      cipher,
+      now: () => clock,
+      notify,
+      run: async () => {
+        if (busy) throw new Deferred('Still working in this chat.');
+        return 'chat-9';
+      },
+    });
+    await routines.add('Check mail', 'every day at 8am');
+    clock = at(2026, 12, 4, 8, 0).getTime();
+    for (let i = 0; i < 5; i++) {
+      await routines.tick();
+      clock += 60_000;
+    }
+    const [r] = await routines.list();
+    expect(r.paused).toBeFalsy();
+    expect(r.failures ?? 0).toBe(0);
+    expect(notify).not.toHaveBeenCalled();
+    busy = false;
+    await routines.tick();
+    expect((await routines.list())[0].threadId).toBe('chat-9');
+  });
+
+  it('a failed read is not cached, so a later call can succeed', async () => {
+    const file = join(tempDir(), 'routines.enc');
+    const good = testCipher();
+    await createRoutines({ file, cipher: good, run: async () => 'c' }).add(
+      'Seed',
+      'every day at 8am',
+    );
+    let failRead = true;
+    const flaky = {
+      encrypt: good.encrypt.bind(good),
+      decrypt: async (b: Buffer) => {
+        if (failRead) {
+          failRead = false;
+          throw new Error('keystore locked');
+        }
+        return good.decrypt(b);
+      },
+    } as typeof good;
+    const later = createRoutines({ file, cipher: flaky, run: async () => 'c' });
+    await expect(later.list()).rejects.toThrow('keystore locked');
+    expect((await later.list()).map((r) => r.task)).toEqual(['Seed']);
   });
 
   it('a corrupt routines file does not raise an unhandled rejection from the timer', async () => {
@@ -281,7 +377,10 @@ describe('Autopilot Routines: hardening', () => {
     clock = at(2026, 12, 4, 8, 0).getTime();
     await routines.tick();
     await routines.tick();
-    expect((await routines.list())[0]).toMatchObject({ paused: false, lastError: 'No API key set.' });
+    expect((await routines.list())[0]).toMatchObject({
+      paused: false,
+      lastError: 'No API key set.',
+    });
     await routines.tick();
     const [r] = await routines.list();
     expect(r.paused).toBe(true);
