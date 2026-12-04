@@ -38,7 +38,7 @@ export const ROUTES: Record<Tier, Route[]> = {
   ],
 };
 
-export const AGENT_LIMITS = { maxSteps: 32, historyMessages: 16, toolResultChars: 12_000 };
+export const AGENT_LIMITS = { maxSteps: 24, historyMessages: 16, toolResultChars: 12_000 };
 export const COOLDOWN_MS = 60_000;
 // A model that takes longer than this counts as failed; hard tasks write whole files, so they get longer.
 export const REQUEST_TIMEOUT_MS: Record<Tier, number> = { fast: 20_000, smart: 60_000 };

@@ -139,7 +139,7 @@ describe('agent loop', () => {
     });
   });
 
-  it('clips huge tool results and stops after 32 steps', async () => {
+  it('clips huge tool results and stops after 24 steps', async () => {
     const loop = Array.from({ length: 40 }, () => ({
       role: 'assistant' as const,
       content: null,
@@ -154,8 +154,8 @@ describe('agent loop', () => {
       ctx: { outDir: tempDir(), fetch },
       emit: () => {},
     });
-    expect(router.calls).toHaveLength(32);
-    expect(r.text).toContain('stopped after 32 steps');
+    expect(router.calls).toHaveLength(24);
+    expect(r.text).toContain('Stopped after 24 steps');
   });
 
   it('keeps only the last 16 history messages', async () => {

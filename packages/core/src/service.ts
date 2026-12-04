@@ -328,6 +328,7 @@ export function createKairo(opts: {
             usedTools,
             hasProject,
             skills: await skills.list().catch(() => []),
+            profileFields: Object.keys(await profile.get().catch(() => ({}))),
           });
           for (const f of result.files)
             if (f.editId && decided.has(f.editId)) f.status = decided.get(f.editId);
