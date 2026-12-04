@@ -7,6 +7,7 @@ import {
   writeProjectTool,
 } from './code.js';
 import { calculateTool } from './calc.js';
+import { chartTool } from './chart.js';
 import { documentTool } from './document.js';
 import { FORM_TOOLS } from './forms.js';
 import { pdfTool } from './pdf.js';
@@ -33,6 +34,7 @@ export const TOOLS: Tool[] = [
   documentTool,
   pdfTool,
   spreadsheetTool,
+  chartTool,
   writeProjectTool,
   runCodeTool,
   readCodeTool,

@@ -64,7 +64,7 @@ export async function reviewAnswer(
 
 // Tool groups: each request sends core plus only the groups it can use. Every request is billed
 // against a free quota and the tool specs are resent each time, so unused groups cost real tokens.
-type Group = 'core' | 'code' | 'forms' | 'google' | 'github';
+type Group = 'core' | 'code' | 'forms' | 'google' | 'github' | 'chart';
 const CORE = new Set([
   'plan',
   'plan_update',
@@ -86,6 +86,7 @@ const CORE = new Set([
 const CODE = new Set(['write_project', 'run_code', 'read_code', 'edit_code']);
 const GOOGLE = new Set(['email_draft', 'calendar_add', 'drive_upload']);
 const GITHUB = new Set(['github_push']);
+const CHART = new Set(['make_chart']);
 // Nouns that mean "build something" (generic verbs like make/create do not count, so "make a deck" stays a document).
 const BUILD_NOUN =
   /\b(code|coding|app|apps|website|webpage|web page|page|site|game|dashboard|landing|portfolio|extension|bot|api|script|program|tool|calculator|tracker|quiz|widget|html|css|javascript|js|typescript|python|react|bugs?|errors?|traceback|exception|crash|function|cli|project|build|compile|implement|prototype|mvp|debug|fix|run|tests?)\b/i;
@@ -105,6 +106,7 @@ const GROUP_WORDS: Record<Exclude<Group, 'core' | 'code'>, RegExp[]> = {
     /\b(email|e-?mail|mail|gmail|calendar|drive|upload|events?|meetings?|remind|reminder|invite|schedule)\b/i,
   ],
   github: [/\b(github|repo|repos|repository|push|commit|git)\b/i],
+  chart: [/\b(chart|charts|graph|graphs|plot|plots|pie|histogram|bar chart|line graph)\b/i],
 };
 
 // Code is the default: it is left out only for a plain question or a document-only request.
@@ -120,6 +122,7 @@ export function groupOf(name: string): Group | undefined {
   if (name.startsWith('browser_')) return 'forms';
   if (GOOGLE.has(name)) return 'google';
   if (GITHUB.has(name)) return 'github';
+  if (CHART.has(name)) return 'chart';
   return undefined; // unknown groups are always sent
 }
 

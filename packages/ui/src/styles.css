@@ -155,6 +155,9 @@ a { color: var(--accent); }
 .badge-docx { background: #2b579a; }
 .badge-pdf { background: #b30b00; }
 .badge-xlsx { background: #217346; }
+.badge-svg { background: var(--accent); }
+.file-card:has(.chart-preview) { flex-wrap: wrap; }
+.chart-preview { flex-basis: 100%; width: 100%; height: auto; border-radius: var(--r-control); background: #fff; }
 .file-meta { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .file-meta strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .file-meta .muted { font-size: var(--t-sm); }

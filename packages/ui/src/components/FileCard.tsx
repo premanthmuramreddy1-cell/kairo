@@ -8,6 +8,7 @@ const BADGE: Record<File['kind'], string> = {
   docx: 'DOC',
   pdf: 'PDF',
   xlsx: 'XLS',
+  svg: 'SVG',
   project: 'CODE',
   edit: 'DIFF',
 };
@@ -19,6 +20,7 @@ const GLYPH: Record<File['kind'], string> = {
   docx: 'M7 3h7l4 4v14H7z M10 11h5 M10 14h5 M10 17h3',
   pdf: 'M7 3h7l4 4v14H7z M10 11h5 M10 14h3',
   xlsx: 'M4 4h16v16H4z M4 9h16 M4 14h16 M10 4v16',
+  svg: 'M4 20V4 M4 20h16 M8 16v-5 M12 16V8 M16 16v-3',
   project: 'M9 8l-4 4 4 4 M15 8l4 4-4 4',
   edit: 'M12 7v10 M7 12h10',
 };
@@ -82,6 +84,13 @@ export function FileCard({
           </span>
         )}
       </div>
+      {file.svg && (
+        <img
+          className="chart-preview"
+          src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(file.svg)}`}
+          alt={file.name}
+        />
+      )}
       <div className="file-actions">
         {file.kind === 'edit' ? (
           status === 'pending' && (
