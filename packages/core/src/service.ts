@@ -31,6 +31,13 @@ import { createThreadStore, type ThreadMessage } from './store.js';
 import { TOOLS, type FormsHost } from './tools/index.js';
 import { safeName } from './tools/util.js';
 import { chatVersions } from './versions.js';
+import {
+  describeAttachment,
+  MAX_ATTACHMENTS,
+  stageFile,
+  takeStaged,
+  type Attachment,
+} from './attachments.js';
 
 const MAX_PARALLEL_RUNS = 3;
 const MAX_MESSAGE_CHARS = 20_000;
@@ -296,8 +303,11 @@ export function createKairo(opts: {
       runs.get(runId)?.abort();
     },
 
-    async send(threadId: unknown, text: unknown, secondOpinion?: unknown) {
-      if (typeof text !== 'string' || !text.trim()) throw new Error('Type a message first.');
+    async send(threadId: unknown, text: unknown, secondOpinion?: unknown, attachmentIds?: unknown) {
+      const ids = Array.isArray(attachmentIds) ? attachmentIds : [];
+      if (typeof text !== 'string' || (!text.trim() && !ids.length)) throw new Error('Type a message first.');
+      if (ids.length > MAX_ATTACHMENTS)
+        throw new Error(`You can attach up to ${MAX_ATTACHMENTS} files to one message.`);
       if (text.length > MAX_MESSAGE_CHARS)
         throw new Error('That message is too long. Attach it as a file instead.');
       const thread =
@@ -337,9 +347,12 @@ export function createKairo(opts: {
           return false; // an unreadable folder must not block the send
         }
       })();
-      thread.messages.push({ role: 'user', text, at: Date.now() });
-      thread.updatedAt = Date.now();
+      let files: (Attachment & { path: string })[];
       try {
+        files = ids.map((id) => takeStaged(outRoot, String(id), chatOut));
+        const attachments = files.map((f) => ({ name: f.name, size: f.size, kind: f.kind }));
+        thread.messages.push({ role: 'user', text, at: Date.now(), ...(files.length ? { attachments } : {}) });
+        thread.updatedAt = Date.now();
         await threads.save(thread);
       } catch (e) {
         runs.delete(runId);
@@ -359,8 +372,13 @@ export function createKairo(opts: {
         emit({ type: 'start', threadId: thread.id });
         let reply: ThreadMessage;
         try {
+          // Attached files go to the model as untrusted text, after the user's own words.
+          const attached = await Promise.all(files.map((f) => describeAttachment(f.path, f)));
+          const agentRequest = files.length
+            ? [text.trim() || 'The user attached these files without a message.', ...attached].join('\n\n')
+            : text;
           const result = await runAgent({
-            request: text,
+            request: agentRequest,
             history,
             router,
             tools: TOOLS,
@@ -418,6 +436,12 @@ export function createKairo(opts: {
       })();
 
       return { threadId: thread.id, runId };
+    },
+
+    // A dropped or pasted file, held until its message is sent. The UI sends base64 data.
+    async addAttachment(name: unknown, data: unknown) {
+      if (typeof name !== 'string' || typeof data !== 'string') throw new Error('Could not read that file.');
+      return stageFile(outRoot, name, Buffer.from(data, 'base64'));
     },
 
     // Writes an approved change to the user's file, unless the file changed since the diff was shown.

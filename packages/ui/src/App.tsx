@@ -157,12 +157,12 @@ export function App() {
     endRef.current?.scrollIntoView({ behavior: motion ? 'smooth' : 'auto', block: 'end' });
   }, [messages.length, pending, activeLive?.steps.length, motion]);
 
-  const send = async (text: string) => {
+  const send = async (text: string, attachments: string[] = []) => {
     stopSpeaking();
     setError('');
     setPending(text);
     try {
-      const { threadId } = await api.send(activeId, text, prefs.current.secondOpinion);
+      const { threadId } = await api.send(activeId, text, prefs.current.secondOpinion, attachments);
       activeRef.current = threadId; // so loadThread accepts the new chat before React re-renders
       setActiveId(threadId);
       await loadThread(threadId);
@@ -309,7 +309,21 @@ export function App() {
 }
 
 function Message({ m, onSettings, cards, shots }: { m: ThreadMessage; onSettings: () => void; cards: CardActions; shots: Map<string, Shot[]> }) {
-  if (m.role === 'user') return <div className="bubble user">{m.text}</div>;
+  if (m.role === 'user')
+    return (
+      <div className="bubble user">
+        {m.text}
+        {m.attachments && m.attachments.length > 0 && (
+          <ul className="attach-chips sent" aria-label="Attached files">
+            {m.attachments.map((a, i) => (
+              <li key={i}>
+                <span>{a.name}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
   const failed = m.steps?.some((s) => s.type === 'error');
   const review = m.steps?.find((s): s is Extract<KairoEvent, { type: 'review' }> => s.type === 'review');
   return (

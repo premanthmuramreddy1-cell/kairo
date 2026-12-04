@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import type { FileCard, KairoEvent } from './events.js';
 import type { Cipher } from './keystore.js';
+import type { Attachment } from './attachments.js';
 
 export interface ThreadMessage {
   role: 'user' | 'assistant';
@@ -10,6 +11,7 @@ export interface ThreadMessage {
   at: number;
   steps?: KairoEvent[]; // Thought Stream, replayable after restart
   files?: FileCard[];
+  attachments?: Attachment[]; // chips shown on the sent message
   model?: string;
   durationMs?: number;
 }

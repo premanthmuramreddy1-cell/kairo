@@ -5,6 +5,7 @@ export * from './events.js';
 export * from './router.js';
 export * from './agent.js';
 export * from './store.js';
+export * from './attachments.js';
 export * from './service.js';
 export * from './versions.js';
 export { TOOLS } from './tools/index.js';

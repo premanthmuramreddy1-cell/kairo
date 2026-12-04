@@ -36,7 +36,8 @@ async function setupKairo(win) {
   handle('setKey', (provider, key) => kairo.setKey(provider, key));
   handle('listThreads', () => kairo.listThreads());
   handle('getThread', (id) => kairo.getThread(id));
-  handle('send', (threadId, text, secondOpinion) => kairo.send(threadId, text, secondOpinion));
+  handle('send', (threadId, text, secondOpinion, attachments) => kairo.send(threadId, text, secondOpinion, attachments));
+  handle('addAttachment', (name, base64) => kairo.addAttachment(name, base64));
   handle('stop', (runId) => kairo.stop(runId));
   handle('openFile', async (path) => {
     const error = await shell.openPath(kairo.resolveFile(path));

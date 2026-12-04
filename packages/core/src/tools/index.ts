@@ -1,4 +1,5 @@
 import { askUserTool } from './ask.js';
+import { readAttachmentTool } from './attachments.js';
 import {
   editCodeTool,
   exportFileTool,
@@ -28,6 +29,7 @@ export const TOOLS: Tool[] = [
   planTool,
   planUpdateTool,
   askUserTool,
+  readAttachmentTool,
   calculateTool,
   webSearchTool,
   researchTool,

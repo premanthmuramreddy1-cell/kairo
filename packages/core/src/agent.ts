@@ -66,6 +66,7 @@ export async function reviewAnswer(
 // against a free quota and the tool specs are resent each time, so unused groups cost real tokens.
 type Group = 'core' | 'code' | 'forms' | 'google' | 'github' | 'chart' | 'study';
 const CORE = new Set([
+  'read_attachment',
   'plan',
   'plan_update',
   'ask_user',

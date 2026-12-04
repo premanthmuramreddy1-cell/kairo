@@ -7,7 +7,7 @@ import type { Kairo } from '@kairo/core';
 // HTTP + Server-Sent Events side of KairoAPI. Every request carries the session token printed at
 // startup: as a header for fetch, or ?token= for EventSource and downloads (they can't set headers).
 export function buildServer(token: string, kairo: Kairo) {
-  const app = Fastify();
+  const app = Fastify({ bodyLimit: 40 * 1024 * 1024 }); // base64 of a 20 MB file, plus JSON
   const expected = Buffer.from(token);
   const fail = (reply: FastifyReply, e: unknown) =>
     reply.code(400).send({ error: (e as Error).message });
@@ -31,8 +31,11 @@ export function buildServer(token: string, kairo: Kairo) {
   app.get<{ Params: { id: string } }>('/api/threads/:id', (req, reply) =>
     kairo.getThread(req.params.id).catch((e) => fail(reply, e)),
   );
-  app.post<{ Body: { threadId?: unknown; text?: unknown; secondOpinion?: unknown } }>('/api/send', (req, reply) =>
-    kairo.send(req.body?.threadId ?? null, req.body?.text, req.body?.secondOpinion).catch((e) => fail(reply, e)),
+  app.post<{ Body: { threadId?: unknown; text?: unknown; secondOpinion?: unknown; attachments?: unknown } }>('/api/send', (req, reply) =>
+    kairo.send(req.body?.threadId ?? null, req.body?.text, req.body?.secondOpinion, req.body?.attachments).catch((e) => fail(reply, e)),
+  );
+  app.post<{ Body: { name?: unknown; data?: unknown } }>('/api/attach', (req, reply) =>
+    kairo.addAttachment(req.body?.name as string, req.body?.data as string).catch((e) => fail(reply, e)),
   );
   app.post<{ Body: { runId?: unknown } }>('/api/stop', async (req) => {
     await kairo.stop(String(req.body?.runId));

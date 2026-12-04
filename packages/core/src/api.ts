@@ -9,6 +9,7 @@ import type { IntegrationStatus } from './integrations.js';
 import type { Thread, ThreadSummary } from './store.js';
 import type { ProviderUsage } from './router.js';
 import type { VersionInfo } from './versions.js';
+import type { Attachment } from './attachments.js';
 
 export interface KeyStatus {
   provider: Provider;
@@ -35,7 +36,8 @@ export interface KairoAPI {
   getUsage(): Promise<ProviderUsage[]>; // Limits Meter: today's use per provider, for Settings
   listThreads(): Promise<ThreadSummary[]>;
   getThread(id: string): Promise<Thread | null>;
-  send(threadId: string | null, text: string, secondOpinion?: boolean): Promise<{ threadId: string; runId: string }>;
+  send(threadId: string | null, text: string, secondOpinion?: boolean, attachments?: string[]): Promise<{ threadId: string; runId: string }>;
+  addAttachment(name: string, base64: string): Promise<Attachment & { id: string }>; // held until send; ids go to send
   stop(runId: string): Promise<void>;
   onEvent(listener: (e: KairoEvent) => void): () => void;
   openFile(path: string): Promise<void>; // web: downloads it

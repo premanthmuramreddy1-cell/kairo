@@ -170,7 +170,7 @@ a { color: var(--accent); }
 .ask-card button { align-self: flex-start; }
 
 /* Composer */
-.composer { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--s-2) var(--s-3) var(--s-1); background: linear-gradient(transparent, var(--bg) 30%); display: grid; grid-template-columns: 1fr auto auto; gap: var(--s-1); max-width: 768px; margin-inline: auto; align-items: end; }
+.composer { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--s-2) var(--s-3) var(--s-1); background: linear-gradient(transparent, var(--bg) 30%); display: grid; grid-template-columns: auto 1fr auto auto; gap: var(--s-1); max-width: 768px; margin-inline: auto; align-items: end; }
 .composer textarea { resize: none; border-radius: var(--r-card); padding: 12px var(--s-2); min-height: 48px; max-height: 240px; background: var(--surface); box-shadow: 0 8px 30px rgb(0 0 0 / 0.25); }
 .send { width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-size: 20px; padding: 0; }
 .send.stop { background: var(--surface); color: var(--text); border-color: var(--border); font-size: 14px; }
@@ -386,3 +386,12 @@ a { color: var(--accent); }
 
 .version-list { list-style: none; margin: 0; padding: 0; flex-basis: 100%; display: flex; flex-direction: column; gap: var(--s-1); font-size: var(--t-sm); }
 .version-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+/* Attachments: chips above the composer, attach button, and the drop overlay. */
+.attach { width: 48px; height: 48px; border-radius: 50%; padding: 0; display: grid; place-items: center; background: var(--surface); color: var(--text); border-color: var(--border); }
+.attach-chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--s-1); margin: 0; padding: 0; list-style: none; }
+.attach-chips li { display: flex; align-items: center; gap: 6px; padding: 4px var(--s-1); border: 1px solid var(--border); border-radius: var(--r-control); background: var(--raised); font-size: var(--t-sm); }
+.attach-chips.sent { margin-top: var(--s-1); }
+.attach-chips .chip-x { padding: 0 4px; min-height: 24px; min-width: 24px; line-height: 1; }
+.attach-notice { grid-column: 1 / -1; margin: 0; font-size: var(--t-sm); }
+.drop-overlay { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 80%, transparent); border: 2px dashed var(--accent); color: var(--text); font-size: var(--t-lg); pointer-events: none; }
+

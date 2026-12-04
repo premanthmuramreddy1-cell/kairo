@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
+import { api } from '../api';
 import type { Voice } from '../voice';
+
+const MAX_FILES = 5;
+const MAX_BYTES = 20 * 1024 * 1024;
+type Chip = { id: string; name: string; size: number };
+const toBase64 = async (file: File) => {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
 
 const typing = (el: EventTarget | null) =>
   el instanceof HTMLElement &&
@@ -14,7 +25,7 @@ export function Composer({
   voice,
   draft,
 }: {
-  onSend: (text: string) => Promise<boolean>;
+  onSend: (text: string, attachments?: string[]) => Promise<boolean>;
   onStop: () => void;
   running: boolean;
   focusKey: string;
@@ -23,6 +34,64 @@ export function Composer({
 }) {
   const [text, setText] = useState('');
   const box = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [chips, setChips] = useState<Chip[]>([]); // files staged for the next message
+  const [dragging, setDragging] = useState(false);
+  const [notice, setNotice] = useState('');
+  const addFiles = async (list: FileList | File[]) => {
+    const files = Array.from(list);
+    const room = MAX_FILES - chips.length;
+    if (files.length > room) setNotice(`You can attach up to ${MAX_FILES} files to one message.`);
+    for (const file of files.slice(0, Math.max(room, 0))) {
+      if (file.size > MAX_BYTES) {
+        setNotice(`${file.name} is over 20 MB. Attach a smaller file.`);
+        continue;
+      }
+      try {
+        const up = await api.addAttachment(file.name, await toBase64(file));
+        setChips((c) => [...c, { id: up.id, name: up.name, size: up.size }]);
+        setNotice('');
+      } catch (e) {
+        setNotice((e as Error).message);
+      }
+    }
+  };
+  // Drop files anywhere in the window; the overlay shows while files are dragged over it.
+  useEffect(() => {
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+    const enter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth++;
+      setDragging(true);
+    };
+    const leave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (!depth) setDragging(false);
+    };
+    const over = (e: DragEvent) => hasFiles(e) && e.preventDefault();
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setDragging(false);
+      void addFiles(e.dataTransfer!.files);
+    };
+    addEventListener('dragenter', enter);
+    addEventListener('dragleave', leave);
+    addEventListener('dragover', over);
+    addEventListener('drop', drop);
+    return () => {
+      removeEventListener('dragenter', enter);
+      removeEventListener('dragleave', leave);
+      removeEventListener('dragover', over);
+      removeEventListener('drop', drop);
+    };
+    // addFiles reads the chip count; re-register when it changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chips.length]);
   useEffect(() => {
     box.current?.focus();
   }, [focusKey]);
@@ -75,21 +144,77 @@ export function Composer({
   }, [voice]);
 
   const send = async () => {
-    if (!text.trim() || running) return;
-    if (await onSend(text)) setText('');
+    if ((!text.trim() && !chips.length) || running) return;
+    if (await onSend(text, chips.map((c) => c.id))) {
+      setText('');
+      setChips([]);
+    }
   };
   const busy = voice.listening || voice.transcribing;
 
   return (
     <div className="composer">
+      {dragging && (
+        <div className="drop-overlay" role="status">
+          Drop files to attach them to your message
+        </div>
+      )}
       <label htmlFor="composer-input" className="sr-only">
         Message Kairo
       </label>
+      {chips.length > 0 && (
+        <ul className="attach-chips" aria-label="Attached files">
+          {chips.map((c) => (
+            <li key={c.id}>
+              <span>{c.name}</span>
+              <span className="muted">{Math.max(1, Math.round(c.size / 1024))} KB</span>
+              <button
+                className="chip-x"
+                aria-label={`Remove ${c.name}`}
+                onClick={() => setChips((all) => all.filter((x) => x.id !== c.id))}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <button
+        className="attach"
+        aria-label="Attach files"
+        disabled={chips.length >= MAX_FILES}
+        onClick={() => fileInput.current?.click()}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden width="20" height="20">
+          <path
+            d="M16.5 6.5 8.7 14.3a2 2 0 0 0 2.8 2.8l7.1-7.1a4 4 0 0 0-5.7-5.7L5.7 11.4a6 6 0 0 0 8.5 8.5l6.4-6.4"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </svg>
+      </button>
+      <input
+        ref={fileInput}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          void addFiles(e.target.files ?? []);
+          e.target.value = '';
+        }}
+      />
       <textarea
         id="composer-input"
         ref={box}
         rows={1}
         value={text}
+        onPaste={(e) => {
+          if (!e.clipboardData.files.length) return;
+          e.preventDefault(); // pasted files attach; pasted text still pastes as text
+          void addFiles(e.clipboardData.files);
+        }}
         placeholder={
           voice.listening
             ? 'Listening… let go to send'
@@ -133,13 +258,18 @@ export function Composer({
           ■
         </button>
       ) : (
-        <button className="send" onClick={send} disabled={!text.trim() || busy} aria-label="Send">
+        <button className="send" onClick={send} disabled={(!text.trim() && !chips.length) || busy} aria-label="Send">
           ↑
         </button>
       )}
       <p className="hint" aria-hidden>
         ⌘K commands · ↵ send · ⇧↵ new line · hold Space to talk
       </p>
+      {notice && (
+        <p className="error attach-notice" role="alert">
+          {notice}
+        </p>
+      )}
       <span className="sr-only" role="status">
         {voice.listening
           ? 'Listening'
