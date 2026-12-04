@@ -174,6 +174,12 @@ describe('system prompt', () => {
     for (const theme of ['midnight', 'ocean', 'forest', 'paper', 'royal'])
       expect(prompt).toContain(theme);
   });
+  it('reads a pasted form first and answers non-personal questions itself', () => {
+    expect(prompt).toMatch(/browser_open it and read every question BEFORE asking the user anything/);
+    expect(prompt).toMatch(/Everything else you answer yourself/);
+    expect(prompt).toMatch(/Only personal details missing from the profile go to the user/);
+    expect(prompt).toMatch(/Pre-filled answers .* may be wrong/);
+  });
   it('asks for the browser check before saying code works', () => {
     expect(prompt).toContain('mode "browser"');
   });
