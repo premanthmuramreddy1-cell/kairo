@@ -37,6 +37,13 @@ async function setupKairo(win) {
   handle('setKey', (provider, key) => kairo.setKey(provider, key));
   handle('listThreads', () => kairo.listThreads());
   handle('getThread', (id) => kairo.getThread(id));
+  handle('deleteChat', (threadId) => kairo.deleteChat(threadId));
+  handle('restoreChat', (threadId) => kairo.restoreChat(threadId));
+  handle('renameChat', (threadId, title) => kairo.renameChat(threadId, title));
+  handle('setChatPinned', (threadId, pinned) => kairo.setChatPinned(threadId, pinned === true));
+  handle('exportChat', (threadId) => kairo.exportChat(threadId));
+  handle('regenerate', (threadId) => kairo.regenerate(threadId));
+  handle('editLast', (threadId, text) => kairo.editLast(threadId, text));
   handle('setFeedback', (threadId, at, rating, comment) =>
     kairo.setFeedback(threadId, at, rating, comment),
   );

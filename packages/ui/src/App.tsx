@@ -13,6 +13,7 @@ import { api } from './api';
 import { AskCard } from './components/AskCard';
 import { CommandPalette, type Command } from './components/CommandPalette';
 import { Composer } from './components/Composer';
+import { EditQuestion, MessageActions } from './components/MessageActions';
 import { FileCard } from './components/FileCard';
 import { Home } from './components/Home';
 import { Markdown } from './components/Markdown';
@@ -24,6 +25,7 @@ import { TaskPanel } from './components/TaskPanel';
 import { WaitCard } from './components/WaitCard';
 import { ThoughtStream } from './components/ThoughtStream';
 import { useVoice } from './voice';
+import { checkChatName, groupChats } from './chats';
 import { errorAction, GREETED_KEY, greetingLine } from './onboarding';
 import { createIdleLock, idleLimitMs, readLockPrefs, writeLockPrefs, type LockPrefs } from './lock';
 
@@ -48,6 +50,13 @@ export function App() {
   const [motion, setMotion] = useState(() => localStorage.getItem('kairo-motion') !== 'off');
   const [sidebarOpen, setSidebarOpen] = useState(() => innerWidth > 720); // overlay on phones, so start closed
   const [search, setSearch] = useState('');
+  const [menuFor, setMenuFor] = useState<string | null>(null); // chat whose ⋯ menu is open
+  const [renaming, setRenaming] = useState<{ id: string; value: string; error?: string } | null>(
+    null,
+  );
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; title: string } | null>(null);
+  const [undo, setUndo] = useState<{ id: string } | null>(null); // the last delete, undoable until the toast is dismissed or replaced
+  const [editingAt, setEditingAt] = useState<number | null>(null); // the last question being edited
   const [taskHidden, setTaskHidden] = useState('');
   const [speakReplies, setSpeakReplies] = useState(
     () => localStorage.getItem('kairo-speak') === 'on',
@@ -262,13 +271,109 @@ export function App() {
   };
   const newChat = () => setActiveId(null);
 
+  // Chat actions, shared by the sidebar menu, the message buttons and the command palette.
+  const openChat = async (threadId: string) => {
+    activeRef.current = threadId;
+    setActiveId(threadId);
+    await loadThread(threadId);
+  };
+  // Moves focus to a control after React has swapped out the one that had it (a menu item, a dialog button).
+  const focusSoon = (id: string) =>
+    setTimeout(() => (document.getElementById(id) ?? document.getElementById('new-chat'))?.focus());
+  const closeConfirm = () => {
+    if (confirmDelete) focusSoon(`more-${confirmDelete.id}`);
+    setConfirmDelete(null);
+  };
+  const deleteChat = async (id: string) => {
+    setConfirmDelete(null);
+    try {
+      await api.deleteChat(id);
+      if (activeRef.current === id) newChat();
+      setUndo({ id });
+      focusSoon('new-chat'); // the row is gone, so focus moves to New chat
+    } catch (e) {
+      fail((e as Error).message);
+      focusSoon(`more-${id}`);
+    }
+    void refreshThreads();
+  };
+  const undoDelete = async () => {
+    if (!undo) return;
+    const { id } = undo;
+    setUndo(null);
+    try {
+      await api.restoreChat(id);
+    } catch (e) {
+      fail((e as Error).message);
+    }
+    void refreshThreads();
+  };
+  const saveRename = async () => {
+    if (!renaming) return;
+    const problem = checkChatName(renaming.value);
+    if (problem) return setRenaming({ ...renaming, error: problem });
+    const { id, value } = renaming;
+    setRenaming(null);
+    focusSoon(`more-${id}`);
+    try {
+      await api.renameChat(id, value.trim());
+      if (activeRef.current === id) await loadThread(id);
+    } catch (e) {
+      fail((e as Error).message);
+    }
+    void refreshThreads();
+  };
+  const startRename = (t: ThreadSummary) => {
+    setMenuFor(null);
+    setSidebarOpen(true);
+    setRenaming({ id: t.id, value: t.title });
+  };
+  const togglePin = async (t: ThreadSummary) => {
+    setMenuFor(null);
+    try {
+      await api.setChatPinned(t.id, !t.pinned);
+    } catch (e) {
+      fail((e as Error).message);
+    }
+    await refreshThreads(); // a pin moves the row to another group, so focus after it is back
+    focusSoon(`more-${t.id}`);
+  };
+  const exportChat = async (id: string) => {
+    setMenuFor(null);
+    focusSoon(`more-${id}`);
+    try {
+      await api.exportFile(await api.exportChat(id));
+    } catch (e) {
+      fail((e as Error).message);
+    }
+  };
+  // Regenerate and edit both re-run the last question; the run shows up live, like any send.
+  const rerun = async (id: string | null, start: (id: string) => Promise<{ threadId: string }>) => {
+    if (!id) return;
+    setError('');
+    try {
+      await openChat((await start(id)).threadId);
+    } catch (e) {
+      fail((e as Error).message, () => void rerun(id, start));
+    }
+    void refreshThreads();
+  };
+  useEffect(() => {
+    if (!menuFor) return;
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as Element).closest?.('.thread-row')) setMenuFor(null);
+    };
+    addEventListener('mousedown', onDown);
+    return () => removeEventListener('mousedown', onDown);
+  }, [menuFor]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setOverlay((o) => (o === 'palette' ? 'none' : 'palette'));
       }
-      if (e.key === 'Escape') (setOverlay('none'), stopSpeaking());
+      if (e.key === 'Escape') (setOverlay('none'), stopSpeaking(), setMenuFor(null));
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
@@ -279,6 +384,7 @@ export function App() {
     if (overlay === 'palette') api.listSkills().then(setSkills, () => {});
   }, [overlay]);
 
+  const activeSummary = threads.find((t) => t.id === activeId);
   const commands = useMemo<Command[]>(
     () => [
       { id: 'new', label: 'New chat', run: newChat },
@@ -308,6 +414,34 @@ export function App() {
         label: sidebarOpen ? 'Hide sidebar' : 'Show sidebar',
         run: () => setSidebarOpen((s) => !s),
       },
+      ...(activeSummary
+        ? [
+            {
+              id: 'chat-rename',
+              label: 'Rename this chat',
+              hint: 'chat',
+              run: () => startRename(activeSummary),
+            },
+            {
+              id: 'chat-pin',
+              label: activeSummary.pinned ? 'Unpin this chat' : 'Pin this chat',
+              hint: 'chat',
+              run: () => void togglePin(activeSummary),
+            },
+            {
+              id: 'chat-export',
+              label: 'Export this chat',
+              hint: 'Markdown',
+              run: () => void exportChat(activeSummary.id),
+            },
+            {
+              id: 'chat-delete',
+              label: 'Delete this chat',
+              hint: 'undo after delete',
+              run: () => setConfirmDelete({ id: activeSummary.id, title: activeSummary.title }),
+            },
+          ]
+        : []),
       ...skills.map((s) => ({
         id: `skill:${s.id}`,
         label: `Run skill: ${s.name}`,
@@ -321,12 +455,98 @@ export function App() {
         run: () => setActiveId(t.id),
       })),
     ],
-    [theme, motion, sidebarOpen, threads, speakReplies, skills],
+    [theme, motion, sidebarOpen, threads, speakReplies, skills, activeSummary],
   );
 
   const bannerAction = error ? errorAction(error) : null;
   const retryFailed = () => (retryRef.current ? retryRef.current() : void refreshThreads());
   const shownThreads = threads.filter((t) => t.title.toLowerCase().includes(search.toLowerCase()));
+  const grouped = groupChats(shownThreads);
+  const rowFor = (t: ThreadSummary) => (
+    <li key={t.id} className="thread-row">
+      {renaming?.id === t.id ? (
+        <form
+          className="rename"
+          onSubmit={(e) => (e.preventDefault(), void saveRename())}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape') return;
+            setRenaming(null);
+            focusSoon(`more-${t.id}`);
+          }}
+        >
+          <label className="sr-only" htmlFor={`rename-${t.id}`}>
+            Chat name
+          </label>
+          <input
+            id={`rename-${t.id}`}
+            autoFocus
+            maxLength={80}
+            value={renaming.value}
+            aria-invalid={Boolean(renaming.error)}
+            onChange={(e) => setRenaming({ ...renaming, value: e.target.value, error: undefined })}
+          />
+          {renaming.error && (
+            <span role="alert" className="error small">
+              {renaming.error}
+            </span>
+          )}
+        </form>
+      ) : (
+        <>
+          <button
+            className={t.id === activeId ? 'thread-open active' : 'thread-open'}
+            aria-current={t.id === activeId}
+            onClick={() => setActiveId(t.id)}
+          >
+            {Object.values(live).some((l) => l.threadId === t.id) && (
+              <span className="live-dot" aria-label="working" />
+            )}
+            {t.title}
+          </button>
+          <button
+            id={`more-${t.id}`}
+            className="ghost thread-more"
+            aria-label={`More actions for ${t.title}`}
+            aria-expanded={menuFor === t.id}
+            aria-controls={`menu-${t.id}`}
+            onClick={() => setMenuFor(menuFor === t.id ? null : t.id)}
+          >
+            ⋯
+          </button>
+          {menuFor === t.id && (
+            <div
+              id={`menu-${t.id}`}
+              className="thread-menu"
+              role="group"
+              aria-label={`Actions for ${t.title}`}
+              onKeyDown={(e) => {
+                if (e.key !== 'Escape') return;
+                setMenuFor(null);
+                document.getElementById(`more-${t.id}`)?.focus();
+              }}
+            >
+              <button onClick={() => startRename(t)}>Rename</button>
+              <button onClick={() => void togglePin(t)}>{t.pinned ? 'Unpin' : 'Pin'}</button>
+              <button onClick={() => void exportChat(t.id)}>Export as Markdown</button>
+              <button
+                className="danger"
+                onClick={() => (setMenuFor(null), setConfirmDelete({ id: t.id, title: t.title }))}
+              >
+                Delete
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </li>
+  );
+  const section = (label: string, items: ThreadSummary[]) => (
+    <section key={label} className="thread-group" aria-label={label}>
+      <div className="group-head">{label}</div>
+      <ul className="thread-list">{items.map(rowFor)}</ul>
+    </section>
+  );
+  const lastUserIdx = messages.map((m) => m.role).lastIndexOf('user');
   const last = messages.at(-1);
   const askEvent =
     !running && last?.role === 'assistant'
@@ -375,7 +595,7 @@ export function App() {
       className={`app ${sidebarOpen ? '' : 'no-sidebar'} ${previewing || showTask ? 'with-preview' : ''}`}
     >
       {sidebarOpen && (
-        <nav className="sidebar" aria-label="Chats">
+        <nav className="sidebar" aria-label="Chats" inert={confirmDelete ? true : undefined}>
           <div className="side-head">
             <span className="logo">{APP_NAME}</span>
             <button
@@ -386,7 +606,7 @@ export function App() {
               ⟨
             </button>
           </div>
-          <button className="new-chat" onClick={newChat}>
+          <button id="new-chat" className="new-chat" onClick={newChat}>
             + New chat
           </button>
           <label htmlFor="thread-search" className="sr-only">
@@ -399,34 +619,22 @@ export function App() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          <ul className="threads">
-            {shownThreads.map((t) => (
-              <li key={t.id}>
-                <button
-                  className={t.id === activeId ? 'active' : ''}
-                  aria-current={t.id === activeId}
-                  onClick={() => setActiveId(t.id)}
-                >
-                  {Object.values(live).some((l) => l.threadId === t.id) && (
-                    <span className="live-dot" aria-label="working" />
-                  )}
-                  {t.title}
-                </button>
-              </li>
-            ))}
+          <div className="threads">
+            {grouped.pinned.length > 0 && section('Pinned', grouped.pinned)}
+            {grouped.groups.map((g) => section(g.label, g.items))}
             {!shownThreads.length && (
-              <li className="muted small">
+              <p className="muted small">
                 {threads.length ? 'No matching chats' : 'Your chats appear here'}
-              </li>
+              </p>
             )}
-          </ul>
+          </div>
           <button className="ghost side-foot" onClick={() => openSettings()}>
             ⚙ Settings
           </button>
         </nav>
       )}
 
-      <main className="main">
+      <main className="main" inert={confirmDelete ? true : undefined}>
         <header className="chat-head">
           {!sidebarOpen && (
             <button
@@ -454,17 +662,45 @@ export function App() {
           <Home state={orbState} level={voice.level} onSend={send} onSettings={openSettings} />
         ) : (
           <section className="messages" aria-live="polite" aria-busy={running}>
-            {messages.map((m, i) => (
-              <Message
-                key={i}
-                m={m}
-                onSettings={() => openSettings()}
-                onRetry={(text) => void send(text)}
-                retry={[...messages.slice(0, i)].reverse().find((x) => x.role === 'user')?.text}
-                cards={cards}
-                shots={shots.current}
-              />
-            ))}
+            {messages.map((m, i) => {
+              const editing = i === lastUserIdx && editingAt === m.at;
+              return (
+                <div className="msg-wrap" key={i}>
+                  {editing ? (
+                    <EditQuestion
+                      initial={m.text}
+                      onCancel={() => setEditingAt(null)}
+                      onSave={(text) => (
+                        setEditingAt(null),
+                        void rerun(activeId, (id) => api.editLast(id, text))
+                      )}
+                    />
+                  ) : (
+                    <Message
+                      m={m}
+                      onSettings={() => openSettings()}
+                      onRetry={(text) => void send(text)}
+                      retry={
+                        [...messages.slice(0, i)].reverse().find((x) => x.role === 'user')?.text
+                      }
+                      cards={cards}
+                      shots={shots.current}
+                    />
+                  )}
+                  {!editing && (
+                    <MessageActions
+                      text={m.text}
+                      onRegenerate={
+                        i === messages.length - 1 && m.role === 'assistant' && !running
+                          ? () => void rerun(activeId, (id) => api.regenerate(id))
+                          : undefined
+                      }
+                      onEdit={i === lastUserIdx && !running ? () => setEditingAt(m.at) : undefined}
+                    />
+                  )}
+                </div>
+              );
+            })}
             {pending &&
               !messages.some(
                 (m) => m.role === 'user' && m.text === pending && m === messages.at(-1),
@@ -537,6 +773,52 @@ export function App() {
               </button>
             </div>
           ))}
+        </div>
+      )}
+      {undo && (
+        <div className="toasts">
+          <div className="toast" role="status">
+            <span>Chat deleted.</span>
+            <button onClick={() => void undoDelete()}>Undo</button>
+            <button className="ghost" aria-label="Dismiss" onClick={() => setUndo(null)}>
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+      {confirmDelete && (
+        <div className="scrim">
+          <div
+            className="confirm"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="confirm-title"
+            aria-describedby="confirm-body"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') return closeConfirm();
+              if (e.key !== 'Tab') return; // keep Tab inside the two buttons
+              const buttons = e.currentTarget.querySelectorAll<HTMLElement>('button');
+              const first = buttons[0];
+              const last = buttons[buttons.length - 1];
+              if (e.shiftKey && document.activeElement === first)
+                (e.preventDefault(), last.focus());
+              else if (!e.shiftKey && document.activeElement === last)
+                (e.preventDefault(), first.focus());
+            }}
+          >
+            <h2 id="confirm-title">Delete this chat?</h2>
+            <p id="confirm-body" className="muted">
+              Its files go too. You can undo right after.
+            </p>
+            <div className="confirm-actions">
+              <button autoFocus onClick={closeConfirm}>
+                Cancel
+              </button>
+              <button className="danger" onClick={() => void deleteChat(confirmDelete.id)}>
+                Delete chat
+              </button>
+            </div>
+          </div>
         </div>
       )}
       {overlay === 'palette' && (

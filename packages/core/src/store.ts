@@ -29,8 +29,10 @@ export interface Thread {
   updatedAt: number;
   messages: ThreadMessage[];
   summary?: ChatSummary;
+  pinned?: boolean; // pinned chats float to the top of the sidebar
+  folder?: string; // the chat's output folder name, fixed once set so a rename never moves it
 }
-export type ThreadSummary = Pick<Thread, 'id' | 'title' | 'updatedAt'>;
+export type ThreadSummary = Pick<Thread, 'id' | 'title' | 'updatedAt' | 'pinned'>;
 
 const ID = /^[0-9a-f-]{36}$/;
 
@@ -83,14 +85,26 @@ export function createThreadStore(dir: string, cipher: Cipher) {
     get,
     async save(thread: Thread) {
       await serial(thread.id, async () => {
-        // Feedback is set from outside the run, so the copy on disk wins over the run's snapshot.
-        // An unreadable copy throws here, so the save fails and the original file is kept.
+        // Feedback, title, pin and folder are set from outside the run (rename, pin, feedback), so the copy
+        // on disk wins over the run's snapshot. An unreadable copy throws here, so the save fails and the original file is kept.
         const saved = await get(thread.id);
         for (const m of thread.messages) {
           if (m.role === 'assistant')
             m.feedback = saved?.messages.find((s) => s.at === m.at)?.feedback;
         }
+        if (saved)
+          Object.assign(thread, { title: saved.title, pinned: saved.pinned, folder: saved.folder });
         await write(thread);
+      });
+    },
+    // Changes a thread's own fields (title, pin, folder) on the copy in the write queue. Saves of a run's snapshot never change these.
+    patch(id: string, change: (thread: Thread) => void) {
+      return serial(id, async () => {
+        const thread = await get(id);
+        if (!thread) return false;
+        change(thread);
+        await write(thread);
+        return true;
       });
     },
     // Returns false when the thread or the reply is not there.
@@ -113,7 +127,7 @@ export function createThreadStore(dir: string, cipher: Cipher) {
     async list(): Promise<ThreadSummary[]> {
       const { threads } = await loadAll();
       return threads
-        .map(({ id, title, updatedAt }) => ({ id, title, updatedAt }))
+        .map(({ id, title, updatedAt, pinned }) => ({ id, title, updatedAt, pinned }))
         .sort((a, b) => b.updatedAt - a.updatedAt);
     },
     // Every saved thread, decrypted, plus the ids that could not be read (corrupt or wrong key).

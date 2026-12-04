@@ -5,12 +5,14 @@ import { createSkills } from './skills.js';
 import { createRoutines, Deferred } from './routines.js';
 import { createIntegrations } from './integrations.js';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -28,7 +30,7 @@ import type { Page } from 'playwright-core';
 import { createKeystore, type Cipher } from './keystore.js';
 import { createPreviewServer } from './preview.js';
 import { createRouter, type ChatMessage } from './router.js';
-import { createThreadStore, type ThreadMessage } from './store.js';
+import { createThreadStore, type Thread, type ThreadMessage } from './store.js';
 import { buildReport, type ReportEvent } from './feedback.js';
 import { TOOLS, type FormsHost } from './tools/index.js';
 import { safeName } from './tools/util.js';
@@ -36,6 +38,7 @@ import { chatVersions } from './versions.js';
 import {
   checkStaged,
   describeAttachment,
+  inputPath,
   MAX_ATTACHMENTS,
   stageFile,
   sweepStaging,
@@ -45,6 +48,11 @@ import {
 } from './attachments.js';
 
 const MAX_PARALLEL_RUNS = 3;
+const CHAT_ID = /^[0-9a-f-]{36}$/;
+const chatId = (v: unknown) => {
+  if (typeof v !== 'string' || !CHAT_ID.test(v)) throw new Error('Unknown chat');
+  return v;
+};
 const MAX_MESSAGE_CHARS = 20_000;
 
 interface PendingEdit {
@@ -143,7 +151,7 @@ export function createKairo(opts: {
   });
   const listeners = new Set<(e: KairoEvent) => boolean | void>();
   const runs = new Map<string, AbortController>();
-  const busy = new Set<string>(); // threads with a run in progress
+  const busy = new Map<string, AbortController>(); // threads with a run in progress, and how to stop it
   const active = new Map<string, { threadId: string; steps: KairoEvent[] }>(); // for clients that reconnect mid-run
   const outRoot = resolve(opts.outRoot);
   sweepStaging(outRoot);
@@ -192,8 +200,36 @@ export function createKairo(opts: {
   >();
 
   // A chat's output folder; its id keeps same-titled chats apart.
-  const chatFolder = (thread: { id: string; title: string }) =>
-    join(outRoot, `${safeName(thread.title, 'Untitled chat')} ${thread.id}`);
+  const folderName = (thread: Thread) =>
+    thread.folder ?? `${safeName(thread.title, 'Untitled chat')} ${thread.id}`;
+  const chatFolder = (thread: Thread) => join(outRoot, folderName(thread));
+  // Deleted chats wait here for 30 days so Undo can bring them back.
+  const trashRoot = join(opts.dataDir, 'trash');
+  const TRASH_MS = 30 * 24 * 60 * 60 * 1000;
+  const trashedAt = (dir: string): number => {
+    try {
+      return JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8')).deletedAt ?? 0;
+    } catch {
+      return 0; // unreadable entries are purged too
+    }
+  };
+  const purgeTrash = (now = Date.now()) => {
+    if (!existsSync(trashRoot)) return;
+    for (const id of readdirSync(trashRoot)) {
+      const dir = join(trashRoot, id);
+      if (now - trashedAt(dir) > TRASH_MS) rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const moveTree = (from: string, to: string) => {
+    if (!existsSync(from)) return;
+    mkdirSync(dirname(to), { recursive: true });
+    try {
+      renameSync(from, to);
+    } catch {
+      cpSync(from, to, { recursive: true }); // another disk: copy, then remove the original
+      rmSync(from, { recursive: true, force: true });
+    }
+  };
   // Undo: the version store of one chat, and the path inside its output folder (absolute paths from a file card are made relative).
   const chatVersionStore = async (threadId: unknown, path: unknown) => {
     const thread = typeof threadId === 'string' ? await threads.get(threadId) : null;
@@ -301,6 +337,145 @@ export function createKairo(opts: {
     routines.start();
   }
 
+  purgeTrash(); // chats deleted over 30 days ago are gone for good
+  // One run per chat, and at most MAX_PARALLEL_RUNS at once. Synchronous: two quick sends cannot both pass.
+  const reserve = (threadId: string) => {
+    if (busy.has(threadId)) throw new Deferred('Still working in this chat. Wait or press Stop.');
+    if (runs.size >= MAX_PARALLEL_RUNS)
+      throw new Deferred('Kairo is already on 3 tasks. Stop one or wait a moment.');
+    const runId = randomUUID();
+    const controller = new AbortController();
+    runs.set(runId, controller);
+    busy.set(threadId, controller);
+    return { runId, controller };
+  };
+  const unreserve = (threadId: string, runId: string) => {
+    runs.delete(runId);
+    busy.delete(threadId);
+  };
+  const loadChat = async (threadId: unknown): Promise<Thread> => {
+    const thread = await threads.get(chatId(threadId));
+    if (!thread) throw new Error('That chat no longer exists.');
+    return thread;
+  };
+  // The staged copies of a message's files, as they sit in the chat's input folder.
+  const inputsOf = (thread: Thread, m: ThreadMessage) =>
+    (m.attachments ?? []).map((a) => ({ ...a, path: inputPath(chatFolder(thread), a.name) }));
+
+  // Starts the model run for a chat whose history is settled. Returns at once; the run saves its reply when it ends.
+  const launch = (
+    thread: Thread,
+    history: ChatMessage[],
+    runId: string,
+    controller: AbortController,
+    text: string,
+    files: (Attachment & { path: string })[],
+    secondOpinion: unknown,
+  ) => {
+    // A form is mid-way in this chat (e.g. after ask_user): keep the strong model and say where we are.
+    const form = formsByThread.get(thread.id)?.state;
+    if (form?.read)
+      history.push({
+        role: 'user',
+        content: `(Kairo status, not from the user) A form is open in the browser on page ${form.pages}: "${form.read.title}". Continue it: call browser_read_form, fill the user's answers, and do not reopen it.`,
+      });
+    // Tools used earlier in this chat, from the stored steps (toChat drops tool calls from history).
+    const usedTools = thread.messages.flatMap((m) =>
+      (m.steps ?? []).flatMap((s) => (s.type === 'tool:start' ? [s.name] : [])),
+    );
+    const chatOut = chatFolder(thread);
+    const hasProject = (() => {
+      try {
+        return (
+          existsSync(chatOut) &&
+          readdirSync(chatOut, { withFileTypes: true }).some(
+            (e) => e.isDirectory() && !e.name.startsWith('.'),
+          )
+        );
+      } catch {
+        return false; // an unreadable folder must not block the send
+      }
+    })();
+    const steps: KairoEvent[] = [];
+    active.set(runId, { threadId: thread.id, steps });
+    const emit = (e: any) => {
+      const ev = { ...e, runId, at: Date.now() } as KairoEvent; // at: Time-Travel Log timeline
+      if (ev.type !== 'thinking' && ev.type !== 'screenshot') steps.push(ev);
+      broadcast(ev);
+    };
+
+    void (async () => {
+      const started = Date.now();
+      emit({ type: 'start', threadId: thread.id });
+      let reply: ThreadMessage;
+      try {
+        // Attached files go to the model as untrusted text, after the user's own words.
+        const attached = await Promise.all(files.map((f) => describeAttachment(f.path, f)));
+        const agentRequest = files.length
+          ? [text.trim() || 'The user attached these files without a message.', ...attached].join(
+              '\n\n',
+            )
+          : text;
+        const result = await runAgent({
+          request: agentRequest,
+          history,
+          router,
+          tools: TOOLS,
+          ctx: {
+            outDir: chatOut,
+            versions: chatVersions(join(opts.dataDir, 'versions', thread.id), chatOut),
+            fetch: doFetch,
+            proposeEdit: (edit) => {
+              const id = randomUUID();
+              pendingEdits.set(id, { ...edit, threadId: thread.id });
+              return id;
+            },
+            forms: formsHost(thread.id, emit, controller.signal),
+            radar,
+            skills,
+            routines,
+            integrations,
+            confirm: waitFor(emit, controller.signal),
+          },
+          emit,
+          signal: controller.signal,
+          tier: form?.read ? 'smart' : undefined,
+          formInProgress: Boolean(form?.read),
+          usedTools,
+          hasProject,
+          secondOpinion: secondOpinion !== false,
+          skills: await skills.list().catch(() => []),
+          profileFields: Object.keys(await profile.get().catch(() => ({}))),
+          summary: thread.summary,
+          onSummary: (s) => (thread.summary = s), // saved with the reply below
+        });
+        for (const f of result.files)
+          if (f.editId && decided.has(f.editId)) f.status = decided.get(f.editId);
+        reply = { role: 'assistant', text: result.text, files: result.files, at: Date.now() };
+      } catch (e) {
+        const message = controller.signal.aborted ? 'Stopped.' : (e as Error).message;
+        emit({ type: 'error', message });
+        reply = { role: 'assistant', text: message, at: Date.now() };
+      }
+      const lastModel = [...steps].reverse().find((s) => s.type === 'model');
+      Object.assign(reply, {
+        steps,
+        durationMs: Date.now() - started,
+        model: lastModel?.type === 'model' ? lastModel.model : undefined,
+      });
+      thread.messages.push(reply);
+      thread.updatedAt = Date.now();
+      await threads
+        .save(thread)
+        .catch((e) => emit({ type: 'error', message: `Could not save this chat: ${e.message}` }));
+      unreserve(thread.id, runId);
+      active.delete(runId);
+      emit({ type: 'done', threadId: thread.id });
+    })();
+
+    return { threadId: thread.id, runId };
+  };
+
   const kairo = {
     listKeys: keystore.listKeys,
     setKey: keystore.setKey,
@@ -368,43 +543,13 @@ export function createKairo(opts: {
       const thread =
         typeof threadId === 'string' ? await threads.get(threadId) : threads.create(text);
       if (!thread) throw new Error('That chat no longer exists.');
-      // Check and reserve with no await in between, so two quick sends can't both pass.
-      if (busy.has(thread.id))
-        throw new Deferred('Still working in this chat. Wait or press Stop.');
-      if (runs.size >= MAX_PARALLEL_RUNS)
-        throw new Deferred('Kairo is already on 3 tasks. Stop one or wait a moment.');
-      const runId = randomUUID();
-      const controller = new AbortController();
-      runs.set(runId, controller);
-      busy.add(thread.id);
+      const { runId, controller } = reserve(thread.id);
 
       const history = thread.messages.map(toChat);
-      // A form is mid-way in this chat (e.g. after ask_user): keep the strong model and say where we are.
-      const form = formsByThread.get(thread.id)?.state;
-      if (form?.read)
-        history.push({
-          role: 'user',
-          content: `(Kairo status, not from the user) A form is open in the browser on page ${form.pages}: "${form.read.title}". Continue it: call browser_read_form, fill the user's answers, and do not reopen it.`,
-        });
-      // Tools used earlier in this chat, from the stored steps (toChat drops tool calls from history).
-      const usedTools = thread.messages.flatMap((m) =>
-        (m.steps ?? []).flatMap((s) => (s.type === 'tool:start' ? [s.name] : [])),
-      );
       const chatOut = chatFolder(thread);
-      const hasProject = (() => {
-        try {
-          return (
-            existsSync(chatOut) &&
-            readdirSync(chatOut, { withFileTypes: true }).some(
-              (e) => e.isDirectory() && !e.name.startsWith('.'),
-            )
-          );
-        } catch {
-          return false; // an unreadable folder must not block the send
-        }
-      })();
       let files: (Attachment & { path: string })[] = [];
       try {
+        if (typeof threadId === 'string') await loadChat(thread.id); // deleted while we waited to reserve it?
         checkStaged(outRoot, ids.map(String));
         files = ids.map((id) => takeStaged(outRoot, String(id), chatOut));
         const attachments = files.map((f) => ({ name: f.name, size: f.size, kind: f.kind }));
@@ -420,89 +565,161 @@ export function createKairo(opts: {
       } catch (e) {
         // The message was not saved: drop the copies so a retry with the same chips does not duplicate them.
         for (const f of files) rmSync(f.path, { force: true });
-        runs.delete(runId);
-        busy.delete(thread.id);
+        unreserve(thread.id, runId);
         throw e;
       }
-      const steps: KairoEvent[] = [];
-      active.set(runId, { threadId: thread.id, steps });
-      const emit = (e: any) => {
-        const ev = { ...e, runId, at: Date.now() } as KairoEvent; // at: Time-Travel Log timeline
-        if (ev.type !== 'thinking' && ev.type !== 'screenshot') steps.push(ev);
-        broadcast(ev);
-      };
+      return launch(thread, history, runId, controller, text, files, secondOpinion);
+    },
 
-      void (async () => {
-        const started = Date.now();
-        emit({ type: 'start', threadId: thread.id });
-        let reply: ThreadMessage;
-        try {
-          // Attached files go to the model as untrusted text, after the user's own words.
-          const attached = await Promise.all(files.map((f) => describeAttachment(f.path, f)));
-          const agentRequest = files.length
-            ? [text.trim() || 'The user attached these files without a message.', ...attached].join(
-                '\n\n',
-              )
-            : text;
-          const result = await runAgent({
-            request: agentRequest,
-            history,
-            router,
-            tools: TOOLS,
-            ctx: {
-              outDir: chatOut,
-              versions: chatVersions(join(opts.dataDir, 'versions', thread.id), chatOut),
-              fetch: doFetch,
-              proposeEdit: (edit) => {
-                const id = randomUUID();
-                pendingEdits.set(id, { ...edit, threadId: thread.id });
-                return id;
-              },
-              forms: formsHost(thread.id, emit, controller.signal),
-              radar,
-              skills,
-              routines,
-              integrations,
-              confirm: waitFor(emit, controller.signal),
-            },
-            emit,
-            signal: controller.signal,
-            tier: form?.read ? 'smart' : undefined,
-            formInProgress: Boolean(form?.read),
-            usedTools,
-            hasProject,
-            secondOpinion: secondOpinion !== false,
-            skills: await skills.list().catch(() => []),
-            profileFields: Object.keys(await profile.get().catch(() => ({}))),
-            summary: thread.summary,
-            onSummary: (s) => (thread.summary = s), // saved with the reply below
-          });
-          for (const f of result.files)
-            if (f.editId && decided.has(f.editId)) f.status = decided.get(f.editId);
-          reply = { role: 'assistant', text: result.text, files: result.files, at: Date.now() };
-        } catch (e) {
-          const message = controller.signal.aborted ? 'Stopped.' : (e as Error).message;
-          emit({ type: 'error', message });
-          reply = { role: 'assistant', text: message, at: Date.now() };
-        }
-        const lastModel = [...steps].reverse().find((s) => s.type === 'model');
-        Object.assign(reply, {
-          steps,
-          durationMs: Date.now() - started,
-          model: lastModel?.type === 'model' ? lastModel.model : undefined,
+    // Re-runs the last question and replaces the last reply.
+    async regenerate(threadId: unknown) {
+      const thread = await loadChat(threadId);
+      const idx = thread.messages.length - 2;
+      if (
+        idx < 0 ||
+        thread.messages[idx].role !== 'user' ||
+        thread.messages.at(-1)?.role !== 'assistant'
+      )
+        throw new Error('There is no reply to try again.');
+      const question = thread.messages[idx];
+      const { runId, controller } = reserve(thread.id);
+      try {
+        await loadChat(thread.id); // deleted while we waited to reserve it?
+        const files = inputsOf(thread, question);
+        const history = thread.messages.slice(0, idx).map(toChat);
+        thread.messages.length = idx + 1; // keeps the question, drops the old reply
+        await threads.save(thread);
+        return launch(thread, history, runId, controller, question.text, files, undefined);
+      } catch (e) {
+        unreserve(thread.id, runId);
+        throw e;
+      }
+    },
+
+    // Edits the last question, drops everything after it and sends it again with its files.
+    async editLast(threadId: unknown, text: unknown) {
+      const thread = await loadChat(threadId);
+      if (typeof text !== 'string' || !text.trim()) throw new Error('Type a message first.');
+      if (text.length > MAX_MESSAGE_CHARS)
+        throw new Error('That message is too long. Attach it as a file instead.');
+      const idx = thread.messages.map((m) => m.role).lastIndexOf('user');
+      if (idx < 0) throw new Error('There is no message to edit.');
+      const old = thread.messages[idx];
+      const { runId, controller } = reserve(thread.id);
+      try {
+        await loadChat(thread.id); // deleted while we waited to reserve it?
+        const files = inputsOf(thread, old);
+        const history = thread.messages.slice(0, idx).map(toChat);
+        const at = Date.now();
+        thread.messages.length = idx;
+        thread.messages.push({
+          role: 'user',
+          text: text.trim(),
+          at,
+          ...(old.attachments?.length ? { attachments: old.attachments } : {}),
         });
-        thread.messages.push(reply);
-        thread.updatedAt = Date.now();
-        await threads
-          .save(thread)
-          .catch((e) => emit({ type: 'error', message: `Could not save this chat: ${e.message}` }));
-        runs.delete(runId);
-        busy.delete(thread.id);
-        active.delete(runId);
-        emit({ type: 'done', threadId: thread.id });
-      })();
+        thread.updatedAt = at;
+        await threads.save(thread);
+        return launch(thread, history, runId, controller, text.trim(), files, undefined);
+      } catch (e) {
+        unreserve(thread.id, runId);
+        throw e;
+      }
+    },
 
-      return { threadId: thread.id, runId };
+    // Moves a chat, its output folder and its versions to trash. Undo brings them back for 30 days.
+    async deleteChat(threadId: unknown) {
+      const { id } = await loadChat(threadId);
+      busy.get(id)?.abort(); // a run in this chat stops first
+      for (let waited = 0; busy.has(id); waited += 50) {
+        if (waited >= 10_000)
+          throw new Error('This chat is still stopping. Try again in a moment.');
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      // Hold the chat while it moves, so a send that is waiting to reserve it gets "Still working" instead of resurrecting it.
+      busy.set(id, new AbortController());
+      try {
+        const thread = await loadChat(id); // re-read: the stopped run may have saved its last reply
+        const dir = join(trashRoot, id);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, 'meta.json'), JSON.stringify({ deletedAt: Date.now() }), {
+          mode: 0o600,
+        });
+        moveTree(chatFolder(thread), join(dir, 'out'));
+        moveTree(join(opts.dataDir, 'versions', id), join(dir, 'versions'));
+        moveTree(join(opts.dataDir, 'threads', `${id}.enc`), join(dir, 'thread.enc'));
+        formsByThread.delete(id);
+        for (const [key, edit] of pendingEdits) if (edit.threadId === id) pendingEdits.delete(key);
+      } finally {
+        busy.delete(id);
+      }
+    },
+
+    // Undo a delete, while the chat is still in trash.
+    async restoreChat(threadId: unknown) {
+      const id = chatId(threadId);
+      const dir = join(trashRoot, id);
+      const file = join(dir, 'thread.enc');
+      if (!existsSync(file)) throw new Error('That chat is gone for good.');
+      const thread: Thread = JSON.parse(await opts.cipher.decrypt(readFileSync(file)));
+      if (existsSync(chatFolder(thread)))
+        throw new Error(
+          'A folder with this chat name is already there. Rename it, then try Undo again.',
+        );
+      moveTree(file, join(opts.dataDir, 'threads', `${id}.enc`));
+      moveTree(join(dir, 'out'), chatFolder(thread));
+      moveTree(join(dir, 'versions'), join(opts.dataDir, 'versions', id));
+      rmSync(dir, { recursive: true, force: true });
+    },
+
+    // The title only: the output folder keeps its name, so file cards, Undo and previews still work.
+    async renameChat(threadId: unknown, title: unknown) {
+      const thread = await loadChat(threadId);
+      const name = typeof title === 'string' ? title.trim() : '';
+      if (name.length < 1 || name.length > 80)
+        throw new Error('Give the chat a name of 1 to 80 characters.');
+      await threads.patch(thread.id, (t) => {
+        t.folder ??= folderName(t);
+        t.title = name;
+      });
+    },
+
+    async setChatPinned(threadId: unknown, pinned: unknown) {
+      const { id } = await loadChat(threadId);
+      await threads.patch(id, (t) => {
+        if (pinned === true) t.pinned = true;
+        else delete t.pinned;
+      });
+    },
+
+    // A clean Markdown copy of a chat. It is handed to exportFile like any other file.
+    async exportChat(threadId: unknown) {
+      const thread = await loadChat(threadId);
+      const stamp = (t: number) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
+      const lines = [
+        `# ${thread.title}`,
+        '',
+        `Started ${stamp(thread.createdAt)} · last message ${stamp(thread.updatedAt)}`,
+        '',
+      ];
+      for (const m of thread.messages) {
+        lines.push(
+          `## ${m.role === 'user' ? 'You' : 'Kairo'} · ${stamp(m.at)}`,
+          '',
+          m.text.trim() || '(no text)',
+          '',
+        );
+        const names = [
+          ...(m.attachments ?? []).map((a) => `Attached: ${a.name}`),
+          ...(m.files ?? []).map((f) => `Made: ${f.name}`),
+        ];
+        if (names.length) lines.push(...names.map((n) => `- ${n}`), '');
+      }
+      const dir = mkdtempSync(join(tmpdir(), 'kairo-chat-'));
+      const file = join(dir, `${safeName(thread.title, 'Chat')}.md`);
+      writeFileSync(file, lines.join('\n'), { mode: 0o600 });
+      zipsMade.add(file); // exportPath accepts it; releaseExport removes it
+      return file;
     },
 
     // A dropped or pasted file, held until its message is sent. The UI sends base64 data.
@@ -538,6 +755,7 @@ export function createKairo(opts: {
 
     // A single file to hand over on export: the file itself, or a .zip of a project folder.
     async exportPath(path: unknown) {
+      if (typeof path === 'string' && zipsMade.has(path)) return path; // a chat export made just now
       const full = resolveFile(path);
       if (!statSync(full).isDirectory()) return full;
       const zip = await zipFolder(full);
@@ -594,6 +812,7 @@ export function createKairo(opts: {
       if (runs.size) throw new Error('Stop the tasks that are running first, then delete.');
       threads.removeAll();
       rmSync(join(opts.dataDir, 'versions'), { recursive: true, force: true }); // plaintext copies of saved versions
+      rmSync(trashRoot, { recursive: true, force: true });
       for (const e of existsSync(outRoot) ? readdirSync(outRoot) : [])
         rmSync(join(outRoot, e), { recursive: true, force: true });
       await profile.set({});

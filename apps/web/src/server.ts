@@ -39,6 +39,41 @@ export function buildServer(token: string, kairo: Kairo) {
         .then(() => ({ ok: true }))
         .catch((e) => fail(reply, e)),
   );
+  // Chat actions. Ids and text are checked again in the core service.
+  const chat = (
+    reply: FastifyReply,
+    run: () => Promise<unknown>,
+  ) => run().then((v) => (v === undefined ? { ok: true } : v), (e) => fail(reply, e));
+  app.post<{ Params: { id: string } }>('/api/threads/:id/delete', (req, reply) =>
+    chat(reply, () => kairo.deleteChat(req.params.id)),
+  );
+  app.post<{ Params: { id: string } }>('/api/threads/:id/restore', (req, reply) =>
+    chat(reply, () => kairo.restoreChat(req.params.id)),
+  );
+  app.post<{ Params: { id: string }; Body: { title?: unknown } }>(
+    '/api/threads/:id/rename',
+    (req, reply) =>
+      chat(reply, () =>
+        typeof req.body?.title === 'string' ? kairo.renameChat(req.params.id, req.body.title) : Promise.reject(new Error('Give the chat a name.')),
+      ),
+  );
+  app.post<{ Params: { id: string }; Body: { pinned?: unknown } }>(
+    '/api/threads/:id/pin',
+    (req, reply) => chat(reply, () => kairo.setChatPinned(req.params.id, req.body?.pinned === true)),
+  );
+  app.post<{ Params: { id: string } }>('/api/threads/:id/export', (req, reply) =>
+    chat(reply, () => kairo.exportChat(req.params.id).then((path) => ({ path }))),
+  );
+  app.post<{ Params: { id: string } }>('/api/threads/:id/regenerate', (req, reply) =>
+    chat(reply, () => kairo.regenerate(req.params.id)),
+  );
+  app.post<{ Params: { id: string }; Body: { text?: unknown } }>(
+    '/api/threads/:id/edit-last',
+    (req, reply) =>
+      chat(reply, () =>
+        typeof req.body?.text === 'string' ? kairo.editLast(req.params.id, req.body.text) : Promise.reject(new Error('Type a message first.')),
+      ),
+  );
   app.get('/api/report', () => kairo.problemReport().then((text) => ({ text })));
   app.post<{
     Body: { threadId?: unknown; text?: unknown; secondOpinion?: unknown; attachments?: unknown };

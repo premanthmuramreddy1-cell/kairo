@@ -36,9 +36,21 @@ export interface KairoAPI {
   getUsage(): Promise<ProviderUsage[]>; // Limits Meter: today's use per provider, for Settings
   listThreads(): Promise<ThreadSummary[]>;
   getThread(id: string): Promise<Thread | null>;
+  deleteChat(threadId: string): Promise<void>; // to trash; Undo for 30 days
+  restoreChat(threadId: string): Promise<void>; // Undo a delete
+  renameChat(threadId: string, title: string): Promise<void>; // title only; the output folder stays put
+  setChatPinned(threadId: string, pinned: boolean): Promise<void>;
+  exportChat(threadId: string): Promise<string>; // Markdown file path; hand it to exportFile
+  regenerate(threadId: string): Promise<{ threadId: string; runId: string }>; // re-runs the last question
+  editLast(threadId: string, text: string): Promise<{ threadId: string; runId: string }>; // edits the last question and re-runs it
   setFeedback(threadId: string, at: number, rating: 'up' | 'down', comment?: string): Promise<void>; // thumbs on a reply
   problemReport(): Promise<string>; // redacted text the user previews and copies
-  send(threadId: string | null, text: string, secondOpinion?: boolean, attachments?: string[]): Promise<{ threadId: string; runId: string }>;
+  send(
+    threadId: string | null,
+    text: string,
+    secondOpinion?: boolean,
+    attachments?: string[],
+  ): Promise<{ threadId: string; runId: string }>;
   addAttachment(name: string, base64: string): Promise<Attachment & { id: string }>; // held until send; ids go to send
   stop(runId: string): Promise<void>;
   onEvent(listener: (e: KairoEvent) => void): () => void;

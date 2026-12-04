@@ -81,6 +81,7 @@ export function chatVersions(dir: string, outDir: string) {
     const bytes = created ? 0 : statSync(full).size;
     const skipped = bytes > MAX_VERSION_BYTES;
     if (!created && !skipped) {
+      mkdirSync(dir, { recursive: true }); // the first overwrite in a chat creates the folder
       copyFileSync(full, blob(id));
       chmodSync(blob(id), 0o600);
     }
