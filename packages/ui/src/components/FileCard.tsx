@@ -13,6 +13,15 @@ const BADGE: Record<File['kind'], string> = {
 };
 const size = (b: number) =>
   b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`;
+// Drawn glyphs per kind (24px grid, stroke only, no emoji).
+const GLYPH: Record<File['kind'], string> = {
+  pptx: 'M4 5h16v11H4z M9 20h6 M12 16v4',
+  docx: 'M7 3h7l4 4v14H7z M10 11h5 M10 14h5 M10 17h3',
+  pdf: 'M7 3h7l4 4v14H7z M10 11h5 M10 14h3',
+  xlsx: 'M4 4h16v16H4z M4 9h16 M4 14h16 M10 4v16',
+  project: 'M9 8l-4 4 4 4 M15 8l4 4-4 4',
+  edit: 'M12 7v10 M7 12h10',
+};
 
 // Rich card for something Kairo made: a file, a code project (with live preview) or a change awaiting approval.
 export function FileCard({
@@ -45,11 +54,26 @@ export function FileCard({
       className={`file-card ${file.kind === 'edit' ? 'edit-card' : ''}`}
       style={{ animationDelay: `${index * 60}ms` }}
     >
-      <span className={`badge badge-${file.kind}`}>{BADGE[file.kind]}</span>
+      <span className={`badge badge-${file.kind}`} aria-hidden>
+        <svg
+          viewBox="0 0 24 24"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d={GLYPH[file.kind]} />
+        </svg>
+        <span className="badge-label">{BADGE[file.kind]}</span>
+      </span>
       <div className="file-meta">
         <strong>{file.name}</strong>
         <span className="muted">
-          {file.kind === 'edit' ? statusText(status) : file.summary} · {size(file.size)}
+          {file.kind === 'edit' ? statusText(status) : file.summary}
+          {file.size ? ` · ${size(file.size)}` : ''}
         </span>
         {file.kind === 'edit' && <span className="muted path">{file.path}</span>}
         {error && (
@@ -75,7 +99,10 @@ export function FileCard({
                 Preview
               </button>
             )}
-            <button onClick={act(api.openFile)}>
+            <button
+              className={file.preview && onPreview ? undefined : 'primary'}
+              onClick={act(api.openFile)}
+            >
               {!desktop
                 ? file.kind === 'project'
                   ? 'Download .zip'

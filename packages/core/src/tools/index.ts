@@ -1,5 +1,11 @@
 import { askUserTool } from './ask.js';
-import { editCodeTool, exportFileTool, readCodeTool, runCodeTool, writeProjectTool } from './code.js';
+import {
+  editCodeTool,
+  exportFileTool,
+  readCodeTool,
+  runCodeTool,
+  writeProjectTool,
+} from './code.js';
 import { documentTool } from './document.js';
 import { FORM_TOOLS } from './forms.js';
 import { pdfTool } from './pdf.js';
@@ -11,7 +17,7 @@ import { calendarAddTool, driveUploadTool, emailDraftTool } from './google.js';
 import { githubPushTool } from './github.js';
 import { spreadsheetTool } from './spreadsheet.js';
 import type { Tool } from './types.js';
-import { fetchPageTool, webSearchTool } from './web.js';
+import { fetchPageTool, researchTool, webSearchTool } from './web.js';
 
 // Deliberately missing: deleting files, sending email/messages, payments. Those tools must not exist.
 export const TOOLS: Tool[] = [
@@ -19,6 +25,7 @@ export const TOOLS: Tool[] = [
   planUpdateTool,
   askUserTool,
   webSearchTool,
+  researchTool,
   fetchPageTool,
   presentationTool,
   documentTool,

@@ -6,7 +6,19 @@ import { TimeTravel } from './TimeTravel';
 type Step = KairoEvent;
 
 // Glass-box timeline inside each reply: plan, every tool call, which model answered.
-export function ThoughtStream({ steps, running, startedAt, durationMs, shots }: { steps: Step[]; running: boolean; startedAt?: number; durationMs?: number; shots?: Shot[] }) {
+export function ThoughtStream({
+  steps,
+  running,
+  startedAt,
+  durationMs,
+  shots,
+}: {
+  steps: Step[];
+  running: boolean;
+  startedAt?: number;
+  durationMs?: number;
+  shots?: Shot[];
+}) {
   const [open, setOpen] = useState(running);
   const [travel, setTravel] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -17,9 +29,13 @@ export function ThoughtStream({ steps, running, startedAt, durationMs, shots }: 
     return () => clearInterval(t);
   }, [running]);
 
-  const plan = [...steps].reverse().find((s): s is Extract<Step, { type: 'plan' }> => s.type === 'plan')?.steps;
+  const plan = [...steps]
+    .reverse()
+    .find((s): s is Extract<Step, { type: 'plan' }> => s.type === 'plan')?.steps;
   const ends = new Map(steps.filter((s) => s.type === 'tool:end').map((s: any) => [s.id, s]));
-  const tools = steps.filter((s): s is Extract<Step, { type: 'tool:start' }> => s.type === 'tool:start');
+  const tools = steps.filter(
+    (s): s is Extract<Step, { type: 'tool:start' }> => s.type === 'tool:start',
+  );
   const models = steps.filter((s): s is Extract<Step, { type: 'model' }> => s.type === 'model');
   const errors = steps.filter((s): s is Extract<Step, { type: 'error' }> => s.type === 'error');
   const lastModel = models.at(-1);
@@ -27,14 +43,22 @@ export function ThoughtStream({ steps, running, startedAt, durationMs, shots }: 
   const busy = running && last?.type === 'busy' ? last : undefined;
   if (!running && !tools.length && !plan && !lastModel) return null;
 
-  const seconds = Math.max(1, Math.round((running ? now - (startedAt ?? now) : durationMs ?? 0) / 1000));
+  const seconds = Math.max(
+    1,
+    Math.round((running ? now - (startedAt ?? now) : (durationMs ?? 0)) / 1000),
+  );
   const count = tools.length + (plan ? 1 : 0);
-  const title = running ? `Working… ${seconds}s` : `Worked for ${seconds} s · ${count} step${count === 1 ? '' : 's'}`;
+  const title = running
+    ? `Working… ${seconds}s`
+    : `Worked for ${seconds} s · ${count} step${count === 1 ? '' : 's'}`;
 
   return (
     <div className={`thought ${running ? 'running' : ''}`}>
       <button className="thought-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <span className="chev" aria-hidden>{open ? '▾' : '▸'}</span> {title}
+        <span className="chev" aria-hidden>
+          {open ? '▾' : '▸'}
+        </span>{' '}
+        {title}
       </button>
       {open && (
         <ol className="thought-body">
@@ -43,22 +67,31 @@ export function ThoughtStream({ steps, running, startedAt, durationMs, shots }: 
             const end = ends.get(t.id) as Extract<Step, { type: 'tool:end' }> | undefined;
             return (
               <li key={t.id} className="step">
-                <span className={`icon ${end ? (end.ok ? 'ok' : 'bad') : 'spin'}`} aria-label={end ? (end.ok ? 'done' : 'failed') : 'working'} />
-                <span>
+                <span
+                  className={`icon ${end ? (end.ok ? 'ok' : 'bad') : 'spin'}`}
+                  aria-label={end ? (end.ok ? 'done' : 'failed') : 'working'}
+                />
+                <span className="step-text">
                   {t.label}
                   {end && !end.ok && <span className="step-note"> — {end.summary}</span>}
                 </span>
+                {end && t.at !== undefined && end.at !== undefined && (
+                  <span className="step-time">{fmtMs(Math.max(0, end.at - t.at))}</span>
+                )}
               </li>
             );
           })}
           {busy && (
             <li className="step meta" role="status">
-              The free models are busy, so Kairo is waiting {busy.seconds}s and will carry on by itself.
+              The free models are busy, so Kairo is waiting {busy.seconds}s and will carry on by
+              itself.
             </li>
           )}
           {running && <li className="step shimmer" aria-hidden />}
           {errors.map((e, i) => (
-            <li key={`e${i}`} className="step error">{e.message}</li>
+            <li key={`e${i}`} className="step error">
+              {e.message}
+            </li>
           ))}
           {lastModel && (
             <li className="step meta">
@@ -85,12 +118,31 @@ export function ThoughtStream({ steps, running, startedAt, durationMs, shots }: 
 }
 
 function PlanList({ steps }: { steps: PlanStep[] }) {
+  const done = steps.filter((s) => s.status === 'done').length;
   return (
     <li className="plan">
+      <div className="plan-head">
+        <span>
+          {done}/{steps.length} done
+        </span>
+        <div
+          className="progress"
+          role="progressbar"
+          aria-label="Plan progress"
+          aria-valuemin={0}
+          aria-valuemax={steps.length}
+          aria-valuenow={done}
+        >
+          <span style={{ width: `${steps.length ? (done / steps.length) * 100 : 0}%` }} />
+        </div>
+      </div>
       <ul>
         {steps.map((s, i) => (
           <li key={i} className={`plan-${s.status}`}>
-            <span aria-hidden>{s.status === 'done' ? '✓' : s.status === 'doing' ? '◐' : '○'}</span> {s.text}
+            <span aria-hidden className="plan-mark">
+              {s.status === 'done' ? '✓' : s.status === 'doing' ? '◐' : '○'}
+            </span>
+            <span>{s.text}</span>
             <span className="sr-only"> ({s.status})</span>
           </li>
         ))}
@@ -98,3 +150,5 @@ function PlanList({ steps }: { steps: PlanStep[] }) {
     </li>
   );
 }
+
+const fmtMs = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);

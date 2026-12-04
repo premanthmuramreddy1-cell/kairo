@@ -263,6 +263,23 @@ export function createKairo(opts: {
           role: 'user',
           content: `(Kairo status, not from the user) A form is open in the browser on page ${form.pages}: "${form.read.title}". Continue it: call browser_read_form, fill the user's answers, and do not reopen it.`,
         });
+      // Tools used earlier in this chat, from the stored steps (toChat drops tool calls from history).
+      const usedTools = thread.messages.flatMap((m) =>
+        (m.steps ?? []).flatMap((s) => (s.type === 'tool:start' ? [s.name] : [])),
+      );
+      const chatOut = join(outRoot, `${safeName(thread.title, 'Untitled chat')} ${thread.id}`); // id keeps same-titled chats apart
+      const hasProject = (() => {
+        try {
+          return (
+            existsSync(chatOut) &&
+            readdirSync(chatOut, { withFileTypes: true }).some(
+              (e) => e.isDirectory() && !e.name.startsWith('.'),
+            )
+          );
+        } catch {
+          return false; // an unreadable folder must not block the send
+        }
+      })();
       thread.messages.push({ role: 'user', text, at: Date.now() });
       thread.updatedAt = Date.now();
       try {
@@ -291,7 +308,7 @@ export function createKairo(opts: {
             router,
             tools: TOOLS,
             ctx: {
-              outDir: join(outRoot, `${safeName(thread.title, 'Untitled chat')} ${thread.id}`), // id keeps same-titled chats apart
+              outDir: chatOut,
               fetch: doFetch,
               proposeEdit: (edit) => {
                 const id = randomUUID();
@@ -307,6 +324,9 @@ export function createKairo(opts: {
             emit,
             signal: controller.signal,
             tier: form?.read ? 'smart' : undefined,
+            formInProgress: Boolean(form?.read),
+            usedTools,
+            hasProject,
             skills: await skills.list().catch(() => []),
           });
           for (const f of result.files)

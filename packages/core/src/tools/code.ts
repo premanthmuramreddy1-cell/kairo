@@ -21,7 +21,9 @@ import {
   resolve,
   sep,
 } from 'node:path';
+import { chromium, type Browser, type Page } from 'playwright-core';
 import { lineDiff } from '../diff.js';
+import { createPreviewServer } from '../preview.js';
 import { hasCommand, runSandboxed } from '../sandbox.js';
 import type { Tool, ToolContext } from './types.js';
 import { untrusted } from './types.js';
@@ -285,22 +287,271 @@ async function commands(
   ];
 }
 
+type BrowserStep =
+  | { click: string }
+  | { fill: [string, string] }
+  | { press: string }
+  | { expectText: string }
+  | { expectVisible: string }
+  | { wait: number }
+  | { reload: true };
+
+const STEP_KINDS = ['click', 'fill', 'press', 'expectText', 'expectVisible', 'wait', 'reload'];
+const STEP_TIMEOUT_MS = 3_000;
+const BROWSER_TIMEOUT_MS = 30_000;
+
+function checkSteps(steps: unknown): BrowserStep[] {
+  if (steps === undefined) return [];
+  need(Array.isArray(steps) && steps.length <= 30, 'steps must be a list of up to 30 steps.');
+  return steps.map((s, i) => {
+    const kind =
+      s && typeof s === 'object' ? Object.keys(s).find((k) => STEP_KINDS.includes(k)) : undefined;
+    need(kind !== undefined, `Step ${i + 1} must be one of: ${STEP_KINDS.join(', ')}.`);
+    const v = (s as Record<string, unknown>)[kind!];
+    if (kind === 'fill')
+      need(
+        Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'string'),
+        `Step ${i + 1}: fill needs [selector, text].`,
+      );
+    else if (kind === 'wait')
+      need(
+        typeof v === 'number' && v >= 0 && v <= 10_000,
+        `Step ${i + 1}: wait is in milliseconds (0 to 10000).`,
+      );
+    else if (kind === 'reload') need(v === true, `Step ${i + 1}: reload is {"reload": true}.`);
+    else need(isText(v), `Step ${i + 1}: ${kind} needs text.`);
+    return s as BrowserStep;
+  });
+}
+
+const firstLine = (e: unknown) =>
+  String((e as Error)?.message ?? e)
+    .split('\n')[0]
+    .trim()
+    .slice(0, 200);
+
+function describeStep(s: BrowserStep): string {
+  if ('click' in s) return `click "${s.click}"`;
+  if ('fill' in s) return `fill "${s.fill[0]}"`;
+  if ('press' in s) return `press ${s.press}`;
+  if ('expectText' in s) return `expect text "${s.expectText}"`;
+  if ('expectVisible' in s) return `expect visible "${s.expectVisible}"`;
+  if ('reload' in s) return 'reload the page';
+  return `wait ${s.wait} ms`;
+}
+
+async function runStep(page: Page, s: BrowserStep): Promise<void> {
+  if ('click' in s) await page.locator(s.click).first().click({ timeout: STEP_TIMEOUT_MS });
+  else if ('fill' in s)
+    await page.locator(s.fill[0]).first().fill(s.fill[1], { timeout: STEP_TIMEOUT_MS });
+  else if ('press' in s) await page.keyboard.press(s.press);
+  else if ('expectText' in s)
+    await page.getByText(s.expectText).first().waitFor({ timeout: STEP_TIMEOUT_MS });
+  else if ('expectVisible' in s)
+    await page
+      .locator(s.expectVisible)
+      .first()
+      .waitFor({ state: 'visible', timeout: STEP_TIMEOUT_MS });
+  else if ('reload' in s) await page.reload({ waitUntil: 'load', timeout: STEP_TIMEOUT_MS * 2 });
+  else await page.waitForTimeout(s.wait);
+}
+
+// Plain-language reason for a failed step; Playwright's own text is kept only for non-timeout errors.
+function stepReason(s: BrowserStep, e: unknown): string {
+  const msg = firstLine(e);
+  if (!/Timeout/i.test(msg)) return msg;
+  if ('click' in s) return `no element matching "${s.click}" could be clicked within 3 s`;
+  if ('fill' in s) return `no field matching "${s.fill[0]}" could be filled within 3 s`;
+  if ('expectText' in s) return `the text "${s.expectText}" did not show up on the page`;
+  if ('expectVisible' in s) return `"${s.expectVisible}" is not visible on the page`;
+  return msg;
+}
+
+// Opens the project's page in headless Chromium, runs the steps, and reports what the user would see go wrong.
+// Only the preview server's origin is reachable: every other request is aborted.
+async function runBrowserCheck(
+  dir: string,
+  entry: string,
+  steps: BrowserStep[],
+  signal?: AbortSignal,
+): Promise<string> {
+  const preview = createPreviewServer(dir);
+  let browser: Browser | undefined;
+  let timedOut = false;
+  const stop = () => {
+    timedOut = true;
+    void browser?.close().catch(() => {});
+  };
+  const timer = setTimeout(stop, BROWSER_TIMEOUT_MS);
+  signal?.addEventListener('abort', stop, { once: true });
+  const errors: string[] = [];
+  const uncaught: string[] = [];
+  const stepLines: string[] = [];
+  let stepFailure: { index: number; label: string; reason: string } | undefined;
+  let loadFailure: string | undefined;
+  let blocked = 0;
+  let popups = 0;
+  let pageText = '';
+  try {
+    const url = await preview.urlFor(join(dir, entry));
+    const origin = new URL(url).origin;
+    const sameOrigin = (u: string) => {
+      try {
+        return new URL(u).origin === origin;
+      } catch {
+        return false;
+      }
+    };
+    try {
+      browser = await chromium.launch({ headless: true });
+    } catch {
+      return 'Browser check FAILED: Chromium is not installed for Kairo. Run "npx playwright install chromium" and try again.';
+    }
+    // Context-wide routing covers popups and extra tabs; page-level routing would miss them.
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    await context.route('**/*', (route) => {
+      if (sameOrigin(route.request().url())) return route.continue();
+      blocked++;
+      return route.abort();
+    });
+    await context.routeWebSocket(
+      () => true,
+      (ws) => {
+        if (sameOrigin(ws.url())) return ws.connectToServer();
+        blocked++;
+        return ws.close();
+      },
+    );
+    const page = await context.newPage();
+    context.on('page', (extra) => {
+      if (extra === page) return;
+      popups++;
+      void extra.close().catch(() => {});
+    });
+    page.on('console', (m) => {
+      if (m.type() !== 'error') return;
+      const loc = m.location().url;
+      // Blocked outside requests are counted separately; a 404 for the favicon is not an app bug.
+      if (loc && !sameOrigin(loc)) return;
+      if (loc.endsWith('/favicon.ico')) return;
+      errors.push(`Console: ${m.text()}`);
+    });
+    page.on('pageerror', (e) => {
+      const msg = `Uncaught error: ${e.message.split('\n')[0]}`;
+      uncaught.push(msg);
+      errors.push(msg);
+    });
+    page.on('requestfailed', (r) => {
+      if (!sameOrigin(r.url()) || r.url().endsWith('/favicon.ico')) return;
+      errors.push(`Failed request: ${r.url()} (${r.failure()?.errorText ?? 'unknown'})`);
+    });
+
+    let loaded = true;
+    await page.goto(url, { waitUntil: 'load', timeout: 10_000 }).catch((e) => {
+      loaded = false;
+      loadFailure = `The page did not load: ${firstLine(e)}`;
+    });
+    for (const [i, s] of steps.entries()) {
+      if (!loaded || stepFailure || timedOut) break;
+      const label = describeStep(s);
+      try {
+        await runStep(page, s);
+        stepLines.push(`${i + 1}. PASS ${label}`);
+      } catch (e) {
+        const reason = stepReason(s, e);
+        stepLines.push(`${i + 1}. FAIL ${label} — ${reason}`);
+        stepFailure = { index: i + 1, label, reason };
+      }
+    }
+    if (loaded && !timedOut)
+      pageText = (
+        await page
+          .locator('body')
+          .innerText({ timeout: STEP_TIMEOUT_MS })
+          .catch(() => '')
+      ).slice(0, 1500);
+  } finally {
+    clearTimeout(timer);
+    await browser?.close().catch(() => {});
+    await preview.close();
+  }
+
+  // The first line is Kairo's own wording; anything the page produced (errors, reasons, text) goes inside untrusted().
+  const headline = timedOut
+    ? `Browser check FAILED: the check ran past ${BROWSER_TIMEOUT_MS / 1000} s and was stopped`
+    : uncaught.length
+      ? 'Browser check FAILED: the page threw an error'
+      : loadFailure
+        ? 'Browser check FAILED: the page did not load'
+        : stepFailure
+          ? `Browser check FAILED at step ${stepFailure.index} (${stepFailure.label})`
+          : `Browser check passed (${steps.length} step${steps.length === 1 ? '' : 's'})`;
+  const problem = timedOut ? undefined : (uncaught[0] ?? loadFailure ?? stepFailure?.reason);
+  const body = [
+    ...(problem ? [`Problem: ${problem}`] : []),
+    'Errors:',
+    errors.length
+      ? errors
+          .slice(0, 10)
+          .map((e) => `- ${e}`)
+          .join('\n')
+      : 'None',
+    '',
+    'Steps:',
+    stepLines.length ? stepLines.join('\n') : steps.length ? '(not run)' : '(page load only)',
+    '',
+    'Page text:',
+    pageText || '(empty)',
+  ].join('\n');
+  const notes: string[] = [];
+  if (blocked)
+    notes.push(`- Blocked ${blocked} request(s) to outside the project (no internet in checks).`);
+  if (popups) notes.push(`- Closed ${popups} extra window(s) the page opened.`);
+  return [
+    headline,
+    ...(notes.length ? ['', 'Notes:', ...notes] : []),
+    '',
+    untrusted('the project page and its check output', body),
+  ].join('\n');
+}
+
 export const runCodeTool: Tool = {
   name: 'run_code',
   description:
-    'Run code in a sandbox folder (20 s limit, no secrets, can only write inside its folder). Languages: python, javascript, c, cpp, java. mode "run" runs a file or a snippet, "test" runs the project\'s tests (pytest/unittest, node --test), "lint" checks syntax. Use it to reproduce errors and prove fixes.',
+    'Run code in a sandbox folder (20 s limit, no secrets, can only write inside its folder). Languages: python, javascript, c, cpp, java. mode "run" runs a file or a snippet, "test" runs the project\'s tests (pytest/unittest, node --test), "lint" checks syntax. mode "browser" (javascript web project) opens index.html (or "file") in headless Chromium, runs optional "steps", and reports console errors, uncaught page errors, failed requests and each step PASS/FAIL. Steps: {click:selector} · {fill:[selector,text]} · {press:key} · {expectText:text} · {expectVisible:selector} · {wait:ms} · {reload:true} (same browser storage, to prove data survives a refresh). Only the project page is reachable; the check stops at the first failing step (30 s total). Use it to reproduce errors and prove fixes.',
   parameters: {
     type: 'object',
     properties: {
       language: { type: 'string', enum: [...LANGUAGES] },
-      mode: { type: 'string', enum: ['run', 'test', 'lint'] },
+      mode: { type: 'string', enum: ['run', 'test', 'lint', 'browser'] },
       project: {
         type: 'string',
         description: 'Project folder from write_project, e.g. "Todo app"',
       },
-      file: { type: 'string', description: 'File to run, relative to the project' },
+      file: {
+        type: 'string',
+        description:
+          'File to run, relative to the project (for mode "browser": the .html page, default index.html)',
+      },
       code: { type: 'string', description: 'A snippet to run instead of a project (mode "run")' },
       stdin: { type: 'string', description: 'Input to feed the program' },
+      steps: {
+        type: 'array',
+        description:
+          'Mode "browser" only, run in order. Each item is one of: {"click":"css selector"}, {"fill":["css selector","text"]}, {"press":"Enter"}, {"expectText":"visible text"}, {"expectVisible":"css selector"}, {"wait":500}, {"reload":true}.',
+        items: {
+          type: 'object',
+          properties: {
+            click: { type: 'string' },
+            fill: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 2 },
+            press: { type: 'string' },
+            expectText: { type: 'string' },
+            expectVisible: { type: 'string' },
+            wait: { type: 'number' },
+            reload: { type: 'boolean' },
+          },
+        },
+      },
     },
     required: ['language'],
   },
@@ -309,11 +560,14 @@ export const runCodeTool: Tool = {
       ? `Running tests in ${a.project}`
       : a.mode === 'lint'
         ? `Checking ${a.project} for errors`
-        : `Running ${a.file ?? `${a.language} code`}`,
+        : a.mode === 'browser'
+          ? `Opening ${a.project} in a browser`
+          : `Running ${a.file ?? `${a.language} code`}`,
   async run(a, ctx) {
     const lang = a.language as Language;
     need(LANGUAGES.includes(lang), `language must be one of: ${LANGUAGES.join(', ')}.`);
     const mode = a.mode ?? 'run';
+    const steps = checkSteps(a.steps);
     let dir: string;
     let file: string | undefined = a.file;
     if (isText(a.code)) {
@@ -332,6 +586,20 @@ export const runCodeTool: Tool = {
           resolve(dir, file).startsWith(dir + sep) && landsInside(dir, resolve(dir, file)),
           'The file must be inside the project.',
         );
+    }
+    if (mode === 'browser') {
+      need(
+        lang === 'javascript',
+        'Browser checks are for web projects: use language "javascript".',
+      );
+      need(!isText(a.code), 'Browser checks need a project folder, not a snippet.');
+      const entry = isText(file) ? file : 'index.html';
+      need(/\.html?$/i.test(entry), 'The page to open must be an .html file.');
+      need(
+        existsSync(join(dir, entry)) && landsInside(dir, join(dir, entry)),
+        `There is no ${entry} in this project. Put index.html at the root or pass "file".`,
+      );
+      return { content: await runBrowserCheck(dir, entry, steps, ctx.signal) };
     }
     // macOS ships a javac stub that exists but fails without a JDK, so actually run it.
     if (lang === 'java') {
