@@ -41,10 +41,11 @@ export function App() {
   const [taskHidden, setTaskHidden] = useState('');
   const [speakReplies, setSpeakReplies] = useState(() => localStorage.getItem('kairo-speak') === 'on');
   const [alerts, setAlerts] = useState(() => localStorage.getItem('kairo-alerts') === 'on');
+  const [secondOpinion, setSecondOpinion] = useState(() => localStorage.getItem('kairo-second-opinion') !== 'off');
   const [draft, setDraft] = useState<{ text: string } | null>(null);
   const [toasts, setToasts] = useState<(Extract<KairoEvent, { type: 'alert' }> & { key: number })[]>([]);
-  const prefs = useRef({ speakReplies, alerts });
-  prefs.current = { speakReplies, alerts };
+  const prefs = useRef({ speakReplies, alerts, secondOpinion });
+  prefs.current = { speakReplies, alerts, secondOpinion };
   // Time-Travel Log pictures: browser views per run, in memory only (they can show personal details).
   const shots = useRef(new Map<string, Shot[]>());
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -80,7 +81,8 @@ export function App() {
   useEffect(() => {
     localStorage.setItem('kairo-speak', speakReplies ? 'on' : 'off');
     localStorage.setItem('kairo-alerts', alerts ? 'on' : 'off');
-  }, [speakReplies, alerts]);
+    localStorage.setItem('kairo-second-opinion', secondOpinion ? 'on' : 'off');
+  }, [speakReplies, alerts, secondOpinion]);
   useEffect(() => {
     setError('');
     if (activeId) loadThread(activeId);
@@ -160,7 +162,7 @@ export function App() {
     setError('');
     setPending(text);
     try {
-      const { threadId } = await api.send(activeId, text);
+      const { threadId } = await api.send(activeId, text, prefs.current.secondOpinion);
       activeRef.current = threadId; // so loadThread accepts the new chat before React re-renders
       setActiveId(threadId);
       await loadThread(threadId);
@@ -301,7 +303,7 @@ export function App() {
         </div>
       )}
       {overlay === 'palette' && <CommandPalette commands={commands} onClose={() => setOverlay('none')} />}
-      {overlay === 'settings' && <Settings theme={theme} setTheme={setTheme} motion={motion} setMotion={setMotion} speak={speakReplies} setSpeak={setSpeakReplies} alerts={alerts} setAlerts={setAlerts} onClose={() => setOverlay('none')} />}
+      {overlay === 'settings' && <Settings theme={theme} setTheme={setTheme} motion={motion} setMotion={setMotion} speak={speakReplies} setSpeak={setSpeakReplies} alerts={alerts} setAlerts={setAlerts} secondOpinion={secondOpinion} setSecondOpinion={setSecondOpinion} onClose={() => setOverlay('none')} />}
     </div>
   );
 }
@@ -309,6 +311,7 @@ export function App() {
 function Message({ m, onSettings, cards, shots }: { m: ThreadMessage; onSettings: () => void; cards: CardActions; shots: Map<string, Shot[]> }) {
   if (m.role === 'user') return <div className="bubble user">{m.text}</div>;
   const failed = m.steps?.some((s) => s.type === 'error');
+  const review = m.steps?.find((s): s is Extract<KairoEvent, { type: 'review' }> => s.type === 'review');
   return (
     <div className="reply">
       {m.steps && <ThoughtStream steps={m.steps} running={false} durationMs={m.durationMs} shots={shots.get(m.steps[0]?.runId ?? '')} />}
@@ -316,6 +319,11 @@ function Message({ m, onSettings, cards, shots }: { m: ThreadMessage; onSettings
         <Markdown text={m.text} />
         {failed && /key|Settings/i.test(m.text) && <button onClick={onSettings}>Open settings</button>}
       </div>
+      {review && (
+        <div className={`review-badge ${review.verdict}`} role="status">
+          {review.verdict === 'checked' ? `Double-checked by ${review.model}` : `Second opinion disagrees: ${review.note}`}
+        </div>
+      )}
       <Files files={m.files ?? []} {...cards} />
     </div>
   );

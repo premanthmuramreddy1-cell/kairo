@@ -31,8 +31,8 @@ export function buildServer(token: string, kairo: Kairo) {
   app.get<{ Params: { id: string } }>('/api/threads/:id', (req, reply) =>
     kairo.getThread(req.params.id).catch((e) => fail(reply, e)),
   );
-  app.post<{ Body: { threadId?: unknown; text?: unknown } }>('/api/send', (req, reply) =>
-    kairo.send(req.body?.threadId ?? null, req.body?.text).catch((e) => fail(reply, e)),
+  app.post<{ Body: { threadId?: unknown; text?: unknown; secondOpinion?: unknown } }>('/api/send', (req, reply) =>
+    kairo.send(req.body?.threadId ?? null, req.body?.text, req.body?.secondOpinion).catch((e) => fail(reply, e)),
   );
   app.post<{ Body: { runId?: unknown } }>('/api/stop', async (req) => {
     await kairo.stop(String(req.body?.runId));

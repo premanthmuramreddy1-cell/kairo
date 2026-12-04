@@ -54,6 +54,7 @@ export interface Router {
     tier: Tier;
     signal?: AbortSignal;
     onWait?: (ms: number) => void;
+    avoid?: Brain; // second opinion: never ask the provider that gave the first answer
   }): Promise<RouterReply>;
   getUsage(): ProviderUsage[];
 }
@@ -139,14 +140,14 @@ export function createRouter(opts: {
     probe = { at: now(), models };
     return models;
   };
-  async function* candidates(routes: { provider: Brain; model: string }[], signal?: AbortSignal) {
+  async function* candidates(routes: { provider: Brain; model: string }[], signal?: AbortSignal, avoid?: Brain) {
     yield* routes;
     const installed = await localModels();
     // Embedding models answer no chat; shortcut: name-based check, upgrade to Ollama's model details if a chat model is named oddly.
     const chat = installed.filter((m) => !/embed/i.test(m));
     const picked = opts.ollamaModel?.();
     const model = picked && installed.includes(picked) ? picked : chat[0];
-    if (model && installed.length && !signal?.aborted) yield { provider: 'ollama' as const, model };
+    if (model && installed.length && !signal?.aborted && avoid !== 'ollama') yield { provider: 'ollama' as const, model };
   }
 
   return {
@@ -157,9 +158,12 @@ export function createRouter(opts: {
         return [{ provider: p, requests: m.requests, tokens: m.tokens, remaining: m.remaining, limit: m.limit, remainingTokens: m.remainingTokens, limitTokens: m.limitTokens }];
       });
     },
-    async chat({ messages, tools, tier, signal, onWait }) {
+    async chat({ messages, tools, tier, signal, onWait, avoid }) {
       // The tier's own models first, then the other tier's, so a busy tier doesn't fail the task.
-      const routes = [...ROUTES[tier], ...ROUTES[tier === 'smart' ? 'fast' : 'smart']];
+      const routes = [...ROUTES[tier], ...ROUTES[tier === 'smart' ? 'fast' : 'smart']].filter(
+        (r) => r.provider !== avoid,
+      );
+      if (!routes.length) throw new AllProvidersFailed('no other provider to ask');
       const problems: string[] = [];
       for (let attempt = 0; attempt < 2; attempt++) {
         if (attempt) {
@@ -176,7 +180,7 @@ export function createRouter(opts: {
           await (opts.sleep ?? sleepFor)(soonest, signal);
           problems.length = 0;
         }
-        for await (const { provider, model } of candidates(routes, signal)) {
+        for await (const { provider, model } of candidates(routes, signal, avoid)) {
           const isLocal = provider === 'ollama';
           const key = isLocal ? undefined : await opts.getKey(provider);
           if (!key && !isLocal) continue;

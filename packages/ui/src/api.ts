@@ -40,7 +40,7 @@ const httpApi: KairoAPI = {
   setKey: (provider, key) => call('/api/keys', { provider, key }),
   listThreads: () => call('/api/threads'),
   getThread: (id) => call(`/api/threads/${encodeURIComponent(id)}`),
-  send: (threadId, text) => call('/api/send', { threadId, text }),
+  send: (threadId, text, secondOpinion) => call('/api/send', { threadId, text, secondOpinion }),
   stop: (runId) => call('/api/stop', { runId }),
   onEvent(listener) {
     // EventSource reconnects by itself if the local server restarts.

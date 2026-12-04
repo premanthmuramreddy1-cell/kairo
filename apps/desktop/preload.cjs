@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('kairo', {
   setKey: (provider, key) => call('setKey', provider, key),
   listThreads: () => call('listThreads'),
   getThread: (id) => call('getThread', id),
-  send: (threadId, text) => call('send', threadId, text),
+  send: (threadId, text, secondOpinion) => call('send', threadId, text, secondOpinion),
   stop: (runId) => call('stop', runId),
   openFile: (path) => call('openFile', path),
   showInFolder: (path) => call('showInFolder', path),

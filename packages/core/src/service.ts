@@ -254,7 +254,7 @@ export function createKairo(opts: {
       runs.get(runId)?.abort();
     },
 
-    async send(threadId: unknown, text: unknown) {
+    async send(threadId: unknown, text: unknown, secondOpinion?: unknown) {
       if (typeof text !== 'string' || !text.trim()) throw new Error('Type a message first.');
       if (text.length > MAX_MESSAGE_CHARS)
         throw new Error('That message is too long. Attach it as a file instead.');
@@ -342,6 +342,7 @@ export function createKairo(opts: {
             formInProgress: Boolean(form?.read),
             usedTools,
             hasProject,
+            secondOpinion: secondOpinion !== false,
             skills: await skills.list().catch(() => []),
             profileFields: Object.keys(await profile.get().catch(() => ({}))),
             summary: thread.summary,

@@ -41,6 +41,7 @@ export type KairoEvent = (
   | { type: 'wait:end'; runId: string; id: string; answer: 'approved' | 'declined' }
   | { type: 'export'; runId: string; path: string } // opens the save dialog (desktop) or a download (web)
   | { type: 'final'; runId: string; text: string }
+  | { type: 'review'; runId: string; verdict: 'checked' | 'disagrees'; provider: Brain; model: string; note?: string } // Second Opinion, from another provider
   | { type: 'error'; runId: string; message: string }
   | { type: 'done'; runId: string; threadId: string }
   // Sent first to every (re)connecting client: runs still going, with what they emitted so far (incl. open approvals).

@@ -21,7 +21,7 @@ export interface KairoAPI {
   getUsage(): Promise<ProviderUsage[]>; // Limits Meter: today's use per provider, for Settings
   listThreads(): Promise<ThreadSummary[]>;
   getThread(id: string): Promise<Thread | null>;
-  send(threadId: string | null, text: string): Promise<{ threadId: string; runId: string }>;
+  send(threadId: string | null, text: string, secondOpinion?: boolean): Promise<{ threadId: string; runId: string }>;
   stop(runId: string): Promise<void>;
   onEvent(listener: (e: KairoEvent) => void): () => void;
   openFile(path: string): Promise<void>; // web: downloads it

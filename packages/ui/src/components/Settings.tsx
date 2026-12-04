@@ -11,7 +11,7 @@ const LABELS: Record<Provider, { name: string; url: string }> = {
 };
 
 // Settings sheet: API keys (encrypted by the shell; the UI only sees set/unset), theme, motion.
-export function Settings(props: { theme: string; setTheme: (t: string) => void; motion: boolean; setMotion: (m: boolean) => void; speak: boolean; setSpeak: (v: boolean) => void; alerts: boolean; setAlerts: (v: boolean) => void; onClose: () => void }) {
+export function Settings(props: { theme: string; setTheme: (t: string) => void; motion: boolean; setMotion: (m: boolean) => void; speak: boolean; setSpeak: (v: boolean) => void; alerts: boolean; setAlerts: (v: boolean) => void; secondOpinion: boolean; setSecondOpinion: (v: boolean) => void; onClose: () => void }) {
   const [status, setStatus] = useState<KeyStatus[]>([]);
   const [usage, setUsage] = useState<ProviderUsage[]>([]);
   const [drafts, setDrafts] = useState<Partial<Record<Provider, string>>>({});
@@ -169,6 +169,9 @@ export function Settings(props: { theme: string; setTheme: (t: string) => void; 
               }}
             />{' '}
             Speak reminders and alerts, and tell me when a task finishes while I'm in another app
+          </label>
+          <label>
+            <input type="checkbox" checked={props.secondOpinion} onChange={(e) => props.setSecondOpinion(e.target.checked)} /> Double-check maths and form answers with a second model
           </label>
         </div>
         <h2>Deadline Radar</h2>

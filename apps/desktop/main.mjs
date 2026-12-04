@@ -36,7 +36,7 @@ async function setupKairo(win) {
   handle('setKey', (provider, key) => kairo.setKey(provider, key));
   handle('listThreads', () => kairo.listThreads());
   handle('getThread', (id) => kairo.getThread(id));
-  handle('send', (threadId, text) => kairo.send(threadId, text));
+  handle('send', (threadId, text, secondOpinion) => kairo.send(threadId, text, secondOpinion));
   handle('stop', (runId) => kairo.stop(runId));
   handle('openFile', async (path) => {
     const error = await shell.openPath(kairo.resolveFile(path));
