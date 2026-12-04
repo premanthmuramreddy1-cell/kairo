@@ -523,14 +523,14 @@ function YourData() {
           <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
         </label>
       </p>
-      <p>
+      <div>
         <p className="muted small">Also disconnects Google and GitHub.</p>
         <HoldButton
           label="Hold to delete everything"
           disabled={typed !== 'DELETE'}
           onConfirm={wipe}
         />
-      </p>
+      </div>
       {error && (
         <p className="error" role="alert">
           {error}
