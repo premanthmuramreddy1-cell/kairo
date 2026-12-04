@@ -264,6 +264,7 @@ a { color: var(--accent); }
 .chip-green { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
 .chip-green .chip-dot, .chip-dot.green { background: var(--ok); }
 .chip-amber { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); }
+.heal-list { list-style: none; margin: 0 0 var(--s-2); padding: 0; display: grid; gap: var(--s-1); }
 .chip-amber .chip-dot, .chip-dot.amber { background: var(--warn); }
 .chip-red .chip-dot, .chip-dot.red { background: var(--danger); }
 .legend { display: flex; gap: 6px; align-items: center; padding: 0 var(--s-2) var(--s-2); margin: 0; }

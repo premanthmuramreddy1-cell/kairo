@@ -37,6 +37,7 @@ export type KairoEvent = (
   | { type: 'file'; runId: string; file: FileCard }
   | { type: 'ask'; runId: string; questions: string[] }
   | { type: 'form'; runId: string; title: string; url: string; fields: FieldChip[]; page: number }
+  | { type: 'heal'; runId: string; title: string; url: string; from: string; to: string } // a saved form's field was renamed; Kairo matched it anyway
   | { type: 'screenshot'; runId: string; image: string } // jpeg data URL of the live browser view
   | { type: 'wait'; runId: string; id: string; kind: WaitKind; title: string; detail: string; fields?: { label: string; value: string; basis?: string }[] }
   | { type: 'wait:end'; runId: string; id: string; answer: 'approved' | 'declined' }

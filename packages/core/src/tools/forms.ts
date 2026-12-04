@@ -10,6 +10,7 @@ import {
   type ProfileKey,
 } from '../forms/profile.js';
 import { checkSite, formKind } from '../forms/site.js';
+import { matchTemplate, remember, signatureOf, templateKey } from '../forms/templates.js';
 import { userFile } from './code.js';
 import { untrusted, type FormsHost, type Tool, type ToolContext } from './types.js';
 import { isText, need, saveNew } from './util.js';
@@ -100,6 +101,43 @@ function chips(h: FormsHost, read: FormRead, profile: Profile): FieldChip[] {
   });
 }
 
+// Matches the saved template for this page. A field renamed since the last fill is still found (by its name or a similar label):
+// the change is reported and saved, and the note goes on the submit card if that field is filled.
+async function healTemplate(h: FormsHost, ctx: ToolContext, read: FormRead) {
+  const uses = new Map<string, string>();
+  const notes: string[] = [];
+  h.state.healed = new Map();
+  if (!h.templates) return { notes, uses };
+  const key = templateKey(read.url);
+  const old = await h.templates.get(key);
+  const { pairs } = matchTemplate(read.fields, old);
+  for (const p of pairs) {
+    uses.set(p.field.id, p.entry.use);
+    if (!p.healedFrom) continue;
+    notes.push(`Kairo adapted to a changed field: "${p.healedFrom}" is now "${p.field.label}".`);
+    h.state.healed.set(
+      p.field.id,
+      `matched a changed field ("${p.healedFrom}" is now "${p.field.label}")`,
+    );
+    ctx.emit({
+      type: 'heal',
+      title: read.title,
+      url: read.url,
+      from: p.healedFrom,
+      to: p.field.label,
+    });
+  }
+  if (notes.length)
+    await h.templates.save(
+      key,
+      old.map((e) => {
+        const p = pairs.find((x) => x.entry === e);
+        return p?.healedFrom ? { ...e, sig: signatureOf(p.field) } : e;
+      }),
+    );
+  return { notes, uses };
+}
+
 // Reads the page, updates the live panel, and describes the form for the model.
 async function describe(ctx: ToolContext, page: Page) {
   const h = host(ctx);
@@ -107,6 +145,7 @@ async function describe(ctx: ToolContext, page: Page) {
   const read = await readForm(page);
   const profile = await h.profile();
   h.state.read = read;
+  const { notes, uses } = await healTemplate(h, ctx, read);
   ctx.emit({
     type: 'form',
     title: read.title,
@@ -125,7 +164,12 @@ async function describe(ctx: ToolContext, page: Page) {
   const keys = fieldKeys(read);
   const lines = read.fields.map((f) => {
     const key = matchProfileKey(f);
-    const src = key ? ` → profile:${key} (${profile[key] ? 'saved' : 'not saved'})` : '';
+    const saved = uses.get(f.id);
+    const src = key
+      ? ` → profile:${key} (${profile[key] ? 'saved' : 'not saved'})`
+      : saved
+        ? ` → last time: ${saved}`
+        : '';
     const opts = f.options?.length ? ` options: ${f.options.join(' / ')}` : '';
     const now = h.state.filled.has(keys.get(f.id)!)
       ? ' (filled)'
@@ -156,9 +200,10 @@ async function describe(ctx: ToolContext, page: Page) {
   return [
     `Page ${h.state.pages}: ${read.title}`,
     ...warn,
+    // Heal notes quote labels written by the site, so they sit inside the untrusted boundary too.
     untrusted(
       read.url,
-      `Fields:\n${lines.join('\n') || '(none)'}\nButtons:\n${buttons.join('\n') || '(none)'}\nPage text:\n${redact(read.text)}`,
+      `${notes.map((n) => n + '\n').join('')}Fields:\n${lines.join('\n') || '(none)'}\nButtons:\n${buttons.join('\n') || '(none)'}\nPage text:\n${redact(read.text)}`,
     ),
   ].join('\n');
 }
@@ -284,7 +329,10 @@ export const browserFillTool: Tool = {
             value: { type: 'string' },
             from: { type: 'string', description: 'profile:<key>, e.g. profile:email' },
             source: { type: 'string', enum: SOURCES },
-            basis: { type: 'string', description: 'computed/checked: how it was worked out or confirmed, max 160 chars' },
+            basis: {
+              type: 'string',
+              description: 'computed/checked: how it was worked out or confirmed, max 160 chars',
+            },
             files: {
               type: 'array',
               items: { type: 'string' },
@@ -310,6 +358,7 @@ export const browserFillTool: Tool = {
     const profile = await h.profile();
     const done: string[] = [];
     const problems: string[] = [];
+    const recorded: { field: FormField; use: string }[] = [];
     const keys = fieldKeys(read);
     for (const f of a.fills as Fill[]) {
       const field = read.fields.find((x) => x.id === f?.id);
@@ -328,11 +377,25 @@ export const browserFillTool: Tool = {
         const files = f.files?.map((p) => userFile(p));
         await fillField(page, field, value, files);
         const shown = files ? files.map((p) => p.split('/').pop()).join(', ') : value;
-        h.state.filled.set(keys.get(field.id)!, { label: field.label, value: shown, source, basis });
+        const heal = h.state.healed?.get(field.id);
+        h.state.filled.set(keys.get(field.id)!, {
+          label: field.label,
+          value: shown,
+          source,
+          basis: [basis, heal].filter(Boolean).join('. ') || undefined,
+        });
+        recorded.push({
+          field,
+          use: f.from ? `profile:${f.from.replace(/^profile:/, '')}` : source,
+        });
         done.push(`"${field.label}"${source === 'profile' ? ' (from profile)' : ''}`);
       } catch (e) {
         problems.push(`"${field.label}": ${(e as Error).message.split('\n')[0]}`);
       }
+    }
+    if (h.templates && recorded.length) {
+      const key = templateKey(read.url);
+      await h.templates.save(key, remember(await h.templates.get(key), recorded));
     }
     ctx.emit({
       type: 'form',

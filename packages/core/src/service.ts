@@ -20,6 +20,7 @@ import { runAgent } from './agent.js';
 import type { KairoEvent, WaitKind } from './events.js';
 import { createBrowser } from './forms/browser.js';
 import { createProfileStore } from './forms/profile.js';
+import { createTemplateStore } from './forms/templates.js';
 import { startPortal } from './forms/portal.js';
 import type { Page } from 'playwright-core';
 import { createKeystore, type Cipher } from './keystore.js';
@@ -122,6 +123,7 @@ export function createKairo(opts: {
   const pendingEdits = new Map<string, PendingEdit>(); // in memory: a restart expires unapproved edits
   const decided = new Map<string, 'applied' | 'discarded'>(); // decisions made while their run was still going
   const profile = createProfileStore(join(opts.dataDir, 'profile.enc'), opts.cipher);
+  const templates = createTemplateStore(join(opts.dataDir, 'form-templates.enc'), opts.cipher);
   const browser = createBrowser({
     profileDir: join(opts.dataDir, 'browser'),
     headless: opts.headlessBrowser,
@@ -218,6 +220,7 @@ export function createKairo(opts: {
       },
       portalUrl: async (path) => (await (portal ??= startPortal())).url(path),
       profile: profile.get,
+      templates,
       waitForUser: waitFor(emit, signal),
       async logApplication(entry) {
         mkdirSync(opts.dataDir, { recursive: true });

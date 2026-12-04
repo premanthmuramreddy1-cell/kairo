@@ -2,6 +2,7 @@ import type { Page } from 'playwright-core';
 import type { Emit, FileCard, PlanStep, WaitKind } from '../events.js';
 import type { FormRead } from '../forms/page.js';
 import type { Profile } from '../forms/profile.js';
+import type { Template } from '../forms/templates.js';
 import type { Radar } from '../radar.js';
 import type { Skills } from '../skills.js';
 import type { Integrations } from '../integrations.js';
@@ -22,9 +23,11 @@ export interface FormsHost {
       }
     >;
     pages: number;
+    healed?: Map<string, string>; // field id on the current page -> note shown on the submit card
   };
   portalUrl(path: string): Promise<string>;
   profile(): Promise<Profile>;
+  templates?: { get(key: string): Promise<Template>; save(key: string, t: Template): Promise<void> };
   // Resolves only from the user's own click in the UI (hold-to-confirm for submits); the model cannot answer it.
   waitForUser(req: {
     kind: WaitKind;

@@ -27,6 +27,8 @@ export function TaskPanel({
   onClose: () => void;
 }) {
   const done = form.fields.filter((f) => f.status === 'green' || f.status === 'amber').length;
+  // A saved form's field was renamed since last time; Kairo matched it anyway. Shown so the user can check it.
+  const heals = steps.filter((s): s is Extract<KairoEvent, { type: 'heal' }> => s.type === 'heal' && s.url === form.url);
   const total = form.fields.length || 1;
   return (
     <aside
@@ -43,6 +45,15 @@ export function TaskPanel({
           ✕
         </button>
       </header>
+      {heals.length > 0 && (
+        <ul className="heal-list" aria-label="Fields Kairo adapted">
+          {heals.map((h, i) => (
+            <li key={i} className="chip chip-amber">
+              <span className="chip-label">Kairo adapted to a changed field: “{h.from}” is now “{h.to}”</span>
+            </li>
+          ))}
+        </ul>
+      )}
       <div
         className="progress"
         role="progressbar"

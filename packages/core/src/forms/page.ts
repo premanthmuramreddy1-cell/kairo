@@ -23,6 +23,8 @@ export interface FormField {
   options?: string[];
   value: string;
   name?: string;
+  aria?: string; // raw aria-label attribute, kept apart from the label so a template can match on it
+  placeholder?: string;
   sensitive?: 'payment' | 'otp' | 'password';
 }
 export interface FormButton {
@@ -116,7 +118,7 @@ const READER = String.raw`(() => {
     }
     const label = labelOf(el);
     const kind = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : ['email', 'tel', 'number', 'date', 'time', 'checkbox', 'file', 'password'].includes(type) ? type : 'text';
-    const f = { id: tag(el, 'k' + n++), kind, label, required: isReq(el, label), value: type === 'checkbox' ? (el.checked ? 'checked' : '') : type === 'file' || type === 'password' ? '' : clean(el.value), name: el.name || undefined };
+    const f = { id: tag(el, 'k' + n++), kind, label, required: isReq(el, label), value: type === 'checkbox' ? (el.checked ? 'checked' : '') : type === 'file' || type === 'password' ? '' : clean(el.value), name: el.name || undefined, aria: clean(el.getAttribute('aria-label')) || undefined, placeholder: clean(el.getAttribute('placeholder')) || undefined };
     if (kind === 'select') f.options = [...el.options].filter((o) => o.value !== '').map((o) => clean(o.text));
     const s = sens(el, label); if (s) f.sensitive = s;
     fields.push(f);
@@ -218,7 +220,11 @@ export const glow = (page: Page, id: string, color: 'typing' | 'done') =>
 
 // Exact option first (case, spacing and punctuation ignored). Otherwise only a single whole-word match counts:
 // "Not applicable" must never pick "No", and a value matching two options is refused, not guessed.
-const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const norm = (t: string) =>
+  t
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
 export const pick = (options: string[], want: string) => {
   const w = norm(want);
   const exact = options.findIndex((o) => norm(o) === w);
