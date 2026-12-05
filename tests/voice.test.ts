@@ -350,3 +350,33 @@ describe("Kairo's voice", () => {
     expect(VOICE_STYLE.pitch).toBeGreaterThan(1); // sweet: a little higher
   });
 });
+
+describe('voice mode', async () => {
+  const { createVad, VOICE_ON, VOICE_OFF } = await import('../packages/ui/src/handsfree.ts');
+  // Feeds one loudness value every 40 ms, as the mic meter does.
+  const run = (levels: number[]) => {
+    const vad = createVad();
+    return levels.map((l, i) => vad.step(l, i * 40)).filter(Boolean);
+  };
+  it('hears a sentence: starts on speech and ends after a second of quiet', () => {
+    const speech = [...Array(3).fill(0), ...Array(20).fill(0.4), ...Array(5).fill(0.1), ...Array(30).fill(0.01)];
+    expect(run(speech)).toEqual(['start', 'end']);
+  });
+  it('keeps listening through short pauses between words', () => {
+    const words = [...Array(10).fill(0.4), ...Array(15).fill(0.01), ...Array(10).fill(0.4), ...Array(40).fill(0.01)];
+    expect(run(words)).toEqual(['start', 'end']);
+  });
+  it('drops a cough or a click, and ignores a single loud blip', () => {
+    expect(run([0.5, ...Array(40).fill(0)])).toEqual([]);
+    expect(run([...Array(4).fill(0.5), ...Array(40).fill(0)])).toEqual(['start', 'short']);
+  });
+  it('knows when to turn voice mode on and off', () => {
+    for (const on of ['activate voice mode', 'Activate voice mode.', 'hey Kairo, start voice mode', 'turn on voice only mode'])
+      expect(VOICE_ON.test(on)).toBe(true);
+    for (const not of ['how do I activate voice mode on my phone?', 'what is voice mode', 'activate the lab booking'])
+      expect(VOICE_ON.test(not)).toBe(false);
+    expect(VOICE_OFF.test('ok exit voice mode')).toBe(true);
+    expect(VOICE_OFF.test('turn off voice mode please')).toBe(true);
+    expect(VOICE_OFF.test('how do I turn off voice mode on my iPhone?')).toBe(false);
+  });
+});

@@ -55,6 +55,8 @@ contextBridge.exposeInMainWorld('kairo', {
   whatsappLink: () => call('whatsappLink'),
   whatsappUnlink: () => call('whatsappUnlink'),
   whatsappInbox: () => call('whatsappInbox'),
+  deadlines: () => call('deadlines'),
+  access: () => call('access'),
   openrouterSignIn: () => call('openrouterSignIn'),
   googleDisconnect: () => call('googleDisconnect'),
   githubConnect: (token) => call('githubConnect', token),

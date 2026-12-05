@@ -27,10 +27,16 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
   return data;
 }
 
-const download = (path: string) => {
+// Fetched first, so a moved or missing file shows its error instead of replacing the page with JSON.
+const download = async (path: string) => {
+  const res = await fetch(`/api/file?token=${webToken()}&path=${encodeURIComponent(path)}`);
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not get that file.');
+  const url = URL.createObjectURL(await res.blob());
   const a = document.createElement('a');
-  a.href = `/api/file?token=${webToken()}&path=${encodeURIComponent(path)}`;
+  a.href = url;
+  a.download = path.split(/[\\/]/).pop() || 'file';
   a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 };
 
 const httpApi: KairoAPI = {
@@ -87,6 +93,8 @@ const httpApi: KairoAPI = {
   googleSignIn: () => call('/api/signin/google', {}),
   whatsappStatus: () => call('/api/whatsapp'),
   whatsappInbox: () => call('/api/whatsapp/inbox'),
+  deadlines: () => call('/api/deadlines'),
+  access: () => call('/api/access'),
   whatsappLink: () => call('/api/whatsapp/link', {}),
   whatsappUnlink: () => call('/api/whatsapp/unlink', {}),
   openrouterSignIn: () => call('/api/signin/openrouter', {}),

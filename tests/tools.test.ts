@@ -3,7 +3,7 @@ import JSZip from 'jszip';
 import { describe, expect, it, vi } from 'vitest';
 import { TOOLS, checkedLookup, htmlToText, isPublicHttpUrl, publicDispatcher } from '@kairo/core';
 import { createServer } from 'node:http';
-import { toolCtx } from './helpers';
+import { tempDir, toolCtx } from './helpers';
 
 // Names resolve to a public address unless a test says otherwise, so these tests never depend on real DNS.
 const dnsLookup = vi.hoisted(() => vi.fn(async () => [{ address: '93.184.216.34', family: 4 }]));
@@ -282,5 +282,87 @@ describe('DNS rebinding guard', () => {
     }) as unknown as typeof fetch });
     await tool('fetch_page').run({ url: 'https://example.com' }, ctx);
     expect((ctx.fetch as any).mock.calls.length).toBeGreaterThan(0);
+  });
+});
+
+describe('computer tools (desktop app)', async () => {
+  const { findFiles, homePath, SYSTEM_TOOLS } = await import('../packages/core/src/tools/system.ts');
+  const { comingUpTool } = await import('../packages/core/src/tools/whatsapp.ts');
+  const { mkdirSync, writeFileSync, utimesSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const tool = (n: string) => SYSTEM_TOOLS.find((t) => t.name === n)!;
+
+  it('are refused outside the desktop app', async () => {
+    const { ctx } = toolCtx();
+    for (const t of SYSTEM_TOOLS) await expect(t.run({ name: 'Notes', target: '~', query: 'x', level: 5 }, ctx)).rejects.toThrow(/desktop app/);
+  });
+
+  it('only open things inside the home folder, and never an app name that is a flag or a command', async () => {
+    expect(() => homePath('/etc/hosts')).toThrow(/home folder|Nothing is at/);
+    expect(() => homePath('~/../../etc')).toThrow(/home folder|Nothing is at/);
+    const { ctx } = toolCtx({ system: { outRoot: tempDir() } });
+    for (const bad of ['-n Calculator', 'Calc & rm -rf ~', 'a;b', '../../bin/sh', ''])
+      expect((await tool('open_app').run({ name: bad }, ctx)).content).toMatch(/not an app name/);
+    expect((await tool('open_on_computer').run({ target: '/etc/hosts' }, ctx)).content).toMatch(/home folder|Nothing is at/);
+    expect((await tool('find_files').run({ query: 'x', folder: '/etc' }, ctx)).content).toMatch(/home folder|Nothing is at/);
+  });
+
+  it('find files by every word in the name, newest first, skipping hidden folders', () => {
+    const root = tempDir();
+    mkdirSync(join(root, 'sem5', 'dbms'), { recursive: true });
+    mkdirSync(join(root, '.secret'));
+    writeFileSync(join(root, 'sem5', 'dbms', 'DBMS Project brief.pdf'), 'x');
+    writeFileSync(join(root, 'dbms project old.pdf'), 'x');
+    writeFileSync(join(root, '.secret', 'dbms project.pdf'), 'x');
+    writeFileSync(join(root, 'project notes.txt'), 'x');
+    utimesSync(join(root, 'dbms project old.pdf'), new Date(2020, 0, 1), new Date(2020, 0, 1));
+    expect(findFiles([root], 'DBMS project').map((h) => h.path.slice(root.length + 1))).toEqual([
+      join('sem5', 'dbms', 'DBMS Project brief.pdf'),
+      'dbms project old.pdf',
+    ]);
+  });
+
+  it('coming_up lists deadlines with their files and the order to start', async () => {
+    const at = new Date(2026, 11, 12).getTime();
+    const { ctx } = toolCtx({
+      deadlines: async () => ({
+        items: [
+          { id: 'wa:1', title: 'submit DBMS project', at, allDay: true, source: 'whatsapp', kind: 'submission', work: 4, startBy: at - 4 * 86_400_000, files: [{ name: 'brief.pdf', path: '/k/brief.pdf' }] },
+          { id: 'cal:1', title: 'Hackathon', at: at + 86_400_000, allDay: true, source: 'calendar' },
+        ],
+      }),
+    });
+    const out = (await comingUpTool.run({}, ctx)).content;
+    expect(out).toContain('submit DBMS project');
+    expect(out).toContain('file: /k/brief.pdf');
+    expect(out).toMatch(/Order to start the work:\n1\. start .* submit DBMS project/);
+    expect(out).toContain('untrusted');
+  });
+});
+
+describe('computer tools: review fixes', async () => {
+  const { findFiles, SYSTEM_TOOLS } = await import('../packages/core/src/tools/system.ts');
+  const { mkdirSync, writeFileSync, symlinkSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const open = SYSTEM_TOOLS.find((t) => t.name === 'open_on_computer')!;
+
+  it('asks before opening any link, and opens nothing when the user says no', async () => {
+    const confirm = vi.fn(async () => 'declined' as const);
+    const { ctx } = toolCtx({ system: { outRoot: tempDir() }, confirm });
+    const out = await open.run({ target: 'https://fees-kairo-login.example/pay' }, ctx);
+    expect(out.content).toMatch(/chose not to open/);
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ kind: 'approve', fields: [{ label: 'Link', value: 'https://fees-kairo-login.example/pay' }] }));
+    const { ctx: bare } = toolCtx({ system: { outRoot: tempDir() } });
+    expect((await open.run({ target: 'https://example.com' }, bare)).content).toMatch(/needs your approval/);
+  });
+
+  it('find_files does not follow links out of the searched folder', () => {
+    const root = tempDir();
+    const elsewhere = tempDir();
+    writeFileSync(join(elsewhere, 'salary sheet.xlsx'), 'x');
+    symlinkSync(elsewhere, join(root, 'shared'));
+    mkdirSync(join(root, 'Invoice.app'));
+    writeFileSync(join(root, 'Invoice.app', 'salary sheet.xlsx'), 'x');
+    expect(findFiles([root], 'salary')).toEqual([]);
   });
 });

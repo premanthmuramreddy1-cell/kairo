@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APP_NAME } from '@kairo/core/config';
 import type {
+  AccessInfo,
   FileCard as File,
   KairoEvent,
   Skill,
@@ -24,9 +25,13 @@ import { LockScreen } from './components/LockScreen';
 import { LoginScreen } from './components/LoginScreen';
 import { Settings } from './components/Settings';
 import { TaskPanel } from './components/TaskPanel';
+import { Deadlines } from './components/Deadlines';
 import { WaitCard } from './components/WaitCard';
 import { ThoughtStream } from './components/ThoughtStream';
 import { useVoice } from './voice';
+import { chime, useHandsFree, VOICE_OFF, VOICE_ON } from './handsfree';
+import { speechText } from './speech';
+import { VoiceMode } from './components/VoiceMode';
 import { checkChatName, groupChats } from './chats';
 import { errorAction, GREETED_KEY, greetingLine } from './onboarding';
 import { createIdleLock, idleLimitMs, readLockPrefs, writeLockPrefs, type LockPrefs } from './lock';
@@ -82,6 +87,10 @@ export function App() {
   }, []);
   const lockedRef = useRef(locked); // read by event handlers so a locked Kairo never speaks chat content
   lockedRef.current = locked;
+  // "Coming up" on the right: a drawer on narrow windows; refreshed when a WhatsApp alert or reminder lands.
+  const [railOpen, setRailOpen] = useState(false);
+  const [railCount, setRailCount] = useState(0);
+  const [railKey, setRailKey] = useState(0);
   const [toasts, setToasts] = useState<
     (Extract<KairoEvent, { type: 'alert' }> & { key: number })[]
   >([]);
@@ -92,6 +101,24 @@ export function App() {
   const [skills, setSkills] = useState<Skill[]>([]);
   const runThread = useRef(new Map<string, string>()); // runId → threadId, for events that carry only the run
   const spokenAsk = useRef(false); // the last message was dictated, so the answer is spoken too
+  // Voice mode: hands-free, full screen; "activate voice mode" turns it on, Esc goes back to the chat.
+  const [voiceMode, setVoiceMode] = useState(false);
+  // The owner's control server can put this copy on hold (waiting for approval) or turn it off.
+  const [access, setAccess] = useState<AccessInfo>();
+  useEffect(() => {
+    let live = true;
+    const load = () => api.access().then((a) => live && setAccess(a), () => {});
+    void load();
+    const t = setInterval(load, 5 * 60_000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, []);
+  const voiceModeRef = useRef(false);
+  voiceModeRef.current = voiceMode;
+  const [vm, setVm] = useState({ heard: '', reply: '', error: '', failed: '' });
+  const [micTry, setMicTry] = useState(0);
   const voice = useVoice({
     onText: async (text) => {
       spokenAsk.current = true;
@@ -104,6 +131,7 @@ export function App() {
   const retryRef = useRef<(() => void) | null>(null);
   const fail = (msg: string, retry?: () => void) => {
     setError(msg);
+    if (voiceModeRef.current) setVm((v) => ({ ...v, error: msg }));
     retryRef.current = retry ?? null;
   };
   const openSettings = (focusKey?: string) => {
@@ -178,6 +206,7 @@ export function App() {
     () =>
       api.onEvent((e) => {
         if (e.type === 'alert') {
+          if (e.kind === 'whatsapp' || e.kind === 'reminder') setRailKey((k) => k + 1);
           // Deadline Radar: toast in the app, desktop notification, and a spoken line if alerts are on.
           const key = Date.now() + Math.random();
           setToasts((t) => [...t.slice(-3), { ...e, key }]);
@@ -216,6 +245,7 @@ export function App() {
           }));
           refreshThreads();
         } else if (e.type === 'done') {
+          setRailKey((k) => k + 1); // a reminder or calendar event may have been added in this chat
           runThread.current.delete(e.runId);
           // Voice + desktop alert for a task that finished while Kairo was in the background.
           if (prefs.current.alerts && (document.hidden || !document.hasFocus())) {
@@ -234,9 +264,10 @@ export function App() {
           if (
             e.type === 'final' &&
             runThread.current.get(e.runId) === activeRef.current &&
-            (prefs.current.speakReplies || spokenAsk.current)
+            (prefs.current.speakReplies || spokenAsk.current || voiceModeRef.current)
           ) {
             spokenAsk.current = false;
+            if (voiceModeRef.current) setVm((v) => ({ ...v, reply: speechText(e.text).slice(0, 400) }));
             if (!lockedRef.current) speak(e.text);
           }
           if (e.type === 'screenshot') {
@@ -271,6 +302,9 @@ export function App() {
   }, [messages.length, pending, activeLive?.steps.length, motion]);
 
   const send = async (text: string, attachments: string[] = []): Promise<boolean> => {
+    // "activate voice mode" (typed, dictated or said) opens voice mode instead of going to the model.
+    if (!attachments.length && VOICE_ON.test(text)) return enterVoice(), true;
+    if (voiceModeRef.current && VOICE_OFF.test(text) && text.length < 60) return exitVoice(), true;
     stopSpeaking();
     setError('');
     setPending(text);
@@ -288,6 +322,19 @@ export function App() {
     }
   };
   const newChat = () => setActiveId(null);
+  const enterVoice = () => {
+    stopSpeaking();
+    voice.cancelTalk();
+    setVm({ heard: '', reply: '', error: '', failed: '' });
+    setVoiceMode(true);
+    chime(true);
+  };
+  const exitVoice = () => {
+    if (!voiceModeRef.current) return;
+    stopSpeaking();
+    setVoiceMode(false);
+    chime(false);
+  };
 
   // Chat actions, shared by the sidebar menu, the message buttons and the command palette.
   const openChat = async (threadId: string) => {
@@ -421,6 +468,12 @@ export function App() {
         id: 'voice',
         label: speakReplies ? 'Stop reading replies aloud' : 'Read replies aloud',
         run: () => setSpeakReplies((v) => !v),
+      },
+      {
+        id: 'voicemode',
+        label: 'Voice mode',
+        hint: 'or say "activate voice mode"',
+        run: enterVoice,
       },
       {
         id: 'motion',
@@ -597,6 +650,14 @@ export function App() {
     .at(-1);
   const taskKey = formEvent ? `${activeId}:${formEvent.url}` : '';
   const showTask = Boolean(formEvent && !previewing && taskHidden !== taskKey);
+  // The drawer belongs to the layout it was opened in: a preview opening or the window crossing a breakpoint closes it.
+  useEffect(() => setRailOpen(false), [Boolean(previewing || showTask)]);
+  useEffect(() => {
+    const wide = [matchMedia('(min-width: 1100px)'), matchMedia('(min-width: 1440px)')];
+    const close = () => setRailOpen(false);
+    wide.forEach((m) => m.addEventListener('change', close));
+    return () => wide.forEach((m) => m.removeEventListener('change', close));
+  }, []);
   const orbState = voice.listening
     ? 'listening'
     : voice.speaking
@@ -606,7 +667,32 @@ export function App() {
         : 'idle';
 
   // Nothing from the chats is rendered while locked.
+  const handsFree = useHandsFree({
+    active: voiceMode && !locked,
+    attempt: micTry,
+    paused: running || voice.speaking || pending !== null,
+    onText: async (text) => {
+      setVm({ heard: text, reply: '', error: '', failed: '' });
+      spokenAsk.current = true;
+      if (!(await send(text))) setVm((v) => ({ ...v, failed: text })); // kept, with "Send it again"
+    },
+    onError: (m) => setVm((v) => ({ ...v, error: m })),
+  });
   if (locked) return <LockScreen onUnlock={() => setLocked(false)} />;
+  if (access?.enabled && (access.status === 'banned' || access.status === 'pending'))
+    return (
+      <main className="held" role="alert">
+        <h1>{access.status === 'banned' ? 'Kairo is turned off' : 'Waiting for approval'}</h1>
+        <p>
+          {access.message ||
+            (access.status === 'banned'
+              ? 'The owner of this copy of Kairo has turned it off.'
+              : 'The owner of this copy of Kairo needs to approve it before you can use it.')}
+        </p>
+        <p className="muted small">Device id {access.id.slice(0, 8)}. Your chats and files stay on this computer.</p>
+        <button onClick={() => void api.access().then(setAccess, () => {})}>Check again</button>
+      </main>
+    );
   if (needLogin)
     return (
       <LoginScreen
@@ -681,6 +767,13 @@ export function App() {
           <span className="chat-title">
             {empty ? '' : (thread?.title ?? pending?.slice(0, 48))}
           </span>
+          <button
+            className="ghost rail-toggle"
+            onClick={() => setRailOpen(true)}
+            aria-label={`Coming up${railCount ? `, ${railCount} items` : ''}`}
+          >
+            Coming up{railCount > 0 && <span className="rail-count">{railCount}</span>}
+          </button>
           <button
             className="ghost"
             onClick={() => setOverlay('palette')}
@@ -783,6 +876,45 @@ export function App() {
           steps={formSteps}
           shots={shots.current.get(formSteps[0]?.runId ?? '')}
           onClose={() => setTaskHidden(taskKey)}
+        />
+      )}
+      <Deadlines
+        open={railOpen}
+        refreshKey={railKey}
+        onClose={() => setRailOpen(false)}
+        onCount={setRailCount}
+        onConnect={(what) => {
+          setRailOpen(false);
+          openSettings(what);
+        }}
+        onPlan={(prompt) => {
+          setRailOpen(false);
+          void send(prompt);
+        }}
+      />
+      {railOpen && <div className="rail-scrim" onClick={() => setRailOpen(false)} />}
+      {voiceMode && (
+        <VoiceMode
+          phase={handsFree.phase}
+          thinking={running || pending !== null}
+          speaking={voice.speaking}
+          level={voice.speaking ? voice.level : handsFree.level}
+          heard={vm.heard}
+          reply={vm.reply}
+          error={vm.error}
+          onExit={exitVoice}
+          onInterrupt={stopSpeaking}
+          failed={vm.failed}
+          onResend={() => {
+            const text = vm.failed;
+            setVm((v) => ({ ...v, failed: '', error: '' }));
+            spokenAsk.current = true;
+            void send(text).then((ok) => !ok && setVm((v) => ({ ...v, failed: text })));
+          }}
+          onRetry={() => {
+            setVm((v) => ({ ...v, error: '' }));
+            setMicTry((n) => n + 1);
+          }}
         />
       )}
       {toasts.length > 0 && (

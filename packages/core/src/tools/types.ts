@@ -8,6 +8,7 @@ import type { Routines } from '../routines.js';
 import type { Skills } from '../skills.js';
 import type { Integrations } from '../integrations.js';
 import type { WhatsApp } from '../whatsapp.js';
+import type { Deadline } from '../deadlines.js';
 
 // What the form tools need from the service. State lives per chat, so a form survives an ask_user pause.
 export interface FormsHost {
@@ -60,6 +61,8 @@ export interface ToolContext {
   skills?: Pick<Skills, 'save' | 'get'>;
   routines?: Pick<Routines, 'add' | 'list' | 'setPaused'>;
   integrations?: Pick<Integrations, 'googleFetch' | 'githubFetch' | 'githubLogin'>;
+  system?: { outRoot: string }; // desktop app: apps, files and settings on the user's own computer
+  deadlines?: () => Promise<{ items: Deadline[] }>; // what is coming up (WhatsApp, calendar, reminders)
   // Approval card only the user's own click answers (same as form submits).
   confirm?(req: {
     kind: WaitKind;

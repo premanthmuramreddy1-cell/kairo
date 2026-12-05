@@ -37,4 +37,6 @@ export {
 } from './routines.js';
 export { createIntegrations, GOOGLE_SCOPES, type IntegrationStatus, type SignIn } from './integrations.js';
 export { createGeminiKey } from './gemini-key.js';
-export { classifyWith, createWhatsApp, type WaItem, type WhatsAppStatus } from './whatsapp.js';
+export { classifyWith, createWhatsApp, validDue, TASK_KINDS, type WaItem, type WaFile, type TaskKind, type WhatsAppStatus } from './whatsapp.js';
+export { gatherDeadlines, planTasks, DEADLINE_DAYS, type Deadline, type CalendarEvent } from './deadlines.js';
+export { createControl, type Access, type AccessInfo, type AccessStatus } from './control.js';

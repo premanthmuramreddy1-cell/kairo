@@ -123,6 +123,7 @@ export function Composer({
       !e.metaKey &&
       !e.ctrlKey &&
       !e.altKey &&
+      !document.querySelector('.voice-mode') && // voice mode already listens
       (!typing(e.target) || (e.target === box.current && !textRef.current));
     const down = (e: KeyboardEvent) => {
       if (!ok(e)) return;

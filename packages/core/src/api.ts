@@ -7,6 +7,14 @@ import type { Skill } from './skills.js';
 import type { Routine } from './routines.js';
 import type { IntegrationStatus } from './integrations.js';
 import type { WaItem, WhatsAppStatus } from './whatsapp.js';
+import type { Deadline } from './deadlines.js';
+import type { AccessInfo } from './control.js';
+export interface DeadlineList {
+  items: Deadline[]; // the soonest DEADLINE_SHOWN
+  more: number; // how many more fall in the window
+  calendar: 'connected' | 'off' | 'failed'; // off: Google is not connected
+  whatsapp: boolean; // linked
+}
 import type { Thread, ThreadSummary } from './store.js';
 import type { ProviderUsage } from './router.js';
 import type { VersionInfo } from './versions.js';
@@ -88,6 +96,9 @@ export interface KairoAPI {
   whatsappLink(): Promise<void>;
   whatsappUnlink(): Promise<void>;
   whatsappInbox(): Promise<WaItem[]>; // sorted messages, newest first
+  // Coming up, soonest first: WhatsApp deadlines, Google Calendar events and reminders (the panel on the right).
+  deadlines(): Promise<DeadlineList>;
+  access(): Promise<AccessInfo>; // standing with the owner's control server
   googleDisconnect(): Promise<void>;
   githubConnect(token: string): Promise<string>; // GitHub login
   githubDisconnect(): Promise<void>;

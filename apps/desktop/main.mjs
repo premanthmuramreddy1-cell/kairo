@@ -13,6 +13,7 @@ import {
 } from 'electron';
 import { copyFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { APP_NAME, createKairo } from '@kairo/core';
 
@@ -26,6 +27,9 @@ async function setupKairo(win) {
     version: app.getVersion(),
     dataDir: app.getPath('userData'),
     outRoot: join(app.getPath('documents'), APP_NAME),
+    systemAccess: true, // open apps, files and links on this Mac or PC when asked
+    // The owner's control server (allow, restrict, ban), only when an address is set.
+    control: { url: process.env.KAIRO_CONTROL_URL || undefined, name: os.hostname().split('.')[0] },
     cipher: {
       encrypt: (plain) => safeStorage.encryptStringAsync(plain),
       decrypt: async (data) => (await safeStorage.decryptStringAsync(data)).result,
@@ -138,6 +142,8 @@ async function setupKairo(win) {
   handle('whatsappLink', () => kairo.whatsappLink());
   handle('whatsappUnlink', () => kairo.whatsappUnlink());
   handle('whatsappInbox', () => kairo.whatsappInbox());
+  handle('deadlines', () => kairo.deadlines());
+  handle('access', () => kairo.access());
   handle('openrouterSignIn', () => kairo.openrouterSignIn());
   handle('googleDisconnect', () => kairo.googleDisconnect());
   handle('githubConnect', (token) => kairo.githubConnect(token));
@@ -167,7 +173,10 @@ async function setupKairo(win) {
 
 app.setName(APP_NAME);
 // One Kairo at a time: a second copy would fight over the same data and the form browser's profile.
-if (!app.requestSingleInstanceLock()) app.exit(0);
+if (!app.requestSingleInstanceLock()) {
+  console.log('Kairo is already open, so this copy closed. Quit the open Kairo first to start it with new settings.');
+  app.exit(0);
+}
 app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1200,

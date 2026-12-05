@@ -11,8 +11,9 @@
     "build:ui": "npm run build:core && vite build packages/ui",
     "start": "npm run build:ui && electron apps/desktop/main.mjs",
     "web": "npm run build:core && node apps/web/src/main.ts",
+    "control": "node apps/control/src/main.ts",
     "test": "npm run build:core && vitest run",
-    "typecheck": "npm run build:core && tsc -p packages/core --noEmit && tsc -p packages/ui --noEmit && tsc -p apps/web --noEmit",
+    "typecheck": "npm run build:core && tsc -p packages/core --noEmit && tsc -p packages/ui --noEmit && tsc -p apps/web --noEmit && tsc -p apps/control --noEmit",
     "format": "prettier --write ."
   },
   "dependencies": {

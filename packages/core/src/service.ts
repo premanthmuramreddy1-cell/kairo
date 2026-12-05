@@ -6,6 +6,9 @@ import { createSkills } from './skills.js';
 import { createRoutines, Deferred } from './routines.js';
 import { createIntegrations } from './integrations.js';
 import { classifyWith, createWhatsApp } from './whatsapp.js';
+import { DEADLINE_DAYS, gatherDeadlines, type CalendarEvent } from './deadlines.js';
+
+const DEADLINE_SHOWN = 60;
 import {
   cpSync,
   existsSync,
@@ -37,6 +40,7 @@ import { buildReport, type ReportEvent } from './feedback.js';
 import { TOOLS, type FormsHost } from './tools/index.js';
 import { safeName } from './tools/util.js';
 import { chatVersions } from './versions.js';
+import { createControl } from './control.js';
 import {
   checkStaged,
   describeAttachment,
@@ -132,8 +136,19 @@ export function createKairo(opts: {
   headlessBrowser?: boolean;
   background?: boolean;
   version?: string; // shown in problem reports
+  systemAccess?: boolean; // desktop app: tools that open apps and files on this computer
+  control?: { url?: string; name?: string }; // the owner's control server (allow, restrict, ban); off without a url
 }) {
   const doFetch = opts.fetch ?? fetch;
+  const control = createControl({
+    url: opts.control?.url,
+    file: join(opts.dataDir, 'control.json'),
+    version: opts.version ?? 'dev',
+    platform: process.platform,
+    name: opts.control?.name,
+    fetch: doFetch,
+  });
+  control.start();
   const recent: ReportEvent[] = []; // last events for problem reports; in memory only
   let lastError: string | undefined;
   const keystore = createKeystore(join(opts.dataDir, 'keys.enc'), opts.cipher);
@@ -183,10 +198,20 @@ export function createKairo(opts: {
     fetch: doFetch,
     setKey: keystore.setKey,
   });
-  // WhatsApp as a linked device: new messages sorted into important or not by the user's own fast model.
+  // WhatsApp as a linked device: new messages sorted into important or not by the user's strongest model.
+  let calendarCache: { at: number; email?: string; events: CalendarEvent[] } | undefined;
+  // Bumped whenever the cached events may be wrong (an event added, Google disconnected, data deleted):
+  // a Google read already in flight then does not store what it got.
+  let calendarGen = 0;
+  const forgetCalendar = () => {
+    calendarGen++;
+    calendarCache = undefined;
+  };
+  const addingEvent = new Set<string>(); // runs that called calendar_add
   const whatsapp = createWhatsApp({
     file: join(opts.dataDir, 'whatsapp.enc'),
     inboxFile: join(opts.dataDir, 'whatsapp-inbox.enc'),
+    fileDir: join(outRoot, 'WhatsApp'), // PDFs and pictures from chats, opened from Coming up
     cipher: opts.cipher,
     classify: classifyWith(async (system, user) => {
       const reply = await router.chat({
@@ -194,9 +219,13 @@ export function createKairo(opts: {
           { role: 'system', content: system },
           { role: 'user', content: user },
         ],
-        tier: 'fast',
+        tier: 'smart', // sorting is judged once per burst; accuracy matters more than a second saved
       });
       return reply.message.content ?? '';
+    }, async () => {
+      const p = await profile.get();
+      const name = p.fullName || [p.firstName, p.lastName].filter(Boolean).join(' ');
+      return [name && `name ${name}`, p.college && `studies at ${p.college}`].filter(Boolean).join('; ') || undefined;
     }),
     alert: (a) => broadcast({ type: 'alert', runId: '', kind: 'whatsapp', ...a }),
   });
@@ -350,6 +379,12 @@ export function createKairo(opts: {
     recent.push({ type: e.type, at: Date.now() });
     if (recent.length > 50) recent.shift();
     if (e.type === 'error') lastError = e.message;
+    // "Coming up" reads Google again once the event exists: at the start and when the run ends.
+    if (e.type === 'tool:start' && e.name === 'calendar_add') {
+      addingEvent.add(e.runId);
+      forgetCalendar();
+    }
+    if (e.type === 'done' && addingEvent.delete(e.runId)) forgetCalendar();
     let received = false;
     for (const l of listeners) {
       try {
@@ -373,6 +408,8 @@ export function createKairo(opts: {
     if (busy.has(threadId)) throw new Deferred('Still working in this chat. Wait or press Stop.');
     if (runs.size >= MAX_PARALLEL_RUNS)
       throw new Deferred('Kairo is already on 3 tasks. Stop one or wait a moment.');
+    const blocked = control.takeMessage(); // banned, waiting for approval, or over today's limit
+    if (blocked) throw new Error(blocked);
     const runId = randomUUID();
     const controller = new AbortController();
     runs.set(runId, controller);
@@ -479,6 +516,8 @@ export function createKairo(opts: {
             skills,
             routines,
             integrations,
+            ...(opts.systemAccess && !control.restricted() ? { system: { outRoot } } : {}),
+            deadlines: () => kairo.deadlines(),
             confirm: waitFor(emit, controller.signal),
           },
           emit,
@@ -618,6 +657,7 @@ export function createKairo(opts: {
         // The message was not saved: drop the copies so a retry with the same chips does not duplicate them.
         for (const f of files) rmSync(f.path, { force: true });
         unreserve(thread.id, runId);
+        control.giveBack(); // not sent: the daily count stays as it was
         throw e;
       }
       return launch(thread, history, runId, controller, text, files, secondOpinion);
@@ -648,6 +688,7 @@ export function createKairo(opts: {
         return started(launch(thread, history, runId, controller, question.text, files, undefined));
       } catch (e) {
         unreserve(thread.id, runId);
+        control.giveBack(); // not sent: the daily count stays as it was
         throw e;
       }
     },
@@ -679,6 +720,7 @@ export function createKairo(opts: {
         return started(launch(thread, history, runId, controller, text.trim(), files, undefined));
       } catch (e) {
         unreserve(thread.id, runId);
+        control.giveBack(); // not sent: the daily count stays as it was
         throw e;
       }
     },
@@ -881,7 +923,9 @@ export function createKairo(opts: {
               .filter((n) => unreadable.some((id) => n.endsWith(` ${id}`)))
               .map((n) => join(outRoot, n))
           : [];
-        for (const dir of [...ownedFolders(chats), ...lost])
+        // WhatsApp first: unlinking stops downloads still on their way, so none lands after the folder is gone.
+        await whatsapp.unlink();
+        for (const dir of [...ownedFolders(chats), ...lost, join(outRoot, 'WhatsApp')])
           rmSync(dir, { recursive: true, force: true });
         rmSync(join(opts.dataDir, 'versions'), { recursive: true, force: true }); // plaintext copies of saved versions
         rmSync(trashRoot, { recursive: true, force: true });
@@ -892,7 +936,7 @@ export function createKairo(opts: {
         await templates.clear();
         rmSync(appsFile, { force: true });
         await integrations.clear();
-        await whatsapp.unlink();
+        forgetCalendar();
         await browser.close();
         // Logins and cookies: the main browser profile and any spare one made while it was busy (browser-<pid>).
         for (const n of readdirSync(opts.dataDir))
@@ -941,7 +985,10 @@ export function createKairo(opts: {
     googleConnect: integrations.googleConnect,
     googleSignIn: integrations.googleSignIn,
     openrouterSignIn: integrations.openrouterSignIn,
-    googleDisconnect: integrations.googleDisconnect,
+    async googleDisconnect() {
+      forgetCalendar();
+      return integrations.googleDisconnect();
+    },
     githubConnect: integrations.githubConnect,
     githubDeviceStart: integrations.githubDeviceStart,
     githubDisconnect: integrations.githubDisconnect,
@@ -949,12 +996,54 @@ export function createKairo(opts: {
     whatsappLink: whatsapp.link,
     whatsappUnlink: whatsapp.unlink,
     whatsappInbox: whatsapp.inbox,
+    async deadlines() {
+      const now = Date.now();
+      const google = (await integrations.status()).google;
+      let calendar: 'connected' | 'off' | 'failed' = google.connected ? 'connected' : 'off';
+      let events: CalendarEvent[] = [];
+      const gen = calendarGen;
+      if (google.connected) {
+        // The panel asks every minute or so; Google is asked at most every 5 minutes.
+        if (calendarCache && calendarCache.email === google.email && now - calendarCache.at < 5 * 60_000)
+          events = calendarCache.events;
+        else
+          try {
+            const u = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');
+            const from = new Date(now);
+            from.setHours(0, 0, 0, 0);
+            u.search = new URLSearchParams({
+              timeMin: from.toISOString(),
+              timeMax: new Date(from.getTime() + (DEADLINE_DAYS + 1) * 86_400_000).toISOString(),
+              singleEvents: 'true',
+              orderBy: 'startTime',
+              maxResults: '50',
+            }).toString();
+            const res = await integrations.googleFetch(u.toString());
+            events = (((await res.json()) as { items?: CalendarEvent[] }).items ?? []).slice(0, 50);
+            if (gen === calendarGen) calendarCache = { at: now, email: google.email, events };
+          } catch {
+            calendar = 'failed';
+          }
+      }
+      const [wa, radarData] = await Promise.all([whatsapp.inbox(), radar.list()]);
+      const all = gatherDeadlines({ whatsapp: wa, events, reminders: radarData.reminders, now });
+      return {
+        items: all.slice(0, DEADLINE_SHOWN),
+        more: Math.max(0, all.length - DEADLINE_SHOWN),
+        calendar,
+        whatsapp: whatsapp.status().state === 'connected',
+      };
+    },
 
     getProfile: profile.get,
     setProfile: profile.set,
     listApplications: async () => readApps().reverse(),
 
+    // This copy's standing with the owner's control server (always "active" when there is none).
+    access: async () => (await control.check(), control.info()),
+
     async close() {
+      control.stop();
       radar.stop();
       await whatsapp.flush(); // messages waiting to be sorted are saved, not lost
       whatsapp.stop();

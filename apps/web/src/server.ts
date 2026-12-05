@@ -227,6 +227,8 @@ export function buildServer(token: string, kairo: Kairo) {
   app.post('/api/signin/google', (_req, reply) => done(kairo.googleSignIn(), reply));
   app.get('/api/whatsapp', (_req, reply) => done(kairo.whatsappStatus(), reply));
   app.get('/api/whatsapp/inbox', (_req, reply) => done(kairo.whatsappInbox(), reply));
+  app.get('/api/deadlines', (_req, reply) => done(kairo.deadlines(), reply));
+  app.get('/api/access', (_req, reply) => done(kairo.access(), reply));
   app.post('/api/whatsapp/link', (_req, reply) => done(kairo.whatsappLink(), reply));
   app.post('/api/whatsapp/unlink', (_req, reply) => done(kairo.whatsappUnlink(), reply));
   app.post('/api/signin/openrouter', (_req, reply) => done(kairo.openrouterSignIn(), reply));

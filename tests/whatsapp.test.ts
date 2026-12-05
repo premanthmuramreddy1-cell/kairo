@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { classifyWith, createWhatsApp, TOOLS, type WaItem } from '@kairo/core';
+import type { SortItem } from '../packages/core/src/whatsapp.ts';
 import { tempDir, testCipher, toolCtx } from './helpers';
 
 // A fake Baileys socket: the test fires its events.
@@ -260,7 +261,7 @@ describe('WhatsApp sorting', () => {
       ],
     });
     await t.wa.flush();
-    expect((await t.wa.inbox()).map((i) => i.text)).toEqual(['fee receipt', 'Exam hall changed']);
+    expect((await t.wa.inbox()).map((i) => i.text)).toEqual(['[picture] fee receipt', 'Exam hall changed']);
   });
 
   it('puts the phone number next to the name the sender chose', async () => {
@@ -329,6 +330,36 @@ describe('classifyWith', () => {
     const user = (chat.mock.calls[0] as unknown as [string, string])[1];
     expect(user.match(/<\/messages>/g)).toHaveLength(1);
     expect(user).toContain('\\u003c/messages>');
+  });
+  it('keeps a real due date on important messages only', async () => {
+    const sentDec = items.map((i) => ({ ...i, at: new Date(2026, 11, 4, 10).getTime() }));
+    const reply =
+      '[{"id":"x:1","important":true,"why":"call by Friday","due":"2026-12-11"},{"id":"x:2","important":false,"why":"ad","due":"2026-12-12"}]';
+    expect(await classifyWith(async () => reply)(sentDec)).toEqual([
+      { id: 'x:1', important: true, why: 'call by Friday', due: '2026-12-11' },
+      { id: 'x:2', important: false, why: 'ad' },
+    ]);
+    for (const due of ['next week', '2026-11-20', '2031-01-01']) {
+      const bad = `[{"id":"x:1","important":true,"why":"x","due":"${due}"}]`; // unreadable, long past, or years away
+      expect((await classifyWith(async () => bad)(sentDec))[0]).not.toHaveProperty('due');
+    }
+  });
+  it('finds the list even after other [brackets] in the reply', async () => {
+    const reply = 'Sorted [2 messages]: [{"id":"x:1","important":true,"why":"asks to call"}]';
+    expect(await classifyWith(async () => reply)(items)).toEqual([{ id: 'x:1', important: true, why: 'asks to call' }]);
+    expect(await classifyWith(async () => 'Nothing to sort: []')(items)).toEqual([]);
+  });
+  it('tells the model when each message was sent, who the user is, and what came before', async () => {
+    const chat = vi.fn(async () => '[]');
+    const at = new Date(2026, 11, 4, 18, 5).getTime(); // a Friday
+    await classifyWith(chat, async () => 'name Asha <b>; studies at VIT')([
+      { ...items[0], at, group: true, toYou: true, before: ['Rep: lab is on Monday'] },
+    ]);
+    const [system, user] = chat.mock.calls[0] as unknown as [string, string];
+    expect(system).toContain('About them: name Asha b; studies at VIT.');
+    expect(user).toContain('"sent":"Fri 2026-12-04 18:05"');
+    expect(user).toContain('"toYou":true');
+    expect(user).toContain('"before":["Rep: lab is on Monday"]');
   });
   it('fails on a reply with no list, so the batch stays unsorted', async () => {
     await expect(classifyWith(async () => 'no idea')(items)).rejects.toThrow();
@@ -470,9 +501,168 @@ describe('WhatsApp security follow-ups', () => {
     expect(readFileSync(join(t.dir, 'whatsapp-inbox.enc'), 'utf8')).toBe('unreadable bytes');
   });
 
+  it('gives the sorter the earlier lines of the same chat', async () => {
+    const t = await linked();
+    await t.sockets[0].fire('messages.upsert', { type: 'notify', messages: [msg('91111@s.whatsapp.net', 'c1', 'Are you free tomorrow?')] });
+    await t.wa.flush();
+    await t.sockets[0].fire('messages.upsert', {
+      type: 'notify',
+      messages: [msg('91111@s.whatsapp.net', 'c2', 'same time as last week', { messageTimestamp: 1_796_000_050 })],
+    });
+    await t.wa.flush();
+    const second = t.classify.mock.calls[1][0] as SortItem[];
+    expect(second[0].before).toEqual(['Ravi: Are you free tomorrow?']);
+  });
+
+  it('marks a group message that @mentions the user or replies to them', async () => {
+    const t = await linked();
+    const mention = { extendedTextMessage: { text: '@Asha send the notes', contextInfo: { mentionedJid: ['919876543210@s.whatsapp.net'] } } };
+    const reply = { extendedTextMessage: { text: 'yes', contextInfo: { participant: '919876543210@s.whatsapp.net' } } };
+    const other = { extendedTextMessage: { text: '@Ravi send it', contextInfo: { mentionedJid: ['91111@s.whatsapp.net'] } } };
+    await t.sockets[0].fire('messages.upsert', {
+      type: 'notify',
+      messages: [
+        msg('120363@g.us', 'm1', '', { message: mention }),
+        msg('120363@g.us', 'm2', '', { message: reply }),
+        msg('120363@g.us', 'm3', '', { message: other }),
+      ],
+    });
+    await t.wa.flush();
+    const sent = t.classify.mock.calls[0][0] as SortItem[];
+    expect(sent.map((i) => !!i.toYou)).toEqual([true, true, false]);
+  });
+
   it('relinking the same account keeps its messages', async () => {
     const t = await linked();
     await relinkAs(t, '919876543210:7@s.whatsapp.net');
     expect((await t.wa.inbox()).map((i) => i.text)).toEqual(['Exam fee due Friday']);
+  });
+});
+
+describe('WhatsApp files and tasks', () => {
+  async function withFiles(download: (m: any) => Promise<Buffer>) {
+    const dir = tempDir();
+    const sockets: ReturnType<typeof fakeSocket>[] = [];
+    const classify = vi.fn(async (items: SortItem[]) =>
+      items.map((i) => ({ id: i.id, important: /submit/i.test(i.text), why: 'submit project', due: '2026-12-12', kind: 'submission' as const, work: 4 })),
+    );
+    const wa = createWhatsApp({
+      file: join(dir, 'whatsapp.enc'),
+      inboxFile: join(dir, 'whatsapp-inbox.enc'),
+      cipher: testCipher(),
+      classify,
+      alert: () => true,
+      makeSocket: async () => (sockets.push(fakeSocket()), sockets.at(-1)!),
+      qrImage: async () => 'data:,',
+      batchMs: 60_000,
+      now: () => 1_796_000_100_000,
+      fileDir: join(dir, 'out', 'WhatsApp'),
+      download,
+    });
+    await wa.link();
+    await sockets[0].fire('connection.update', { connection: 'open' });
+    return { wa, s: sockets[0], classify, dir };
+  }
+  const pdf = (id: string, fileName: string, size = 1000) =>
+    msg('919@s.whatsapp.net', id, '', { message: { documentMessage: { fileName, fileLength: size, mimetype: 'application/pdf' } } });
+
+  it('saves a PDF from a chat, names it in the text, and keeps kind and work from the sorter', async () => {
+    const t = await withFiles(async () => Buffer.from('%PDF-1.4 project brief'));
+    await t.s.fire('messages.upsert', {
+      type: 'notify',
+      messages: [pdf('p', 'DBMS Project.pdf'), msg('919@s.whatsapp.net', 'q', 'this is your project, submit by 12 december')],
+    });
+    await t.wa.flush();
+    const sorted = t.classify.mock.calls[0][0];
+    expect(sorted[0].text).toBe('[file: DBMS Project.pdf]');
+    const [submit, file] = await t.wa.inbox();
+    expect(file.file).toMatchObject({ name: 'DBMS Project.pdf' });
+    expect(readFileSync(file.file!.path, 'utf8')).toContain('project brief');
+    expect(file.file!.path).toContain(join('out', 'WhatsApp', 'Ravi 919'));
+    expect(submit).toMatchObject({ important: true, due: '2026-12-12', kind: 'submission', work: 4 });
+  });
+
+  it('keeps the message, without a copy, when the file is too big or cannot be downloaded', async () => {
+    const t = await withFiles(async () => {
+      throw new Error('media gone');
+    });
+    await t.s.fire('messages.upsert', {
+      type: 'notify',
+      messages: [pdf('a', 'notes.pdf'), pdf('b', 'huge.pdf', 30 * 1024 * 1024)],
+    });
+    await t.wa.flush();
+    const items = await t.wa.inbox();
+    expect(items.map((i) => [i.text, i.file])).toEqual([
+      ['[file: huge.pdf]', undefined],
+      ['[file: notes.pdf]', undefined],
+    ]);
+  });
+
+  it('keeps only a known kind and a sane number of work days', async () => {
+    const at = new Date(2026, 11, 5, 10).getTime();
+    const sort = classifyWith(async () =>
+      JSON.stringify([
+        { id: 'a', important: true, why: 'x', due: '2026-12-12', kind: 'submission', work: 5 },
+        { id: 'b', important: true, why: 'x', due: '2026-12-12', kind: 'homework', work: 99 },
+        { id: 'c', important: true, why: 'x', kind: 'exam', work: 3 }, // no date: no kind either
+      ]),
+    );
+    const out = await sort(['a', 'b', 'c'].map((id) => ({ id, chat: 'c', from: 'f', group: false, text: 't', at })));
+    expect(out).toEqual([
+      { id: 'a', important: true, why: 'x', due: '2026-12-12', kind: 'submission', work: 5 },
+      { id: 'b', important: true, why: 'x', due: '2026-12-12' },
+      { id: 'c', important: true, why: 'x' },
+    ]);
+  });
+});
+
+describe('WhatsApp files: what is never kept', () => {
+  async function linkedWithFiles(download: (m: any) => Promise<Buffer>) {
+    const dir = tempDir();
+    const sockets: ReturnType<typeof fakeSocket>[] = [];
+    const wa = createWhatsApp({
+      file: join(dir, 'whatsapp.enc'),
+      inboxFile: join(dir, 'whatsapp-inbox.enc'),
+      cipher: testCipher(),
+      classify: async (items) => items.map((i) => ({ id: i.id, important: false, why: '' })),
+      alert: () => true,
+      makeSocket: async () => (sockets.push(fakeSocket()), sockets.at(-1)!),
+      qrImage: async () => 'data:,',
+      batchMs: 60_000,
+      now: () => 1_796_000_100_000,
+      fileDir: join(dir, 'out', 'WhatsApp'),
+      download,
+    });
+    await wa.link();
+    await sockets[0].fire('connection.update', { connection: 'open' });
+    return { wa, s: sockets[0], dir };
+  }
+  const doc = (id: string, fileName: string, wrap?: string) => {
+    const inner = { documentMessage: { fileName, fileLength: 100 } };
+    return msg('919@s.whatsapp.net', id, '', { message: wrap ? { [wrap]: { message: inner } } : inner });
+  };
+
+  it('keeps no copy of view-once media or of files that could run a program', async () => {
+    const download = vi.fn(async () => Buffer.from('data'));
+    const t = await linkedWithFiles(download);
+    await t.s.fire('messages.upsert', {
+      type: 'notify',
+      messages: [doc('a', 'secret.pdf', 'viewOnceMessageV2'), doc('b', 'Fee receipt.pkg'), doc('c', 'form.hta'), doc('d', 'notes.pdf')],
+    });
+    await t.wa.flush();
+    const kept = (await t.wa.inbox()).filter((i) => i.file).map((i) => i.file!.name);
+    expect(kept).toEqual(['notes.pdf']);
+    expect(download).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes nothing when WhatsApp is unlinked while a file is downloading', async () => {
+    let finish!: (b: Buffer) => void;
+    const t = await linkedWithFiles(() => new Promise<Buffer>((r) => (finish = r)));
+    const arriving = t.s.fire('messages.upsert', { type: 'notify', messages: [doc('x', 'brief.pdf')] });
+    await tick();
+    await t.wa.unlink();
+    finish(Buffer.from('%PDF'));
+    await arriving;
+    expect(existsSync(join(t.dir, 'out', 'WhatsApp'))).toBe(false);
   });
 });

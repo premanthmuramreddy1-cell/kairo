@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type {
+  AccessInfo,
   Application,
   DataSummary,
   IntegrationStatus,
@@ -46,7 +47,16 @@ export function Settings(props: {
 }) {
   const [status, setStatus] = useState<KeyStatus[]>([]);
   useEffect(() => {
-    if (props.focusKey && status.length) document.getElementById(`key-${props.focusKey}`)?.focus();
+    if (!props.focusKey || !status.length) return;
+    // Connection sections load on their own, so the target may appear a moment later.
+    let tries = 0;
+    const find = setInterval(() => {
+      const el = document.getElementById(`key-${props.focusKey}`);
+      if (el || ++tries > 20) clearInterval(find);
+      el?.scrollIntoView({ block: 'center' });
+      el?.focus();
+    }, 100);
+    return () => clearInterval(find);
   }, [status.length]);
   const [usage, setUsage] = useState<ProviderUsage[]>([]);
   const [drafts, setDrafts] = useState<Partial<Record<Provider, string>>>({});
@@ -443,8 +453,10 @@ function YourData() {
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const load = () => api.dataSummary().then(setSum, (e) => setError(e.message));
+  const [access, setAccess] = useState<AccessInfo>();
   useEffect(() => {
     load();
+    api.access().then(setAccess, () => {});
   }, []);
 
   async function exportAll() {
@@ -505,6 +517,13 @@ function YourData() {
           </li>
         ))}
       </ul>
+      {access?.enabled && (
+        <p className="muted small">
+          This copy checks in with its owner at {access.host} every 30 minutes, sending only an anonymous id
+          ({access.id.slice(0, 8)}), this computer's short name, the system and Kairo's version. The owner can limit or
+          turn off this copy. Standing: {access.status}.
+        </p>
+      )}
       <p>
         <button onClick={exportAll}>Export everything</button>
         {note && (
@@ -630,7 +649,7 @@ function WhatsAppConnection() {
             could be banned. Messages are sorted by your own AI provider and kept encrypted on this device.
           </p>
           {st?.message && <p className="muted small">{st.message}</p>}
-          <button className="primary" onClick={act(api.whatsappLink)}>
+          <button id="key-whatsapp" className="primary" onClick={act(api.whatsappLink)}>
             Link WhatsApp
           </button>
         </>
@@ -719,7 +738,7 @@ function Connections() {
             </button>
           </p>
         ) : st?.oneClick.google ? (
-          <button className="primary" onClick={connectGoogle}>
+          <button id="key-google" className="primary" onClick={connectGoogle}>
             Connect Google
           </button>
         ) : (
@@ -775,7 +794,7 @@ function Connections() {
                 />
               </label>
             </div>
-            <button type="submit" className="primary" disabled={!gid || !gsecret}>
+            <button id="key-google" type="submit" className="primary" disabled={!gid || !gsecret}>
               Connect Google
             </button>
           </form>

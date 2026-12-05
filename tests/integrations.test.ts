@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createGeminiKey, createIntegrations, createKairo, GOOGLE_SCOPES, TOOLS } from '@kairo/core';
 import { buildServer } from '../apps/web/src/server.ts';
@@ -250,6 +250,39 @@ describe('Google tools', () => {
     await expect(
       tool('calendar_add').run({ title: 'x', start: '2026-12-10' }, ctx),
     ).rejects.toThrow('Settings → Connections');
+  });
+});
+
+describe('Coming up', () => {
+  it('lists Google Calendar events next to reminders, asking Google at most every 5 minutes', async () => {
+    let asked = 0;
+    const day = new Date();
+    day.setDate(day.getDate() + 2);
+    day.setHours(10, 0, 0, 0);
+    const { file, cipher, apis } = await connectedGoogle({
+      'GET https://www.googleapis.com/calendar/v3/calendars/primary/events': (_i, url) => {
+        asked++;
+        expect(new URL(url).searchParams.get('singleEvents')).toBe('true');
+        return json({ items: [{ id: 'e1', summary: 'DBMS exam', start: { dateTime: day.toISOString() }, htmlLink: 'https://calendar.google.com/e' }] });
+      },
+    });
+    const kairo = createKairo({ dataDir: dirname(file), outRoot: tempDir(), cipher, fetch: apis.fetch, background: false });
+    const first = await kairo.deadlines();
+    expect(first.calendar).toBe('connected');
+    expect(first.whatsapp).toBe(false);
+    expect(first.items).toEqual([expect.objectContaining({ source: 'calendar', title: 'DBMS exam', at: day.getTime() })]);
+    await kairo.deadlines();
+    expect(asked).toBe(1);
+  });
+
+  it('says the calendar is off when Google is not connected, and failed when Google errors', async () => {
+    const off = createKairo({ dataDir: tempDir(), outRoot: tempDir(), cipher: testCipher(), background: false });
+    expect(await off.deadlines()).toEqual({ items: [], more: 0, calendar: 'off', whatsapp: false });
+    const { file, cipher, apis } = await connectedGoogle({
+      'GET https://www.googleapis.com/calendar/v3/calendars/primary/events': () => json({ error: { message: 'nope' } }, 500),
+    });
+    const broken = createKairo({ dataDir: dirname(file), outRoot: tempDir(), cipher, fetch: apis.fetch, background: false });
+    expect((await broken.deadlines()).calendar).toBe('failed');
   });
 });
 
