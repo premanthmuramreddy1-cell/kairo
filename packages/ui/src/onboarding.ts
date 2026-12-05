@@ -4,8 +4,12 @@ import { greetingFor } from './greeting';
 export const WELCOME_KEY = 'kairo-welcome';
 export const GREETED_KEY = 'kairo-greeted';
 
-// The card stays until dismissed, and comes back while no key is saved so the missing-key path always has guidance.
-export const showWelcome = (stored: string | null, hasKey: boolean) => stored !== 'done' || !hasKey;
+export const WELCOME_CLOSED_KEY = 'kairo-welcome-closed'; // sessionStorage: closed until the app restarts
+
+// The card stays until dismissed, and comes back (next launch) while no key is saved so the missing-key path
+// always has guidance. "Got it" always hides it now, or the button would look broken.
+export const showWelcome = (stored: string | null, hasKey: boolean, closedThisSession = false) =>
+  !closedThisSession && (stored !== 'done' || !hasKey);
 
 export const greetingLine = (hour: number) =>
   `${greetingFor(hour).replace(/[.?!]$/, '')}. Kairo is ready when you are.`;

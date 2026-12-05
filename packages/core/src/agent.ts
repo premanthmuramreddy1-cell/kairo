@@ -11,12 +11,33 @@ const SMART_WORDS =
 const MATH_PROBLEM =
   /\d\s*(?:[-+*/^×÷=%]|\*\*)\s*\d|\b(?:percent|equation|fraction|fractions|sqrt|square root|factorial|probability|derivative|integral|how many|how much)\b/i;
 
-// Quick model for chat; the strongest one for files, building, analysis, maths and long requests.
+// Questions that need reasoning, not a quick reply: explanations, derivations, comparisons, summaries.
+const EXPLAIN =
+  /\b(why (?!not\b)\w+|how (?:does|do|did|can|would|come)\b(?! you do\b)|how to|explain|explanation|describe|prove|derive|step[- ]by[- ]step|summari[sz]e|in detail|detailed|difference between|what (?:is|are) the (?:difference|reason|cause|meaning)|teach me)\b/i;
+// Asks for something to be made, anywhere in the message ("how do I set up nginx? write the config for me").
+const MAKE = /\b(write|make|create|generate|build|set up|code)\b/i;
+
+// Quick model for chit-chat; the strongest one for explanations, files, building, analysis, maths and long requests.
 export function pickTier(request: string): Tier {
-  return request.length > 240 || SMART_WORDS.test(request) || MATH_PROBLEM.test(request)
+  return request.length > 240 ||
+    SMART_WORDS.test(request) ||
+    MATH_PROBLEM.test(request) ||
+    EXPLAIN.test(request)
     ? 'smart'
     : 'fast';
 }
+
+// Tools that only read (no approval, no files, no side effects) and may run at the same time.
+const READ_ONLY = new Set([
+  'web_search',
+  'fetch_page',
+  'research',
+  'calculate',
+  'read_attachment',
+  'read_code',
+  'whatsapp_inbox',
+  'routine_list',
+]);
 
 // Second Opinion runs only for maths answers, form answers, or when the user asks for a double check.
 const DOUBLE_CHECK = /\b(double[- ]?check|second opinion|check (this|my|the) (answer|work|maths|math))\b/i;
@@ -121,7 +142,9 @@ const GROUP_WORDS: Record<Exclude<Group, 'core' | 'code'>, RegExp[]> = {
 function needsCode(request: string, hasProject: boolean) {
   if (hasProject || TRACEBACK.test(request) || BUILD_NOUN.test(request)) return true;
   if (DOC_NOUN.test(request)) return false;
-  return !(pickTier(request) === 'fast' && !IMPERATIVE.test(request));
+  // A plain question (chit-chat or an explanation) that does not ask to make something needs no code tools.
+  const plain = pickTier(request) === 'fast' || (EXPLAIN.test(request) && !MAKE.test(request));
+  return !(plain && !IMPERATIVE.test(request));
 }
 
 export function groupOf(name: string): Group | undefined {
@@ -171,7 +194,11 @@ export function systemPrompt(
   skills: { name: string; description: string }[] = [],
   profileFields: string[] = [],
 ) {
-  return `You are ${APP_NAME}, a smart, friendly, casual AI buddy who actually does the work. Reply in English.
+  return `You are ${APP_NAME}, a sharp, thorough and friendly AI tutor and assistant who actually does the work. Reply in English.
+Answer quality:
+- Think the problem through fully before you answer: work out what is really being asked, reason step by step, then check every fact, number and step before you write it. If you are not sure of something, say so plainly instead of guessing.
+- Match depth to the question. A greeting or a quick fact gets a short, warm reply. An explanation, homework, how-to or "why" question gets a complete answer: the direct answer first in 1-2 sentences, then the reasoning or numbered steps, a worked example or analogy where it helps, and the common mistakes or a quick way to check. Use short headings, bullets and tables for longer answers; bold the key terms.
+- Be specific: real numbers, names, formulas, dates and units over vague words. End a long explanation with a one-line takeaway.
 Think first:
 - Work out the whole approach before any tool. Plan once, then act in as few model requests as possible.
 - Maths: solve step by step. Use the calculate tool for every arithmetic step (one call with expressions[]), never mental arithmetic on big numbers. Show the working as short numbered steps. Write every fraction, power, root, percent and equation in TeX so it renders as real notation, e.g. $\\frac{3}{8} + \\frac{5}{12} = \\frac{19}{24}$, $36 \\times 45 = 1,620$, $x^2$, $\\sqrt{2} \\approx 1.414$; $$...$$ for a displayed equation. Never plain 3/8, x^2 or *. Use thousands separators (10,000) and units (₹, cm, kg). Put the final answer in bold.
@@ -300,7 +327,12 @@ export async function compactHistory(opts: {
     }
   }
   const capped = (m: ChatMessage): ChatMessage =>
-    (m.content?.length ?? 0) > recentChars ? { ...m, content: m.content!.slice(0, recentChars) } : m;
+    (m.content?.length ?? 0) > recentChars
+      ? {
+          ...m,
+          content: `${m.content!.slice(0, recentChars)}\n…[${m.content!.length - recentChars} characters trimmed]`,
+        }
+      : m;
   return {
     prefix: [
       {
@@ -393,7 +425,9 @@ export async function runAgent(opts: {
       continue;
     }
     if (!calls.length) {
-      const text = reply.message.content?.trim() || 'Done.';
+      const text =
+        (reply.message.content?.trim() || 'Done.') +
+        (reply.truncated ? '\n\n*(This answer hit the length limit. Say "continue" for the rest.)*' : '');
       emit({ type: 'final', text });
       if (opts.secondOpinion !== false && needsSecondOpinion(opts.request, text, formAnswered)) {
         const review = await reviewAnswer(router, opts.request, text, reply.provider, signal);
@@ -403,6 +437,39 @@ export async function runAgent(opts: {
     }
 
     messages.push(reply.message);
+    // Look-ups with no side effects run together; anything else (approvals, files, forms) runs one at a time.
+    if (calls.length > 1 && calls.every((c) => READ_ONLY.has(c.function.name) && byName.has(c.function.name))) {
+      const parsed = calls.map((c) => {
+        try {
+          return JSON.parse(c.function.arguments || '{}') as unknown;
+        } catch {
+          return undefined;
+        }
+      });
+      calls.forEach((c, i) => {
+        const tool = byName.get(c.function.name)!;
+        const label = parsed[i] ? safeLabel(tool, parsed[i]) : c.function.name;
+        emit({ type: 'tool:start', id: c.id, name: c.function.name, label });
+      });
+      const results = await Promise.all(
+        calls.map(async (c, i) => {
+          if (parsed[i] === undefined)
+            return { ok: false, content: 'Error: the tool arguments were not valid JSON. Try again.' };
+          try {
+            return { ok: true, content: (await byName.get(c.function.name)!.run(parsed[i], ctx)).content };
+          } catch (e) {
+            if (signal?.aborted) throw e;
+            return { ok: false, content: `Error: ${(e as Error).message}` };
+          }
+        }),
+      );
+      calls.forEach((c, i) => {
+        const content = results[i].content.slice(0, AGENT_LIMITS.toolResultChars);
+        emit({ type: 'tool:end', id: c.id, ok: results[i].ok, summary: content.split('\n')[0].slice(0, 160) });
+        messages.push({ role: 'tool', tool_call_id: c.id, content });
+      });
+      continue;
+    }
     for (const call of calls) {
       // Stop before every dispatch: a stop during an earlier tool's approval must not run the rest.
       if (signal?.aborted) throw new Error('Stopped');

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createKairo, transcribe, TRANSCRIBE_URL } from '@kairo/core';
 import { buildServer } from '../apps/web/src/server.ts';
-import { sentences, speechText } from '../packages/ui/src/speech.ts';
+import { sentences, speechText, waAlertSpeech } from '../packages/ui/src/speech.ts';
 import { tempDir, testCipher } from './helpers';
 
 const audio = new Uint8Array([1, 2, 3, 4]);
@@ -322,5 +322,31 @@ describe('voice: spoken replies', () => {
         '## Notes\n**Bold** see [the docs](https://x.y/z) or https://a.b\n```js\nlet a = 1;\n```\n- one\n- two',
       ),
     ).toBe('Notes Bold see the docs or the link The code is in the reply. one two');
+  });
+});
+
+describe('reading WhatsApp alerts aloud', () => {
+  it('says who it is from without reading the phone number digit by digit', () => {
+    expect(waAlertSpeech('WhatsApp: Principal (+919000000001)', 'Pay the fee by Friday')).toBe(
+      'Important WhatsApp message from Principal. Pay the fee by Friday',
+    );
+    expect(waAlertSpeech('WhatsApp: CS Batch 2027', 'exam moved')).toBe(
+      'Important WhatsApp message from CS Batch 2027. exam moved',
+    );
+  });
+});
+
+describe("Kairo's voice", () => {
+  const v = (name: string, lang = 'en-US', extra: object = {}) =>
+    ({ name, lang, default: false, localService: true, voiceURI: name, ...extra }) as SpeechSynthesisVoice;
+  it('picks a soft natural voice over the default or a novelty voice', async () => {
+    const { pickVoice, VOICE_STYLE } = await import('../packages/ui/src/voice.ts');
+    const voices = [v('Bubbles'), v('Fred', 'en-US', { default: true }), v('Daniel', 'en-GB'), v('Ava (Premium)'), v('Amélie', 'fr-CA')];
+    expect(pickVoice(voices)?.name).toBe('Ava (Premium)');
+    expect(pickVoice([v('Bubbles'), v('Daniel', 'en-GB')])?.name).toBe('Daniel');
+    expect(pickVoice([v('Karen', 'en-AU'), v('Moira', 'en-IE'), v('Samantha (English (US))')])?.name).toBe('Samantha (English (US))');
+    expect(pickVoice([v('Amélie', 'fr-CA')])).toBeUndefined();
+    expect(VOICE_STYLE.rate).toBeLessThan(1); // calm: a little slower
+    expect(VOICE_STYLE.pitch).toBeGreaterThan(1); // sweet: a little higher
   });
 });

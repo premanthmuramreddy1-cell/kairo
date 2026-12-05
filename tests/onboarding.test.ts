@@ -9,6 +9,10 @@ describe('welcome card', () => {
   it('comes back after dismissal when no key is saved', () => {
     expect(showWelcome('done', false)).toBe(true);
   });
+  it('"Got it" hides it for the rest of the session, even with no key saved', () => {
+    expect(showWelcome('done', false, true)).toBe(false);
+    expect(showWelcome(null, false, true)).toBe(false);
+  });
 });
 
 describe('greeting line', () => {

@@ -1,4 +1,4 @@
-import { chromium, type BrowserContext, type Page } from 'playwright-core';
+import type { BrowserContext, Page } from 'playwright-core';
 
 // One persistent Chromium profile (logins survive restarts), shown on screen so the user can watch
 // and take over for CAPTCHAs, OTPs, logins and payments. Each task gets its own tab.
@@ -11,10 +11,13 @@ export function createBrowser(opts: {
   const launch =
     opts.launch ??
     ((dir: string) =>
-      chromium.launchPersistentContext(dir, {
-        headless: opts.headless ?? false,
-        viewport: { width: 1100, height: 800 },
-      }));
+      // Loaded on first use: playwright is heavy and most sessions never open a form.
+      import('playwright-core').then(({ chromium }) =>
+        chromium.launchPersistentContext(dir, {
+          headless: opts.headless ?? false,
+          viewport: { width: 1100, height: 800 },
+        }),
+      ));
   // Another process already holds the profile (a second Kairo, or one that did not shut down): use a
   // separate profile so forms still open. Saved site logins are not shared with it.
   const busy = (e: unknown) => /existing browser session|ProcessSingleton|profile is already in use/i.test(String((e as Error)?.message));

@@ -278,7 +278,7 @@ export function Composer({
         </button>
       )}
       <p className="hint" aria-hidden>
-        ⌘K commands · ↵ send · ⇧↵ new line · hold Space to talk
+        <span className="hint-wide">⌘K commands · </span>↵ send · ⇧↵ new line<span className="hint-wide"> · hold Space to talk</span>
       </p>
       {notice && (
         <p className="error attach-notice" role="alert">

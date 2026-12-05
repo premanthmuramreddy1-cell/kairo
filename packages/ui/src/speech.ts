@@ -23,3 +23,13 @@ export function sentences(text: string): string[] {
   }
   return out;
 }
+
+// Important WhatsApp messages are read aloud unless switched off in Settings → Connections → WhatsApp.
+export const WA_SPEAK_KEY = 'kairo-wa-speak';
+
+// "WhatsApp: Principal (+919000000001)" → "Important WhatsApp message from Principal. <why>. <text>"
+// The number stays on screen; read aloud it is a long string of digits.
+export function waAlertSpeech(title: string, body: string): string {
+  const from = title.replace(/^WhatsApp:\s*/, '').replace(/\s*\(\+\d+\)\s*$/, '');
+  return `Important WhatsApp message from ${from || 'someone'}. ${body}`;
+}

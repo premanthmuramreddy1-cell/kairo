@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import type { FileCard, KairoEvent } from './events.js';
 import type { Cipher } from './keystore.js';
@@ -47,6 +55,8 @@ export function createThreadStore(dir: string, cipher: Cipher) {
     const file = fileOf(id);
     return existsSync(file) ? JSON.parse(await cipher.decrypt(readFileSync(file))) : null;
   };
+
+  const summaries = new Map<string, { stamp: string; summary: ThreadSummary }>();
 
   // A thread that cannot be decrypted is reported as unreadable, never silently dropped.
   async function loadAll(): Promise<{ threads: Thread[]; unreadable: string[] }> {
@@ -123,12 +133,37 @@ export function createThreadStore(dir: string, cipher: Cipher) {
       const title = firstMessage.replace(/\s+/g, ' ').trim().slice(0, 48) || 'New chat';
       return { id: randomUUID(), title, createdAt: now, updatedAt: now, messages: [] };
     },
-    // shortcut: decrypts every thread to list them; fine for hundreds, add an index file past that.
+    // Only files whose size or mtime changed since the last list are decrypted again; deleted files drop out.
     async list(): Promise<ThreadSummary[]> {
-      const { threads } = await loadAll();
-      return threads
-        .map(({ id, title, updatedAt, pinned }) => ({ id, title, updatedAt, pinned }))
-        .sort((a, b) => b.updatedAt - a.updatedAt);
+      const out: ThreadSummary[] = [];
+      const seen = new Set<string>();
+      await Promise.all(
+        readdirSync(dir)
+          .filter((f) => f.endsWith('.enc'))
+          .map(async (f) => {
+            const id = f.slice(0, -4);
+            seen.add(id);
+            try {
+              const st = statSync(join(dir, f));
+              const stamp = `${st.mtimeMs}:${st.size}`;
+              let hit = summaries.get(id);
+              if (hit?.stamp !== stamp) {
+                const t = await get(id);
+                if (!t) return;
+                hit = {
+                  stamp,
+                  summary: { id: t.id, title: t.title, updatedAt: t.updatedAt, pinned: t.pinned },
+                };
+                summaries.set(id, hit);
+              }
+              out.push(hit.summary);
+            } catch {
+              summaries.delete(id); // unreadable chats are reported by loadAll, not listed
+            }
+          }),
+      );
+      for (const id of summaries.keys()) if (!seen.has(id)) summaries.delete(id);
+      return out.sort((a, b) => b.updatedAt - a.updatedAt);
     },
     // Every saved thread, decrypted, plus the ids that could not be read (corrupt or wrong key).
     loadAll,

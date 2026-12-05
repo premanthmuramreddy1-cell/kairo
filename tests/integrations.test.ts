@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { createIntegrations, createKairo, GOOGLE_SCOPES, TOOLS } from '@kairo/core';
+import { createGeminiKey, createIntegrations, createKairo, GOOGLE_SCOPES, TOOLS } from '@kairo/core';
 import { buildServer } from '../apps/web/src/server.ts';
 import { tempDir, testCipher, toolCtx } from './helpers';
 
@@ -255,6 +255,18 @@ describe('Google tools', () => {
 
 describe('GitHub', () => {
   const gh = 'https://api.github.com';
+  it('a token being checked when everything is deleted is not saved', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const apis = fakeApis({ [`GET ${gh}/user`]: async () => (await held, json({ login: 'asha' })) });
+    const integrations = createIntegrations({ file: join(tempDir(), 'g.enc'), cipher: testCipher(), fetch: apis.fetch });
+    const connecting = integrations.githubConnect('github_pat_' + 'a'.repeat(30));
+    await new Promise((r) => setTimeout(r, 10));
+    await integrations.clear();
+    release();
+    await expect(connecting).rejects.toThrow('deleted');
+    expect((await integrations.status()).github).toEqual({ connected: false, login: undefined });
+  });
   function github(existing = false) {
     return fakeApis({
       [`GET ${gh}/user`]: () => json({ login: 'asha' }),
@@ -525,5 +537,242 @@ describe('one-click connect', () => {
 
   it('refuses device sign-in without a GitHub app', async () => {
     await expect(make({}).githubDeviceStart()).rejects.toThrow('not set up');
+  });
+});
+
+// Sign in with Google: the user's own Gemini key, made in a "Kairo" project on their account.
+const CRM = 'https://cloudresourcemanager.googleapis.com/v3';
+const SU = 'https://serviceusage.googleapis.com/v1';
+const KEYS = 'https://apikeys.googleapis.com/v2';
+const cloud = (opts: { project?: boolean; key?: boolean } = {}) => ({
+  [`GET ${CRM}/projects:search`]: () =>
+    json({ projects: opts.project ? [{ projectId: 'kairo-old', displayName: 'Kairo' }] : [{ projectId: 'mine', displayName: 'Kairo thesis' }] }),
+  [`POST ${CRM}/projects`]: () => json({ name: 'operations/cp.1', done: false }),
+  [`GET ${CRM}/operations/cp.1`]: () => json({ name: 'operations/cp.1', done: true, response: { projectId: 'kairo-new' } }),
+  [`POST ${SU}/projects/`]: () => json({ name: 'operations/su.1', done: true }),
+  [`GET ${KEYS}/projects/`]: () =>
+    json({
+      keys: [
+        { name: 'projects/1/locations/global/keys/kx', displayName: 'Kairo' }, // unrestricted: never reused
+        ...(opts.key
+          ? [{ name: 'projects/1/locations/global/keys/k0', displayName: 'Kairo', restrictions: { apiTargets: [{ service: 'generativelanguage.googleapis.com' }] } }]
+          : []),
+      ],
+    }),
+  [`POST ${KEYS}/projects/`]: () => json({ name: 'operations/ak.1', done: false }),
+  [`GET ${KEYS}/operations/ak.1`]: () => json({ name: 'operations/ak.1', done: true, response: { name: 'projects/1/locations/global/keys/k1' } }),
+  [`GET ${KEYS}/projects/1/locations/global/keys/k1/keyString`]: () => json({ keyString: 'AIza-new' }),
+  [`GET ${KEYS}/projects/1/locations/global/keys/k0/keyString`]: () => json({ keyString: 'AIza-old' }),
+});
+const noSleep = async () => {};
+
+describe('createGeminiKey', () => {
+  it('creates a Kairo project, turns on Gemini, and makes a key restricted to Gemini', async () => {
+    const { fetch, calls } = fakeApis(cloud());
+    expect(await createGeminiKey('at', { fetch, sleep: noSleep })).toEqual({ key: 'AIza-new', project: 'kairo-new' });
+    const created = calls.find((c) => c.method === 'POST' && c.url === `${CRM}/projects`)!;
+    expect(created.body.displayName).toBe('Kairo');
+    expect(created.body.projectId).toMatch(/^kairo-[0-9a-f]{8}$/);
+    const enable = calls.find((c) => c.url.includes(':batchEnable'))!;
+    expect(enable.url).toContain('/projects/kairo-new/');
+    expect(enable.body.serviceIds).toContain('generativelanguage.googleapis.com');
+    const key = calls.find((c) => c.method === 'POST' && c.url.startsWith(KEYS))!;
+    expect(key.body.restrictions.apiTargets).toEqual([{ service: 'generativelanguage.googleapis.com' }]);
+  });
+
+  it('reuses the Kairo project and key from an earlier sign-in', async () => {
+    const { fetch, calls } = fakeApis(cloud({ project: true, key: true }));
+    expect(await createGeminiKey('at', { fetch, sleep: noSleep, project: 'kairo-old' })).toEqual({ key: 'AIza-old', project: 'kairo-old' });
+    expect(calls.filter((c) => c.method === 'POST' && !c.url.includes(':batchEnable'))).toEqual([]);
+  });
+
+  it('never adopts a project named Kairo that this Kairo did not create', async () => {
+    const { fetch, calls } = fakeApis(cloud({ project: true, key: true }));
+    expect((await createGeminiKey('at', { fetch, sleep: noSleep })).project).toBe('kairo-new');
+    expect(calls.some((c) => c.method === 'POST' && c.url === `${CRM}/projects`)).toBe(true);
+  });
+
+  it('says what to do when Google Cloud terms are not accepted', async () => {
+    const { fetch } = fakeApis({
+      ...cloud(),
+      [`POST ${CRM}/projects`]: () => json({ error: { message: 'User has not accepted the Terms of Service.' } }, 400),
+    });
+    await expect(createGeminiKey('at', { fetch, sleep: noSleep })).rejects.toThrow('console.cloud.google.com');
+  });
+});
+
+describe('sign-in page', () => {
+  const setup = (extra: Parameters<typeof fakeApis>[0] = {}) => {
+    const apis = fakeApis({
+      'POST https://oauth2.googleapis.com/token': () =>
+        json({ access_token: 'at-1', expires_in: 3600, refresh_token: 'rt-1', id_token: idToken('asha@example.com') }),
+      ...cloud(),
+      ...extra,
+    });
+    const setKey = vi.fn(async () => undefined);
+    const integrations = createIntegrations({
+      file: join(tempDir(), 'integrations.enc'),
+      cipher: testCipher(),
+      fetch: apis.fetch,
+      apps: { googleClientId: CLIENT, googleClientSecret: 'secret-123456' },
+      setKey,
+      sleep: noSleep,
+    });
+    return { ...apis, setKey, integrations };
+  };
+  const settled = async (i: { status: () => Promise<{ signIn?: { state: string } }> }) => {
+    for (let n = 0; n < 100; n++) {
+      const s = (await i.status()).signIn;
+      if (s && s.state !== 'waiting' && s.state !== 'working') return s;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('sign-in never settled');
+  };
+
+  it('Google sign-in asks for Cloud access, connects Google and saves a Gemini key', async () => {
+    const { integrations, setKey } = setup();
+    const { url } = await integrations.googleSignIn();
+    const u = new URL(url);
+    expect(u.searchParams.get('scope')).toContain('https://www.googleapis.com/auth/cloud-platform');
+    expect((await integrations.status()).signIn).toEqual({ provider: 'google', state: 'waiting' });
+    const back = new URL(u.searchParams.get('redirect_uri')!);
+    back.searchParams.set('state', u.searchParams.get('state')!);
+    back.searchParams.set('code', 'c-1');
+    expect((await globalThis.fetch(back)).status).toBe(200);
+    expect(await settled(integrations)).toEqual({ provider: 'google', state: 'done', message: 'Your Gemini key is ready.' });
+    expect(setKey).toHaveBeenCalledWith('gemini', 'AIza-new');
+    expect((await integrations.status()).google).toMatchObject({ connected: true, email: 'asha@example.com' });
+  });
+
+  it('Google sign-in reports a key setup failure and saves no key', async () => {
+    const { integrations, setKey } = setup({
+      [`POST ${CRM}/projects`]: () => json({ error: { message: 'Quota exceeded for project creation' } }, 429),
+    });
+    const u = new URL((await integrations.googleSignIn()).url);
+    const back = new URL(u.searchParams.get('redirect_uri')!);
+    back.searchParams.set('state', u.searchParams.get('state')!);
+    back.searchParams.set('code', 'c-1');
+    await globalThis.fetch(back);
+    const s = await settled(integrations);
+    expect(s).toMatchObject({ state: 'failed' });
+    expect((s as { message: string }).message).toContain('project limit');
+    expect(setKey).not.toHaveBeenCalled();
+  });
+
+  it('Google sign-in refuses plainly when no Google client is set up', async () => {
+    const integrations = createIntegrations({
+      file: join(tempDir(), 'integrations.enc'),
+      cipher: testCipher(),
+      apps: {},
+      setKey: async () => undefined,
+    });
+    await expect(integrations.googleSignIn()).rejects.toThrow('Paste a Gemini key instead');
+  });
+
+  it('OpenRouter sign-in swaps the code (with the PKCE verifier) for a key and saves it', async () => {
+    const { integrations, setKey, calls } = setup({
+      'POST https://openrouter.ai/api/v1/auth/keys': () => json({ key: 'sk-or-v1-abc' }),
+    });
+    const u = new URL((await integrations.openrouterSignIn()).url);
+    expect(u.origin + u.pathname).toBe('https://openrouter.ai/auth');
+    expect(u.searchParams.get('code_challenge_method')).toBe('S256');
+    const back = new URL(u.searchParams.get('callback_url')!);
+    back.searchParams.set('code', 'or-code');
+    expect((await globalThis.fetch(back)).status).toBe(200);
+    expect(await settled(integrations)).toMatchObject({ provider: 'openrouter', state: 'done' });
+    expect(setKey).toHaveBeenCalledWith('openrouter', 'sk-or-v1-abc');
+    const swap = calls.find((c) => c.url.endsWith('/auth/keys'))!;
+    expect(swap.body.code).toBe('or-code');
+    const challenge = createHash('sha256').update(swap.body.code_verifier).digest('base64url');
+    expect(challenge).toBe(u.searchParams.get('code_challenge'));
+  });
+
+  it('ignores an OpenRouter callback that does not carry the sign-in nonce', async () => {
+    const { integrations, setKey } = setup({
+      'POST https://openrouter.ai/api/v1/auth/keys': () => json({ key: 'sk-or-v1-abc' }),
+    });
+    const u = new URL((await integrations.openrouterSignIn()).url);
+    const real = new URL(u.searchParams.get('callback_url')!);
+    const forged = new URL(real.origin + real.pathname);
+    expect((await globalThis.fetch(forged)).status).toBe(400);
+    expect((await integrations.status()).signIn).toMatchObject({ state: 'waiting' });
+    real.searchParams.set('code', 'or-code');
+    expect((await globalThis.fetch(real)).status).toBe(200);
+    expect(await settled(integrations)).toMatchObject({ state: 'done' });
+    expect(setKey).toHaveBeenCalledWith('openrouter', 'sk-or-v1-abc');
+  });
+
+  it('starting a sign-in and walking away keeps an existing Google connection', async () => {
+    const { integrations } = setup();
+    const u = new URL((await integrations.googleSignIn()).url);
+    const back = new URL(u.searchParams.get('redirect_uri')!);
+    back.searchParams.set('state', u.searchParams.get('state')!);
+    back.searchParams.set('code', 'c-1');
+    await globalThis.fetch(back);
+    await settled(integrations);
+    await integrations.googleSignIn(); // abandoned: the browser tab is closed
+    expect((await integrations.status()).google).toMatchObject({ connected: true, email: 'asha@example.com' });
+  });
+
+  it('a late result from an older sign-in does not overwrite a newer one', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const { integrations } = setup({
+      [`GET ${CRM}/projects:search`]: async () => (await held, json({ projects: [] })),
+    });
+    const u = new URL((await integrations.googleSignIn()).url);
+    const back = new URL(u.searchParams.get('redirect_uri')!);
+    back.searchParams.set('state', u.searchParams.get('state')!);
+    back.searchParams.set('code', 'c-1');
+    await globalThis.fetch(back); // attempt 1 is now creating its key
+    await integrations.googleSignIn(); // attempt 2 starts
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await integrations.status()).signIn).toEqual({ provider: 'google', state: 'waiting' });
+  });
+
+  it('a cancelled OpenRouter sign-in is reported as failed', async () => {
+    const { integrations, setKey } = setup();
+    const u = new URL((await integrations.openrouterSignIn()).url);
+    await globalThis.fetch(new URL(u.searchParams.get('callback_url')!));
+    expect(await settled(integrations)).toMatchObject({ state: 'failed', message: 'OpenRouter sign-in was cancelled.' });
+    expect(setKey).not.toHaveBeenCalled();
+  });
+
+  it('an OpenRouter sign-in still finishing when everything is deleted saves no key', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const { integrations, setKey, calls } = setup({
+      'POST https://openrouter.ai/api/v1/auth/keys': async () => (await held, json({ key: 'sk-or-v1-late' })),
+    });
+    const u = new URL((await integrations.openrouterSignIn()).url);
+    const back = new URL(u.searchParams.get('callback_url')!);
+    back.searchParams.set('code', 'or-code');
+    const page = globalThis.fetch(back); // answers once the key swap ends
+    for (let n = 0; n < 100 && !calls.some((c) => c.url.endsWith('/auth/keys')); n++) await new Promise((r) => setTimeout(r, 10));
+    await integrations.clear();
+    release();
+    await page;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(setKey).not.toHaveBeenCalled();
+    expect((await integrations.status()).signIn?.state).not.toBe('done');
+  });
+
+  it('a Google sign-in still finishing when everything is deleted saves no tokens and no key', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const { integrations, setKey } = setup({
+      [`GET ${CRM}/projects:search`]: async () => (await held, json({ projects: [] })),
+    });
+    const u = new URL((await integrations.googleSignIn()).url);
+    const back = new URL(u.searchParams.get('redirect_uri')!);
+    back.searchParams.set('state', u.searchParams.get('state')!);
+    back.searchParams.set('code', 'c-1');
+    await globalThis.fetch(back); // tokens are in, the key is being made
+    await integrations.clear();
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(setKey).not.toHaveBeenCalled();
+    expect((await integrations.status()).google).toMatchObject({ connected: false });
   });
 });

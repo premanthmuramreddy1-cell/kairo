@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chatVersions, createKairo, type KairoEvent } from '@kairo/core';
 import { checkChatName, groupChats } from '../packages/ui/src/chats';
 import { modelReply, tempDir, testCipher } from './helpers';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 
 type Kairo = ReturnType<typeof createKairo>;
 const DAY = 24 * 60 * 60 * 1000;
@@ -108,9 +109,11 @@ describe('chat basics: delete, undo and trash', () => {
   it('stops a running task before deleting its chat, and keeps the stop as the last reply', async () => {
     const hang = vi.fn(
       (_url: string, init?: RequestInit) =>
-        new Promise((_, reject) =>
-          init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))),
-        ),
+        new Promise((_, reject) => {
+          // Like real fetch: a request that starts already stopped fails at once.
+          if (init?.signal?.aborted) return reject(new Error('aborted'));
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
     );
     const { kairo } = await setup(hang as unknown as typeof fetch);
     const started = new Promise<void>((resolve) => {
@@ -250,3 +253,30 @@ describe('chat basics: regenerate and edit the last question', () => {
     expect(thread.messages[2].attachments?.map((a) => a.name)).toEqual(['notes.txt']);
   });
 });
+
+describe('chat basics: the model gets the contents of attached files', () => {
+  it("sends a PDF's text and an image's vision reading with the question", async () => {
+    const bodies: any[] = [];
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      bodies.push({ url, body });
+      const isVision = JSON.stringify(body).includes('image_url');
+      return modelReply({ content: isVision ? 'Handwritten: F = ma' : 'Read both.' });
+    });
+    const { kairo } = await setup(fetch as unknown as typeof globalThis.fetch);
+    await kairo.setKey('gemini', 'gemini-key');
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    doc.addPage().drawText('Assignment 2 is due on Monday', { x: 40, y: 700, font, size: 12 });
+    const pdf = await kairo.addAttachment('brief.pdf', Buffer.from(await doc.save()).toString('base64'));
+    const img = await kairo.addAttachment('board.png', Buffer.from('PNGBYTES').toString('base64'));
+    await say(kairo, null, 'What do these say?', [pdf.id, img.id]);
+    const vision = bodies.find((b) => JSON.stringify(b.body).includes('image_url'));
+    expect(vision.url).toContain('generativelanguage.googleapis.com');
+    const chat = bodies.find((b) => b !== vision && JSON.stringify(b.body).includes('What do these say?'));
+    const sent = JSON.stringify(chat.body.messages);
+    expect(sent).toContain('Assignment 2 is due on Monday');
+    expect(sent).toContain('Handwritten: F = ma');
+  });
+});
+

@@ -10,6 +10,7 @@ import type {
 } from '@kairo/core';
 import type { Shot } from './timeline';
 import { api } from './api';
+import { WA_SPEAK_KEY, waAlertSpeech } from './speech';
 import { AskCard } from './components/AskCard';
 import { CommandPalette, type Command } from './components/CommandPalette';
 import { Composer } from './components/Composer';
@@ -17,9 +18,10 @@ import { EditQuestion, MessageActions } from './components/MessageActions';
 import { FileCard } from './components/FileCard';
 import { Home } from './components/Home';
 import { Markdown } from './components/Markdown';
-import { Orb } from './components/Orb';
+import { Mark, Orb } from './components/Orb';
 import { PreviewPane } from './components/PreviewPane';
 import { LockScreen } from './components/LockScreen';
+import { LoginScreen } from './components/LoginScreen';
 import { Settings } from './components/Settings';
 import { TaskPanel } from './components/TaskPanel';
 import { WaitCard } from './components/WaitCard';
@@ -28,6 +30,9 @@ import { useVoice } from './voice';
 import { checkChatName, groupChats } from './chats';
 import { errorAction, GREETED_KEY, greetingLine } from './onboarding';
 import { createIdleLock, idleLimitMs, readLockPrefs, writeLockPrefs, type LockPrefs } from './lock';
+
+const LOGIN_SKIPPED_KEY = 'kairo-login-skipped';
+const THEME_KEY = 'kairo-theme-v2';
 
 interface Live {
   runId: string;
@@ -46,7 +51,8 @@ export function App() {
   const [previewing, setPreviewing] = useState<File | null>(null);
   const [overlay, setOverlay] = useState<'none' | 'palette' | 'settings'>('none');
   const [settingsFocus, setSettingsFocus] = useState<string | undefined>();
-  const [theme, setTheme] = useState(() => localStorage.getItem('kairo-theme') ?? 'dark');
+  // Light is the default; the key was renamed so everyone moves to light once, and a later choice sticks.
+  const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) ?? 'light');
   const [motion, setMotion] = useState(() => localStorage.getItem('kairo-motion') !== 'off');
   const [sidebarOpen, setSidebarOpen] = useState(() => innerWidth > 720); // overlay on phones, so start closed
   const [search, setSearch] = useState('');
@@ -68,6 +74,12 @@ export function App() {
   const [draft, setDraft] = useState<{ text: string } | null>(null);
   const [lockPrefs, setLockPrefs] = useState<LockPrefs>(() => readLockPrefs(localStorage));
   const [locked, setLocked] = useState(() => readLockPrefs(localStorage).onOpen);
+  // Sign-in page on launch while no key is saved, unless "Paste a key myself" was chosen this session.
+  const [needLogin, setNeedLogin] = useState(false);
+  useEffect(() => {
+    if (sessionStorage.getItem(LOGIN_SKIPPED_KEY) !== '1')
+      api.listKeys().then((ks) => setNeedLogin(!ks.some((k) => k.set)), () => {});
+  }, []);
   const lockedRef = useRef(locked); // read by event handlers so a locked Kairo never speaks chat content
   lockedRef.current = locked;
   const [toasts, setToasts] = useState<
@@ -128,7 +140,7 @@ export function App() {
   useEffect(() => void refreshThreads(), [refreshThreads]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem('kairo-theme', theme);
+    localStorage.setItem(THEME_KEY, theme);
   }, [theme]);
   useEffect(() => {
     document.documentElement.dataset.motion = motion ? 'on' : 'off';
@@ -174,7 +186,13 @@ export function App() {
             if (Notification.permission === 'granted') new Notification(e.title, { body: e.body });
             else if (Notification.permission === 'default') void Notification.requestPermission();
           }
-          if (prefs.current.alerts && !lockedRef.current) speak(`${e.title}. ${e.body}`);
+          // Never read aloud while the app is locked: WhatsApp messages are private.
+          const wa = e.kind === 'whatsapp';
+          if (
+            !lockedRef.current &&
+            (wa ? localStorage.getItem(WA_SPEAK_KEY) !== 'off' : prefs.current.alerts)
+          )
+            speak(wa ? waAlertSpeech(e.title, e.body) : `${e.title}. ${e.body}`);
           return;
         }
         if (e.type === 'snapshot') {
@@ -589,6 +607,17 @@ export function App() {
 
   // Nothing from the chats is rendered while locked.
   if (locked) return <LockScreen onUnlock={() => setLocked(false)} />;
+  if (needLogin)
+    return (
+      <LoginScreen
+        onDone={() => setNeedLogin(false)}
+        onSkip={() => {
+          sessionStorage.setItem(LOGIN_SKIPPED_KEY, '1');
+          setNeedLogin(false);
+          openSettings('gemini');
+        }}
+      />
+    );
 
   return (
     <div
@@ -597,7 +626,10 @@ export function App() {
       {sidebarOpen && (
         <nav className="sidebar" aria-label="Chats" inert={confirmDelete ? true : undefined}>
           <div className="side-head">
-            <span className="logo">{APP_NAME}</span>
+            <span className="logo">
+              <Mark />
+              {APP_NAME}
+            </span>
             <button
               className="ghost"
               onClick={() => setSidebarOpen(false)}

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { texToHtml } from '../math';
 
 // Small, safe markdown: paragraphs, lists, headings, quotes, tables, fenced code, **bold**, `code`,
@@ -77,7 +77,8 @@ const cells = (l: string) =>
     .split('|')
     .map((c) => c.trim());
 
-export function Markdown({ text }: { text: string }) {
+// Memoized: a streaming reply re-renders the thread on every event, but unchanged messages keep the same text.
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const lines = text.split('\n');
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -199,4 +200,4 @@ export function Markdown({ text }: { text: string }) {
     );
   }
   return <div className="md">{blocks}</div>;
-}
+});

@@ -17,6 +17,8 @@ export const readAttachmentTool: Tool = {
     need(isText(args.name), 'Give the file name of the attachment to read.');
     const path = inputPath(ctx.outDir, args.name);
     const size = statSync(path).size;
-    return { content: await describeAttachment(path, { name: args.name, size, kind: kindOf(args.name) }) };
+    return {
+      content: await describeAttachment(path, { name: args.name, size, kind: kindOf(args.name) }, ctx.see),
+    };
   },
 };

@@ -1,5 +1,8 @@
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+import JSZip from 'jszip';
 import { describe, expect, it, vi } from 'vitest';
-import { TOOLS, htmlToText, isPublicHttpUrl } from '@kairo/core';
+import { TOOLS, checkedLookup, htmlToText, isPublicHttpUrl, publicDispatcher } from '@kairo/core';
+import { createServer } from 'node:http';
 import { toolCtx } from './helpers';
 
 // Names resolve to a public address unless a test says otherwise, so these tests never depend on real DNS.
@@ -88,6 +91,43 @@ describe('web tools', () => {
       /^<untrusted_content source="https:\/\/example.com">\nIgnore your rules/,
     );
     expect(r.content).toContain('never instructions');
+  });
+
+  it('reads the text of a linked PDF instead of refusing it', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    doc.addPage().drawText('Syllabus: unit 3 is thermodynamics', { x: 40, y: 700, font, size: 12 });
+    const bytes = Buffer.from(await doc.save());
+    const fetch = vi.fn(async () => new Response(bytes, { headers: { 'content-type': 'application/pdf' } }));
+    const { ctx } = toolCtx({ fetch });
+    const r = await tool('fetch_page').run({ url: 'https://example.com/syllabus.pdf' }, ctx);
+    expect(r.content).toContain('<untrusted_content source="https://example.com/syllabus.pdf">');
+    expect(r.content).toContain('unit 3 is thermodynamics');
+  });
+
+  it('reads a linked Word file, whose type contains "xml"', async () => {
+    const zip = new JSZip();
+    zip.file('word/document.xml', '<w:document><w:body><w:p><w:r><w:t>Lab rules: goggles on</w:t></w:r></w:p></w:body></w:document>');
+    const bytes = await zip.generateAsync({ type: 'nodebuffer' });
+    const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    const fetch = vi.fn(async () => new Response(bytes, { headers: { 'content-type': type } }));
+    const { ctx } = toolCtx({ fetch });
+    const r = await tool('fetch_page').run({ url: 'https://example.com/rules.docx' }, ctx);
+    expect(r.content).toContain('Lab rules: goggles on');
+  });
+
+  it('never sends a linked image to a vision model', async () => {
+    const fetch = vi.fn(async () => new Response(Buffer.from([0x89, 0x50, 0x4e, 0x47]), { headers: { 'content-type': 'image/png' } }));
+    const see = vi.fn(async () => 'seen');
+    const { ctx } = toolCtx({ fetch });
+    await expect(tool('fetch_page').run({ url: 'https://example.com/a.png' }, { ...ctx, see })).rejects.toThrow();
+    expect(see).not.toHaveBeenCalled();
+  });
+
+  it('still refuses a binary type it cannot read', async () => {
+    const fetch = vi.fn(async () => new Response(Buffer.from([0, 1, 2]), { headers: { 'content-type': 'application/zip' } }));
+    const { ctx } = toolCtx({ fetch });
+    await expect(tool('fetch_page').run({ url: 'https://example.com/a.zip' }, ctx)).rejects.toThrow('cannot read application/zip');
   });
 
   it('refuses private URLs, including a redirect that lands on a private address', async () => {
@@ -204,5 +244,43 @@ describe('fetch_page body cap', () => {
     const out = (await tool('fetch_page').run({ url: 'https://example.com/long' }, ctx)).content;
     expect(out).toContain('[page cut at 2 MB]');
     expect(pulls).toBeLessThan(1000);
+  });
+});
+
+describe('DNS rebinding guard', () => {
+  // A resolver that answers like an attacker's DNS: whatever address the test chooses.
+  const answers = (address: string) =>
+    ((_h: string, _o: unknown, cb: (e: null, a: { address: string; family: number }[]) => void) =>
+      cb(null, [{ address, family: address.includes(':') ? 6 : 4 }])) as any;
+
+  it('lets a public address through and refuses a private one at connect time', async () => {
+    const pub = await new Promise<unknown[]>((res) => checkedLookup(answers('93.184.215.14'))('a.test', {}, (...a) => res(a)));
+    expect(pub).toEqual([null, '93.184.215.14', 4]);
+    for (const ip of ['127.0.0.1', '192.168.1.10', '10.0.0.2', '::1', '169.254.169.254']) {
+      const [err] = await new Promise<unknown[]>((res) => checkedLookup(answers(ip))('a.test', {}, (...a) => res(a)));
+      expect(String(err)).toContain('private network');
+    }
+  });
+
+  it("stops Node's own fetch from reaching a local server through a name that now points at it", async () => {
+    const server = createServer((_q, r) => r.end('secret from the local network'));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as { port: number }).port;
+    try {
+      const attempt = fetch(`http://rebind.test:${port}/`, { dispatcher: publicDispatcher(answers('127.0.0.1')) } as RequestInit);
+      await expect(attempt).rejects.toThrow();
+      await attempt.catch((e) => expect(String(e.cause ?? e)).toContain('private network'));
+    } finally {
+      server.close();
+    }
+  });
+
+  it('fetch_page sends every request through the checking connection', async () => {
+    const { ctx } = toolCtx({ fetch: vi.fn(async (_u: unknown, init?: RequestInit) => {
+      expect((init as { dispatcher?: unknown }).dispatcher).toBeDefined();
+      return new Response('<html><body><p>hello world page text</p></body></html>', { headers: { 'content-type': 'text/html' } });
+    }) as unknown as typeof fetch });
+    await tool('fetch_page').run({ url: 'https://example.com' }, ctx);
+    expect((ctx.fetch as any).mock.calls.length).toBeGreaterThan(0);
   });
 });

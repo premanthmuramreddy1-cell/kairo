@@ -7,6 +7,7 @@ import type { Radar } from '../radar.js';
 import type { Routines } from '../routines.js';
 import type { Skills } from '../skills.js';
 import type { Integrations } from '../integrations.js';
+import type { WhatsApp } from '../whatsapp.js';
 
 // What the form tools need from the service. State lives per chat, so a form survives an ask_user pause.
 export interface FormsHost {
@@ -54,6 +55,8 @@ export interface ToolContext {
   proposeEdit?(edit: { path: string; before: string; after: string }): string;
   forms?: FormsHost;
   radar?: Pick<Radar, 'addReminder' | 'addWatch'>;
+  whatsapp?: Pick<WhatsApp, 'inbox' | 'status'>;
+  see?: (data: Buffer, mime: string) => Promise<string>; // reads an image attachment with a vision model
   skills?: Pick<Skills, 'save' | 'get'>;
   routines?: Pick<Routines, 'add' | 'list' | 'setPaused'>;
   integrations?: Pick<Integrations, 'googleFetch' | 'githubFetch' | 'githubLogin'>;

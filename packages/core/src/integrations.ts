@@ -2,17 +2,25 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname } from 'node:path';
+import { createGeminiKey } from './gemini-key.js';
 import type { Cipher } from './keystore.js';
 
 // Connections to the user's own Google and GitHub accounts. Secrets stay encrypted here; the UI only sees status.
 interface Data {
   google?: { clientId: string; clientSecret: string; refreshToken?: string; email?: string };
+  geminiProject?: string; // the Cloud project Kairo created for the Gemini key, reused on the next sign-in
   github?: { token: string; login: string };
 }
 export interface IntegrationStatus {
   google: { configured: boolean; connected: boolean; email?: string };
   github: { connected: boolean; login?: string };
   oneClick: { google: boolean; github: boolean }; // Kairo's own OAuth apps are set up: plain Connect buttons
+  signIn?: SignIn; // the last "Sign in with Google / OpenRouter", for the login page to follow
+}
+export interface SignIn {
+  provider: 'google' | 'openrouter';
+  state: 'waiting' | 'working' | 'done' | 'failed'; // waiting = browser open; working = creating the key
+  message?: string;
 }
 // Kairo's own OAuth apps (public client IDs, not user secrets). Set once per install or build; empty = users bring their own.
 export interface OAuthApps {
@@ -34,6 +42,9 @@ export const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/drive.file',
 ];
+// Sign-in also creates the user's own Gemini key, which needs Cloud project access.
+const SIGN_IN_SCOPES = [...GOOGLE_SCOPES, 'https://www.googleapis.com/auth/cloud-platform'];
+const OPENROUTER = 'https://openrouter.ai';
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const CONNECT_MS = 5 * 60_000;
@@ -46,6 +57,8 @@ export function createIntegrations(opts: {
   cipher: Cipher;
   fetch?: typeof fetch;
   apps?: OAuthApps;
+  setKey?: (provider: 'gemini' | 'openrouter', key: string) => Promise<unknown>; // where signed-in keys go
+  sleep?: (ms: number) => Promise<void>;
 }) {
   const doFetch = opts.fetch ?? fetch;
   const apps = opts.apps ?? envApps();
@@ -65,6 +78,20 @@ export function createIntegrations(opts: {
   };
 
   let access: { token: string; until: number } | undefined;
+  let signIn: SignIn | undefined;
+  // Each sign-in gets a number; a late result from an older attempt never overwrites a newer one's status.
+  let attempt = 0;
+  // Bumped by clear() ("Delete everything"): a sign-in still in flight then saves nothing.
+  let era = 0;
+  const stillWanted = (mine: number) => {
+    if (mine !== era) throw new Error('Sign-in stopped because Kairo data was deleted.');
+  };
+  const reporter = () => {
+    const mine = ++attempt;
+    return (s: SignIn) => {
+      if (attempt === mine) signIn = s;
+    };
+  };
   let pending: { server: Server; timer: ReturnType<typeof setTimeout> } | undefined;
   const stopPending = () => {
     if (!pending) return;
@@ -72,6 +99,101 @@ export function createIntegrations(opts: {
     pending.server.close();
     pending = undefined;
   };
+
+  const page = (text: string) =>
+    `<!doctype html><meta charset="utf-8"><title>Kairo</title><body style="font:16px system-ui;padding:40px">${text}</body>`;
+  // One-shot callback server on 127.0.0.1 that the user's browser returns to; it closes itself after 5 minutes.
+  async function listen(handle: (u: URL, reply: (code: number, text: string) => void) => Promise<void> | void) {
+    stopPending();
+    const server = createServer();
+    await new Promise<void>((ok, bad) => server.once('error', bad).listen(0, '127.0.0.1', ok));
+    const redirect = `http://127.0.0.1:${(server.address() as { port: number }).port}/callback`;
+    server.on('request', (req, res) => {
+      const u = new URL(req.url ?? '/', redirect);
+      if (u.pathname !== '/callback') return void res.writeHead(404).end();
+      return handle(u, (code, text) =>
+        res.writeHead(code, { 'content-type': 'text/html; charset=utf-8' }).end(page(text)),
+      );
+    });
+    pending = { server, timer: setTimeout(stopPending, CONNECT_MS) };
+    pending.timer.unref?.();
+    return redirect;
+  }
+
+  // Desktop-app OAuth with PKCE; `after.run` gets a fresh access token once the account is saved.
+  async function startGoogle(
+    id: string,
+    secret: string,
+    scopes: string[],
+    after?: { run: (token: string) => Promise<string>; report: (s: SignIn) => void },
+    myEra = era,
+  ) {
+    const verifier = b64url(randomBytes(32));
+    const state = b64url(randomBytes(16));
+    const redirect = await listen(async (u, reply) => {
+      if (u.searchParams.get('state') !== state)
+        return reply(400, 'This sign-in link is not the one Kairo started. Start again from Kairo.');
+      stopPending();
+      const code = u.searchParams.get('code');
+      if (!code) {
+        after?.report({ provider: 'google', state: 'failed', message: 'Google sign-in was cancelled.' });
+        return reply(400, 'Google sign-in was cancelled. You can close this tab.');
+      }
+      try {
+        const t = await tokenRequest({
+          grant_type: 'authorization_code',
+          code,
+          code_verifier: verifier,
+          redirect_uri: redirect,
+          client_id: id,
+          client_secret: secret,
+        });
+        if (!t.refresh_token)
+          throw new Error(
+            'Google sent no refresh token. Remove Kairo at myaccount.google.com/permissions and connect again.',
+          );
+        const email = t.id_token
+          ? JSON.parse(Buffer.from(t.id_token.split('.')[1], 'base64url').toString()).email
+          : undefined;
+        stillWanted(myEra);
+        access = { token: t.access_token, until: Date.now() + (t.expires_in - 60) * 1000 };
+        await save({
+          ...(await load()),
+          google: { clientId: id, clientSecret: secret, refreshToken: t.refresh_token, email },
+        });
+        if (!after) return reply(200, 'Google is connected to Kairo. You can close this tab.');
+        // The key takes up to a minute; the tab is answered now and the login page follows the status.
+        after.report({ provider: 'google', state: 'working', message: email });
+        reply(200, 'You are signed in. Kairo is setting up your Gemini key now; you can go back to Kairo.');
+        try {
+          after.report({ provider: 'google', state: 'done', message: await after.run(t.access_token) });
+        } catch (e) {
+          after.report({ provider: 'google', state: 'failed', message: (e as Error).message });
+        }
+      } catch (e) {
+        after?.report({ provider: 'google', state: 'failed', message: (e as Error).message });
+        reply(500, (e as Error).message);
+      }
+    });
+    // Remember the client for a first connect, but never drop a working connection before the new consent succeeds.
+    const d = await load();
+    stillWanted(myEra);
+    if (!d.google?.refreshToken) await save({ ...d, google: { clientId: id, clientSecret: secret } });
+    const url = new URL(AUTH_URL);
+    for (const [k, v] of Object.entries({
+      client_id: id,
+      redirect_uri: redirect,
+      response_type: 'code',
+      scope: scopes.join(' '),
+      access_type: 'offline',
+      prompt: 'consent',
+      state,
+      code_challenge: b64url(createHash('sha256').update(verifier).digest()),
+      code_challenge_method: 'S256',
+    }))
+      url.searchParams.set(k, v);
+    return { url: url.toString() };
+  }
 
   async function tokenRequest(body: Record<string, string>) {
     const res = await doFetch(TOKEN_URL, {
@@ -138,10 +260,11 @@ export function createIntegrations(opts: {
           google: !!(apps.googleClientId && apps.googleClientSecret),
           github: !!apps.githubClientId,
         },
+        signIn,
       };
     },
 
-    // Desktop-app OAuth with PKCE: a one-shot callback on 127.0.0.1 catches the code; the user signs in in their own browser.
+    // Connect Google for Gmail, Calendar and Drive (no key is created).
     async googleConnect(
       clientId: unknown = apps.googleClientId,
       clientSecret: unknown = apps.googleClientSecret,
@@ -159,71 +282,78 @@ export function createIntegrations(opts: {
         );
       if (typeof clientSecret !== 'string' || clientSecret.trim().length < 10)
         throw new Error('Paste the client secret that belongs to that client ID.');
-      const id = clientId.trim();
-      const secret = clientSecret.trim();
-      stopPending();
+      return startGoogle(clientId.trim(), clientSecret.trim(), GOOGLE_SCOPES);
+    },
+
+    // Sign in with Google: connects the account and creates a Gemini key in the user's own Cloud project.
+    async googleSignIn() {
+      const myEra = era; // before any await, so "Delete everything" during the first read still counts
+      const own = (await load()).google;
+      const id = apps.googleClientId ?? own?.clientId;
+      const secret = apps.googleClientSecret ?? own?.clientSecret;
+      if (!id || !secret || !opts.setKey)
+        throw new Error(
+          'Google sign-in is not set up in this Kairo yet. Paste a Gemini key instead, or add a Google client in Settings → Connections.',
+        );
+      const setKey = opts.setKey;
+      const report = reporter();
+      report({ provider: 'google', state: 'waiting' });
+      return startGoogle(id, secret, SIGN_IN_SCOPES, {
+        report,
+        run: async (token) => {
+          const made = await createGeminiKey(token, {
+            fetch: doFetch,
+            sleep: opts.sleep,
+            project: (await load()).geminiProject,
+          });
+          stillWanted(myEra);
+          await save({ ...(await load()), geminiProject: made.project });
+          stillWanted(myEra);
+          await setKey('gemini', made.key);
+          return 'Your Gemini key is ready.';
+        },
+      }, myEra);
+    },
+
+    // Sign in with OpenRouter (its PKCE flow): OpenRouter hands back a key for the user's own account.
+    async openrouterSignIn() {
+      if (!opts.setKey) throw new Error('OpenRouter sign-in is not available here.');
+      const setKey = opts.setKey;
+      const myEra = era;
       const verifier = b64url(randomBytes(32));
-      const state = b64url(randomBytes(16));
-      const server = createServer();
-      await new Promise<void>((ok, bad) => server.once('error', bad).listen(0, '127.0.0.1', ok));
-      const redirect = `http://127.0.0.1:${(server.address() as { port: number }).port}/callback`;
-      const page = (text: string) =>
-        `<!doctype html><meta charset="utf-8"><title>Kairo</title><body style="font:16px system-ui;padding:40px">${text}</body>`;
-      server.on('request', async (req, res) => {
-        const u = new URL(req.url ?? '/', redirect);
-        if (u.pathname !== '/callback') return void res.writeHead(404).end();
-        const reply = (code: number, text: string) =>
-          res.writeHead(code, { 'content-type': 'text/html; charset=utf-8' }).end(page(text));
-        if (u.searchParams.get('state') !== state)
-          return reply(
-            400,
-            'This sign-in link is not the one Kairo started. Start again from Kairo.',
-          );
+      const nonce = b64url(randomBytes(16)); // OpenRouter has no state parameter, so the callback URL carries one
+      const report = reporter();
+      const redirect = await listen(async (u, reply) => {
+        if (u.searchParams.get('s') !== nonce)
+          return reply(400, 'This sign-in link is not the one Kairo started. Start again from Kairo.');
         stopPending();
         const code = u.searchParams.get('code');
-        if (!code) return reply(400, 'Google sign-in was cancelled. You can close this tab.');
+        if (!code) {
+          report({ provider: 'openrouter', state: 'failed', message: 'OpenRouter sign-in was cancelled.' });
+          return reply(400, 'OpenRouter sign-in was cancelled. You can close this tab.');
+        }
         try {
-          const t = await tokenRequest({
-            grant_type: 'authorization_code',
-            code,
-            code_verifier: verifier,
-            redirect_uri: redirect,
-            client_id: id,
-            client_secret: secret,
+          const res = await doFetch(`${OPENROUTER}/api/v1/auth/keys`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: 'S256' }),
           });
-          if (!t.refresh_token)
-            throw new Error(
-              'Google sent no refresh token. Remove Kairo at myaccount.google.com/permissions and connect again.',
-            );
-          const email = t.id_token
-            ? JSON.parse(Buffer.from(t.id_token.split('.')[1], 'base64url').toString()).email
-            : undefined;
-          access = { token: t.access_token, until: Date.now() + (t.expires_in - 60) * 1000 };
-          await save({
-            ...(await load()),
-            google: { clientId: id, clientSecret: secret, refreshToken: t.refresh_token, email },
-          });
-          reply(200, 'Google is connected to Kairo. You can close this tab.');
+          const j = (await res.json().catch(() => ({}))) as { key?: string };
+          if (!res.ok || !j.key) throw new Error(`OpenRouter did not give a key (${res.status}). Try again.`);
+          stillWanted(myEra);
+          await setKey('openrouter', j.key);
+          report({ provider: 'openrouter', state: 'done', message: 'Your OpenRouter key is ready.' });
+          reply(200, 'Kairo has your OpenRouter key. You can close this tab.');
         } catch (e) {
+          report({ provider: 'openrouter', state: 'failed', message: (e as Error).message });
           reply(500, (e as Error).message);
         }
       });
-      pending = { server, timer: setTimeout(stopPending, CONNECT_MS) };
-      pending.timer.unref?.();
-      await save({ ...(await load()), google: { clientId: id, clientSecret: secret } });
-      const url = new URL(AUTH_URL);
-      for (const [k, v] of Object.entries({
-        client_id: id,
-        redirect_uri: redirect,
-        response_type: 'code',
-        scope: GOOGLE_SCOPES.join(' '),
-        access_type: 'offline',
-        prompt: 'consent',
-        state,
-        code_challenge: b64url(createHash('sha256').update(verifier).digest()),
-        code_challenge_method: 'S256',
-      }))
-        url.searchParams.set(k, v);
+      report({ provider: 'openrouter', state: 'waiting' });
+      const url = new URL(`${OPENROUTER}/auth`);
+      url.searchParams.set('callback_url', `${redirect}?s=${nonce}`);
+      url.searchParams.set('code_challenge', b64url(createHash('sha256').update(verifier).digest()));
+      url.searchParams.set('code_challenge_method', 'S256');
       return { url: url.toString() };
     },
 
@@ -263,6 +393,7 @@ export function createIntegrations(opts: {
         throw new Error(
           'That does not look like a GitHub token (it starts with github_pat_ or ghp_).',
         );
+      const myEra = era;
       const res = await doFetch(`${GH}/user`, {
         headers: { authorization: `Bearer ${token.trim()}`, accept: 'application/vnd.github+json' },
       });
@@ -273,7 +404,9 @@ export function createIntegrations(opts: {
             : `GitHub said ${res.status}. Try again.`,
         );
       const { login } = (await res.json()) as { login: string };
-      await save({ ...(await load()), github: { token: token.trim(), login } });
+      const d = await load();
+      stillWanted(myEra);
+      await save({ ...d, github: { token: token.trim(), login } });
       return login;
     },
 
@@ -396,6 +529,9 @@ export function createIntegrations(opts: {
 
     // Disconnects Google and GitHub and deletes the stored tokens.
     clear: () => {
+      era++;
+      attempt++; // older sign-ins can no longer report "done"
+      signIn = undefined;
       stopPending();
       device?.cancel();
       device = undefined;

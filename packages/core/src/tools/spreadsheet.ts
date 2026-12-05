@@ -1,4 +1,3 @@
-import ExcelJS from 'exceljs';
 import type { Tool } from './types.js';
 import { THEME_NAMES, themeFor } from './document.js';
 import { isText, need, saveNew } from './util.js';
@@ -68,6 +67,7 @@ export const spreadsheetTool: Tool = {
     need(sheets.length && sheets.length <= 20, 'sheets must have 1-20 entries');
     const pal = themeFor(args.theme);
     const argb = (hex: string) => `FF${hex}`;
+    const { default: ExcelJS } = await import('exceljs'); // loaded on first spreadsheet only
     const wb = new ExcelJS.Workbook();
     wb.creator = 'Kairo';
     const used = new Set<string>();

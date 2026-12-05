@@ -10,10 +10,13 @@ import type {
   Reminder,
   Routine,
   Skill,
+  WaItem,
   Watch,
+  WhatsAppStatus,
 } from '@kairo/core';
 import { PROFILE_FIELDS } from '@kairo/core/config';
 import { api } from '../api';
+import { WA_SPEAK_KEY } from '../speech';
 import type { IdleSetting, LockPrefs } from '../lock';
 import { HoldButton } from './WaitCard';
 
@@ -540,6 +543,107 @@ function YourData() {
   );
 }
 
+// WhatsApp as a linked device: scan a QR once; new messages are then sorted into important or not.
+function WhatsAppConnection() {
+  const [st, setSt] = useState<WhatsAppStatus>();
+  const [items, setItems] = useState<WaItem[]>([]);
+  const [error, setError] = useState('');
+  const load = async () => {
+    const s = await api.whatsappStatus();
+    setSt(s);
+    if (s.state === 'connected') setItems(await api.whatsappInbox());
+  };
+  useEffect(() => {
+    void load().catch((e) => setError(e.message));
+    // The QR changes every 20 s or so, and new messages arrive: refresh while this screen is open.
+    const t = setInterval(() => void load().catch(() => {}), 3000);
+    return () => clearInterval(t);
+  }, []);
+  const act = (fn: () => Promise<unknown>) => async () => {
+    setError('');
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  const [speakWa, setSpeakWa] = useState(() => localStorage.getItem(WA_SPEAK_KEY) !== 'off');
+  const important = items.filter((i) => i.important);
+  const rest = items.filter((i) => i.important === false).length;
+  const unsorted = items.filter((i) => i.important === undefined).length;
+  return (
+    <div className="connection">
+      <h3>WhatsApp</h3>
+      {st?.state === 'connected' ? (
+        <>
+          <p className="conn-status">
+            <span className="dot on" role="img" aria-label="Connected" /> Linked
+            {st.me ? ` as ${st.me}` : ''}
+            <button onClick={act(api.whatsappUnlink)}>Unlink</button>
+          </p>
+          <p className="muted small">
+            {important.length} important · {rest} other{rest === 1 ? '' : 's'}
+            {unsorted ? ` · ${unsorted} not sorted (no AI model answered)` : ''} since linking.
+            Important ones also show as a notification.
+          </p>
+          <label className="small">
+            <input
+              type="checkbox"
+              checked={speakWa}
+              onChange={(e) => {
+                setSpeakWa(e.target.checked);
+                localStorage.setItem(WA_SPEAK_KEY, e.target.checked ? 'on' : 'off');
+              }}
+            />{' '}
+            Read important messages aloud when they arrive (not while Kairo is locked)
+          </label>
+          {important.length > 0 && (
+            <ul className="wa-list">
+              {important.slice(0, 10).map((i) => (
+                <li key={i.id}>
+                  <strong>{i.chat}</strong>
+                  <span className="wa-why">Important</span>
+                  <span className="wa-text">{i.text}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      ) : st?.state === 'qr' && st.qr ? (
+        <div className="wa-qr">
+          <img src={st.qr} alt="QR code to link WhatsApp" width={220} height={220} />
+          <p className="muted small">
+            On your phone: WhatsApp → Settings → Linked devices → Link a device, then scan this code.
+          </p>
+          <button onClick={act(api.whatsappUnlink)}>Cancel</button>
+        </div>
+      ) : st?.state === 'connecting' ? (
+        <p className="muted small" role="status">
+          {st.message ?? 'Connecting to WhatsApp…'}
+        </p>
+      ) : (
+        <>
+          <p className="muted small">
+            Kairo links like WhatsApp Web and sorts new messages into important (deadlines, exams, payments, things to
+            reply to) and the rest. This uses an unofficial connection that WhatsApp does not allow, so your number
+            could be banned. Messages are sorted by your own AI provider and kept encrypted on this device.
+          </p>
+          {st?.message && <p className="muted small">{st.message}</p>}
+          <button className="primary" onClick={act(api.whatsappLink)}>
+            Link WhatsApp
+          </button>
+        </>
+      )}
+      {(error || st?.state === 'failed') && (
+        <p className="error small" role="alert">
+          {error || st?.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // Settings → Connections: the user's own Google (drafts, calendar, Drive) and GitHub. Secrets go in; only status comes back.
 function Connections() {
   const [st, setSt] = useState<IntegrationStatus>();
@@ -727,6 +831,7 @@ function Connections() {
           </div>
         )}
       </div>
+      <WhatsAppConnection />
       {note && (
         <p className="muted small" role="status">
           {note}

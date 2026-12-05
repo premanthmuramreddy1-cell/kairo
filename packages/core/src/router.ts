@@ -3,6 +3,7 @@ import {
   ENDPOINTS,
   HANG_COOLDOWN_MS,
   MAX_BUSY_WAIT_MS,
+  MAX_TOKENS,
   OLLAMA_CACHE_MS,
   OLLAMA_PROBE_MS,
   OLLAMA_URL,
@@ -11,6 +12,7 @@ import {
   ROUTES,
   type Brain,
   type Provider,
+  type Route,
   type Tier,
 } from './config.js';
 
@@ -35,6 +37,7 @@ export interface RouterReply {
   provider: Brain;
   model: string;
   remaining?: number; // requests left, when the provider reports it (Limits Meter)
+  truncated?: boolean; // the answer hit the length cap
 }
 // Limits Meter row: what one provider has used today, plus its limits when the provider reports them.
 export interface ProviderUsage {
@@ -140,7 +143,7 @@ export function createRouter(opts: {
     probe = { at: now(), models };
     return models;
   };
-  async function* candidates(routes: { provider: Brain; model: string }[], signal?: AbortSignal, avoid?: Brain) {
+  async function* candidates(routes: { provider: Brain; model: string; effort?: Route['effort'] }[], signal?: AbortSignal, avoid?: Brain) {
     yield* routes;
     const installed = await localModels();
     // Embedding models answer no chat; shortcut: name-based check, upgrade to Ollama's model details if a chat model is named oddly.
@@ -180,7 +183,7 @@ export function createRouter(opts: {
           await (opts.sleep ?? sleepFor)(soonest, signal);
           problems.length = 0;
         }
-        for await (const { provider, model } of candidates(routes, signal, avoid)) {
+        for await (const { provider, model, effort } of candidates(routes, signal, avoid)) {
           const isLocal = provider === 'ollama';
           const key = isLocal ? undefined : await opts.getKey(provider);
           if (!key && !isLocal) continue;
@@ -198,7 +201,14 @@ export function createRouter(opts: {
                 ...(signal ? [signal] : []),
               ]),
               headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
-              body: JSON.stringify({ model, messages, ...(tools?.length ? { tools } : {}) }),
+              body: JSON.stringify({
+                model,
+                messages,
+                ...(tools?.length ? { tools } : {}),
+                max_tokens: MAX_TOKENS[tier],
+                ...(effort && provider === 'groq' ? { reasoning_effort: effort } : {}),
+                ...(effort && provider === 'openrouter' ? { reasoning: { effort } } : {}),
+              }),
             });
             count(provider, res.headers);
             if (res.ok) rateLimited.delete(id);
@@ -213,8 +223,14 @@ export function createRouter(opts: {
             }
             const data = await res.json();
             meter(provider).tokens += Number(data?.usage?.total_tokens) || 0;
-            const message = data?.choices?.[0]?.message as ChatMessage | undefined;
+            const choice = data?.choices?.[0];
+            const message = choice?.message as
+              | (ChatMessage & { reasoning?: string; reasoning_content?: string })
+              | undefined;
             if (!message || (!message.content && !message.tool_calls?.length)) {
+              // A thinking model that spent its whole budget on reasoning is fine; just ask the next one.
+              if (message?.reasoning || message?.reasoning_content || choice?.finish_reason === 'length')
+                throw new Skip(`${id} ran out of room while thinking`);
               throw new Error(`${id} sent an empty reply`);
             }
             const left = Number(res.headers.get('x-ratelimit-remaining-requests'));
@@ -226,6 +242,7 @@ export function createRouter(opts: {
               },
               provider,
               model,
+              ...(choice?.finish_reason === 'length' ? { truncated: true } : {}),
               remaining:
                 Number.isFinite(left) && res.headers.has('x-ratelimit-remaining-requests')
                   ? left

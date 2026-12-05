@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import type { IntegrationStatus } from '@kairo/core';
 import { api } from '../api';
 import { greetingFor } from '../greeting';
-import { showWelcome, WELCOME_KEY } from '../onboarding';
+import { showWelcome, WELCOME_CLOSED_KEY, WELCOME_KEY } from '../onboarding';
 import { Welcome } from './Welcome';
 import { Orb, type OrbState } from './Orb';
 
@@ -83,7 +83,7 @@ const TILES = [
   },
   {
     icon: ICON.search,
-    label: 'Research something',
+    label: 'Research',
     note: 'Answers with citations',
     prompt: 'What are the newest free AI models for students this month? Cite sources.',
   },
@@ -107,7 +107,8 @@ export function Home({
   useEffect(() => void api.integrationStatus().then(setSt, () => {}), []);
   const [dismissed, setDismissed] = useState(() => localStorage.getItem(WELCOME_KEY));
   const [hasKey, setHasKey] = useState(true);
-  const welcome = showWelcome(dismissed, hasKey);
+  const [closed, setClosed] = useState(() => sessionStorage.getItem(WELCOME_CLOSED_KEY) === '1');
+  const welcome = showWelcome(dismissed, hasKey, closed);
   useEffect(
     () =>
       void api.listKeys().then(
@@ -116,7 +117,8 @@ export function Home({
       ),
     [],
   );
-  const words = `${greetingFor(new Date().getHours())}. What should we do?`.split(' ');
+  const hello = greetingFor(new Date().getHours());
+  const words = `${hello}${/[.?!]$/.test(hello) ? '' : '.'} What should we do?`.split(' '); // "Up late?" keeps its own mark
   const links = st && [
     { name: 'Google', on: st.google.connected, who: st.google.email },
     { name: 'GitHub', on: st.github.connected, who: st.github.login },
@@ -180,7 +182,12 @@ export function Home({
       {welcome && (
         <Welcome
           onSettings={onSettings}
-          onDismiss={() => (localStorage.setItem(WELCOME_KEY, 'done'), setDismissed('done'))}
+          onDismiss={() => {
+            localStorage.setItem(WELCOME_KEY, 'done');
+            sessionStorage.setItem(WELCOME_CLOSED_KEY, '1');
+            setDismissed('done');
+            setClosed(true);
+          }}
         />
       )}
     </section>

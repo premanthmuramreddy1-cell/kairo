@@ -15,6 +15,7 @@ import { pdfTool } from './pdf.js';
 import { planTool, planUpdateTool } from './plan.js';
 import { presentationTool } from './presentation.js';
 import { setReminderTool, watchSiteTool } from './radar.js';
+import { whatsappInboxTool } from './whatsapp.js';
 import { saveSkillTool, useSkillTool } from './skills.js';
 import { routineAddTool, routineListTool, routinePauseTool } from './routines.js';
 import { calendarAddTool, driveUploadTool, emailDraftTool } from './google.js';
@@ -48,6 +49,7 @@ export const TOOLS: Tool[] = [
   ...FORM_TOOLS,
   setReminderTool,
   watchSiteTool,
+  whatsappInboxTool,
   saveSkillTool,
   useSkillTool,
   routineAddTool,

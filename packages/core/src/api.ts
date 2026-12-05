@@ -6,6 +6,7 @@ import type { Reminder, Watch } from './radar.js';
 import type { Skill } from './skills.js';
 import type { Routine } from './routines.js';
 import type { IntegrationStatus } from './integrations.js';
+import type { WaItem, WhatsAppStatus } from './whatsapp.js';
 import type { Thread, ThreadSummary } from './store.js';
 import type { ProviderUsage } from './router.js';
 import type { VersionInfo } from './versions.js';
@@ -78,7 +79,15 @@ export interface KairoAPI {
   // Settings → Connections. Secrets go in, only status comes out.
   integrationStatus(): Promise<IntegrationStatus>;
   googleConnect(clientId?: string, clientSecret?: string): Promise<{ url: string }>; // no args = Kairo's built-in client; the UI opens url
-  githubDeviceStart(): Promise<{ code: string; url: string }>; // one-click GitHub: user enters code at url
+  // The login page: sign in and the key is created on the user's own account. The UI opens url, then follows status().signIn.
+  googleSignIn(): Promise<{ url: string }>;
+  openrouterSignIn(): Promise<{ url: string }>;
+  githubDeviceStart(): Promise<{ code: string; url: string }>;
+  // WhatsApp (linked device): link shows a QR in whatsappStatus(); the inbox holds sorted messages, newest first.
+  whatsappStatus(): Promise<WhatsAppStatus>;
+  whatsappLink(): Promise<void>;
+  whatsappUnlink(): Promise<void>;
+  whatsappInbox(): Promise<WaItem[]>; // sorted messages, newest first
   googleDisconnect(): Promise<void>;
   githubConnect(token: string): Promise<string>; // GitHub login
   githubDisconnect(): Promise<void>;

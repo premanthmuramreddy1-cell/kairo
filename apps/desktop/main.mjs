@@ -133,6 +133,12 @@ async function setupKairo(win) {
   handle('setRoutinePaused', (id, paused) => kairo.setRoutinePaused(id, paused));
   handle('integrationStatus', () => kairo.integrationStatus());
   handle('googleConnect', (id, secret) => kairo.googleConnect(id, secret));
+  handle('googleSignIn', () => kairo.googleSignIn());
+  handle('whatsappStatus', () => kairo.whatsappStatus());
+  handle('whatsappLink', () => kairo.whatsappLink());
+  handle('whatsappUnlink', () => kairo.whatsappUnlink());
+  handle('whatsappInbox', () => kairo.whatsappInbox());
+  handle('openrouterSignIn', () => kairo.openrouterSignIn());
   handle('googleDisconnect', () => kairo.googleDisconnect());
   handle('githubConnect', (token) => kairo.githubConnect(token));
   handle('githubDeviceStart', () => kairo.githubDeviceStart());

@@ -35,7 +35,7 @@ interface Data {
 export const MIN_WATCH_MIN = 15; // be polite to the sites we watch
 const MAX_WATCHES = 20;
 const MAX_REMINDERS = 200;
-const TICK_MS = 30_000;
+const TICK_MS = 5_000; // reminders fire at most 5 s late; a tick scans the cached list (a damaged file is re-read each tick), watches keep their own pace
 const UA = { 'user-agent': 'Mozilla/5.0 (Kairo desktop assistant)' };
 
 export function createRadar(opts: {

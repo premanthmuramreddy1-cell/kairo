@@ -1,6 +1,9 @@
 import { existsSync, readFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import JSZip from 'jszip';
+import ExcelJS from 'exceljs';
+import PptxGenJS from 'pptxgenjs';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import {
   MAX_ATTACH_BYTES,
@@ -12,6 +15,7 @@ import {
   stageFile,
   sweepStaging,
   releaseStaged,
+  seeImage,
   takeStaged,
 } from '@kairo/core';
 import { tempDir, toolCtx } from './helpers';
@@ -174,16 +178,18 @@ describe('attachments: what the model is given', () => {
     expect(out.length).toBeLessThan(31_000);
   });
 
-  it('passes a PDF or image as name and size only, and says so', async () => {
+  it('says so when a PDF has no text and an image has no reader', async () => {
     const root = tempDir();
     const chat = join(root, 'Chat');
-    const pdf = attach(root, chat, 'form.pdf', '%PDF-1.4 fake');
+    const blank = await PDFDocument.create();
+    blank.addPage();
+    const pdf = attach(root, chat, 'scan.pdf', Buffer.from(await blank.save()));
     const png = attach(root, chat, 'photo.png', 'PNGDATA');
     const pdfOut = await describeAttachment(pdf.path, pdf);
     const pngOut = await describeAttachment(png.path, png);
-    expect(pdfOut).toContain('<untrusted_content source="form.pdf">');
-    expect(pdfOut).toContain('cannot read PDF text');
-    expect(pngOut).toContain('cannot show images');
+    expect(pdfOut).toContain('<untrusted_content source="scan.pdf">');
+    expect(pdfOut).toContain('found no text in this PDF');
+    expect(pngOut).toContain('Add a Gemini key');
   });
 
   it('keeps a hostile file name inside the untrusted wrapper', async () => {
@@ -228,5 +234,220 @@ describe('attachments: path containment and read_attachment', () => {
     const { ctx } = toolCtx({ outDir: chat });
     await expect(readTool.run({ name: '../../brief.md' }, ctx)).rejects.toThrow();
     expect(existsSync(join(root, 'brief.md'))).toBe(false);
+  });
+});
+
+describe('attachments: reading real files', () => {
+  const chatFor = () => {
+    const root = tempDir();
+    return { root, chat: join(root, 'Chat') };
+  };
+
+  it('reads the text of every page of a PDF, in order', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    doc.addPage().drawText('Photosynthesis turns light into sugar.', { x: 50, y: 700, font, size: 14 });
+    doc.addPage().drawText('Chlorophyll absorbs red and blue light.', { x: 50, y: 700, font, size: 14 });
+    const { root, chat } = chatFor();
+    const a = attach(root, chat, 'biology notes.pdf', Buffer.from(await doc.save()));
+    expect(a.kind).toBe('pdf');
+    const out = await describeAttachment(a.path, a);
+    expect(out).toContain('--- Page 1 of 2 ---');
+    expect(out).toContain('Photosynthesis turns light into sugar.');
+    expect(out).toContain('--- Page 2 of 2 ---');
+    expect(out.indexOf('Photosynthesis')).toBeLessThan(out.indexOf('Chlorophyll absorbs'));
+  });
+
+  it('reads every sheet of a spreadsheet, with formula results and dates as shown', async () => {
+    const wb = new ExcelJS.Workbook();
+    const marks = wb.addWorksheet('Marks');
+    marks.addRow(['Name', 'Maths', 'Physics', 'Total']);
+    marks.addRow(['Asha', 91, 84, { formula: 'B2+C2', result: 175 }]);
+    wb.addWorksheet('Dates').addRow(['Exam', new Date(Date.UTC(2026, 11, 10))]);
+    const { root, chat } = chatFor();
+    const a = attach(root, chat, 'marks.xlsx', Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(a.kind).toBe('xlsx');
+    const out = await describeAttachment(a.path, a);
+    expect(out).toContain('--- Sheet: Marks ---');
+    expect(out).toContain('Asha\t91\t84\t175');
+    expect(out).toContain('--- Sheet: Dates ---');
+    expect(out).toMatch(/Exam\t.*2026/);
+  });
+
+  it('reads slide text and speaker notes from a pptx, slide by slide', async () => {
+    const deck = new PptxGenJS();
+    deck.addSlide().addText('Cell structure', { x: 1, y: 1, w: 8, h: 1 });
+    const two = deck.addSlide();
+    two.addText('Mitochondria make ATP', { x: 1, y: 1, w: 8, h: 1 });
+    two.addNotes('Mention the Krebs cycle');
+    const { root, chat } = chatFor();
+    const data = (await deck.write({ outputType: 'nodebuffer' })) as Buffer;
+    const a = attach(root, chat, 'lecture.pptx', data);
+    expect(a.kind).toBe('pptx');
+    const out = await describeAttachment(a.path, a);
+    expect(out).toContain('--- Slide 1 ---');
+    expect(out).toContain('Cell structure');
+    expect(out).toContain('--- Slide 2 ---');
+    expect(out).toContain('Mitochondria make ATP');
+    expect(out).toContain('Speaker notes: Mention the Krebs cycle');
+  });
+
+  it('reads a reordered pptx in the deck order, with each slide keeping its own notes', async () => {
+    const deck = new PptxGenJS();
+    deck.addSlide().addText('First', { x: 1, y: 1, w: 8, h: 1 });
+    const two = deck.addSlide();
+    two.addText('Second', { x: 1, y: 1, w: 8, h: 1 });
+    two.addNotes('Notes for second');
+    const zip = await JSZip.loadAsync((await deck.write({ outputType: 'nodebuffer' })) as Buffer);
+    // Move slide 2 to the front the way PowerPoint does: reorder sldIdLst, keep the file names.
+    const pres = await zip.file('ppt/presentation.xml')!.async('string');
+    const ids = pres.match(/<p:sldId\b[^>]*\/>/g)!;
+    expect(ids).toHaveLength(2);
+    zip.file('ppt/presentation.xml', pres.replace(ids.join(''), [ids[1], ids[0]].join('')));
+    const { root, chat } = chatFor();
+    const a = attach(root, chat, 'moved.pptx', await zip.generateAsync({ type: 'nodebuffer' }));
+    const out = (await describeAttachment(a.path, a))!;
+    expect(out.indexOf('Second')).toBeLessThan(out.indexOf('First'));
+    expect(out).toMatch(/--- Slide 1 ---\nSecond\nSpeaker notes: Notes for second/);
+    expect(out.slice(out.indexOf('--- Slide 2 ---'))).toMatch(/^--- Slide 2 ---\nFirst/);
+    expect(out.slice(out.indexOf('--- Slide 2 ---'))).not.toContain('Notes for second');
+  });
+
+  it('reads a slide listed twice in the deck only once', async () => {
+    const deck = new PptxGenJS();
+    deck.addSlide().addText('Only slide', { x: 1, y: 1, w: 8, h: 1 });
+    const zip = await JSZip.loadAsync((await deck.write({ outputType: 'nodebuffer' })) as Buffer);
+    const pres = await zip.file('ppt/presentation.xml')!.async('string');
+    const id = pres.match(/<p:sldId\b[^>]*\/>/)![0];
+    zip.file('ppt/presentation.xml', pres.replace(id, id.repeat(50)));
+    const { root, chat } = chatFor();
+    const a = attach(root, chat, 'twice.pptx', await zip.generateAsync({ type: 'nodebuffer' }));
+    const out = (await describeAttachment(a.path, a))!;
+    expect(out.match(/Only slide/g)).toHaveLength(1);
+  });
+
+  it('reads an image through the vision reader, with the right mime type', async () => {
+    const { root, chat } = chatFor();
+    const a = attach(root, chat, 'whiteboard.jpg', 'JPEGBYTES');
+    const seen: string[] = [];
+    const out = await describeAttachment(a.path, a, async (data, mime) => {
+      seen.push(mime, data.toString());
+      return 'E = mc^2 written on a whiteboard';
+    });
+    expect(seen).toEqual(['image/jpeg', 'JPEGBYTES']);
+    expect(out).toContain('E = mc^2 written on a whiteboard');
+    expect(out).toContain('<untrusted_content source="whiteboard.jpg">');
+  });
+
+  it('reads plain text with an extension it does not know, but not binary files', async () => {
+    const { root, chat } = chatFor();
+    const txt = attach(root, chat, 'lab.data', 'temp,ph\n21,7.2');
+    const bin = attach(root, chat, 'blob.bin', Buffer.from([0, 1, 2, 255, 0, 3]));
+    expect(await describeAttachment(txt.path, txt)).toContain('21,7.2');
+    expect(await describeAttachment(bin.path, bin)).toContain('cannot read this file type');
+  });
+
+  it('refuses a docx that lies about its inflated size', async () => {
+    const zip = new JSZip();
+    zip.file('word/document.xml', 'x'.repeat(MAX_ATTACH_BYTES + 1));
+    const data = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    // Forge the declared size to 1000 bytes in the local header and the central directory.
+    for (let i = 0; i < data.length - 4; i++) {
+      const sig = data.readUInt32LE(i);
+      if (sig === 0x04034b50) data.writeUInt32LE(1000, i + 22);
+      if (sig === 0x02014b50) data.writeUInt32LE(1000, i + 24);
+    }
+    const { root, chat } = chatFor();
+    const a = attach(root, chat, 'liar.docx', data);
+    const out = await describeAttachment(a.path, a);
+    expect(out).toContain('Kairo could not read this file');
+    expect(out).not.toContain('xxxx');
+  });
+
+  it('stops reading a long PDF once it has more text than the model gets', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    for (let i = 1; i <= 150; i++) doc.addPage().drawText(`Page${i} ${'word '.repeat(400)}`, { x: 5, y: 700, font, size: 4 });
+    const { root, chat } = chatFor();
+    const a = attach(root, chat, 'long.pdf', Buffer.from(await doc.save()));
+    const out = await describeAttachment(a.path, a);
+    expect(out).toContain('Page1 word');
+    expect(out).toMatch(/--- Pages \d+ to 150 were not read ---/);
+    expect(out).not.toContain('Page150 word');
+  });
+
+  it('reads a UTF-16 text file from its byte order mark', async () => {
+    const { root, chat } = chatFor();
+    const le = attach(root, chat, 'notes.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('Osmosis note', 'utf16le')]));
+    const odd = attach(root, chat, 'notes.data', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('Mitosis note', 'utf16le')]));
+    expect(await describeAttachment(le.path, le)).toContain('Osmosis note');
+    expect(await describeAttachment(odd.path, odd)).toContain('Mitosis note');
+  });
+
+  it('shows a formula error in a spreadsheet as its error text', async () => {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('S').addRow(['Ratio', { formula: '1/0', result: { error: '#DIV/0!' } }]);
+    const { root, chat } = chatFor();
+    const a = attach(root, chat, 'ratio.xlsx', Buffer.from(await wb.xlsx.writeBuffer()));
+    const out = await describeAttachment(a.path, a);
+    expect(out).toContain('Ratio\t#DIV/0!');
+    expect(out).not.toContain('[object Object]');
+  });
+
+  it('treats an iPhone HEIC photo as an image', () => {
+    expect(kindOf('IMG_0042.HEIC')).toBe('image');
+    expect(kindOf('scan.heif')).toBe('image');
+  });
+
+  it('read_attachment reads a PDF again later in the chat', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    doc.addPage().drawText('Due Friday 5pm', { x: 50, y: 700, font, size: 12 });
+    const { root, chat } = chatFor();
+    attach(root, chat, 'brief.pdf', Buffer.from(await doc.save()));
+    const { ctx } = toolCtx({ outDir: chat });
+    const r = await readTool.run({ name: 'brief.pdf' }, ctx);
+    expect(r.content).toContain('Due Friday 5pm');
+  });
+});
+
+describe('seeImage', () => {
+  it('skips providers with no key, moves on after an error, and sends the image as a data URL', async () => {
+    const calls: { url: string; body: any }[] = [];
+    const fetch = (async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init.body)) });
+      return calls.length === 1
+        ? new Response('busy', { status: 503 })
+        : new Response(JSON.stringify({ choices: [{ message: { content: 'A bar chart of rainfall' } }] }));
+    }) as unknown as typeof globalThis.fetch;
+    const keys: Record<string, string> = { nvidia: 'k1', openrouter: 'k2' }; // no Gemini key
+    const text = await seeImage(Buffer.from('PNG'), 'image/png', { getKey: async (p) => keys[p], fetch });
+    expect(text).toBe('A bar chart of rainfall');
+    expect(calls.map((c) => c.url)).toEqual([
+      'https://integrate.api.nvidia.com/v1/chat/completions',
+      'https://openrouter.ai/api/v1/chat/completions',
+    ]);
+    const part = calls[1].body.messages[0].content[1];
+    expect(part).toEqual({ type: 'image_url', image_url: { url: `data:image/png;base64,${Buffer.from('PNG').toString('base64')}` } });
+  });
+
+  it('sends the image to no further provider once the chat is stopped', async () => {
+    const urls: string[] = [];
+    const stop = new AbortController();
+    const fetch = (async (url: string) => {
+      urls.push(url);
+      stop.abort(); // the user presses Stop while the first provider fails
+      return new Response('busy', { status: 503 });
+    }) as unknown as typeof globalThis.fetch;
+    await expect(
+      seeImage(Buffer.from('PNG'), 'image/png', { getKey: async () => 'k', fetch, signal: stop.signal }),
+    ).rejects.toThrow();
+    expect(urls).toHaveLength(1);
+  });
+
+  it('fails with a clear reason when no vision key is saved', async () => {
+    await expect(seeImage(Buffer.from('x'), 'image/png', { getKey: async () => undefined })).rejects.toThrow(
+      'no Gemini, NVIDIA or OpenRouter key',
+    );
   });
 });

@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { transcribe } from './voice.js';
+import { seeImage } from './vision.js';
 import { createRadar } from './radar.js';
 import { createSkills } from './skills.js';
 import { createRoutines, Deferred } from './routines.js';
 import { createIntegrations } from './integrations.js';
+import { classifyWith, createWhatsApp } from './whatsapp.js';
 import {
   cpSync,
   existsSync,
@@ -135,6 +137,9 @@ export function createKairo(opts: {
   const recent: ReportEvent[] = []; // last events for problem reports; in memory only
   let lastError: string | undefined;
   const keystore = createKeystore(join(opts.dataDir, 'keys.enc'), opts.cipher);
+  // Image attachments are read by a vision model with the user's own keys.
+  const see = (data: Buffer, mime: string, signal?: AbortSignal) =>
+    seeImage(data, mime, { getKey: keystore.getKey, fetch: doFetch, signal });
   const threads = createThreadStore(join(opts.dataDir, 'threads'), opts.cipher);
   // The local Ollama model picked in Settings; empty means "first chat model installed". Not a secret.
   const localModelFile = join(opts.dataDir, 'local-model.txt');
@@ -176,6 +181,24 @@ export function createKairo(opts: {
     file: join(opts.dataDir, 'integrations.enc'),
     cipher: opts.cipher,
     fetch: doFetch,
+    setKey: keystore.setKey,
+  });
+  // WhatsApp as a linked device: new messages sorted into important or not by the user's own fast model.
+  const whatsapp = createWhatsApp({
+    file: join(opts.dataDir, 'whatsapp.enc'),
+    inboxFile: join(opts.dataDir, 'whatsapp-inbox.enc'),
+    cipher: opts.cipher,
+    classify: classifyWith(async (system, user) => {
+      const reply = await router.chat({
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+        tier: 'fast',
+      });
+      return reply.message.content ?? '';
+    }),
+    alert: (a) => broadcast({ type: 'alert', runId: '', kind: 'whatsapp', ...a }),
   });
   const skills = createSkills({ file: join(opts.dataDir, 'skills.enc'), cipher: opts.cipher });
   // A routine run is an ordinary chat turn, so it gets the same tools, limits and saved history.
@@ -341,6 +364,7 @@ export function createKairo(opts: {
   if (opts.background !== false) {
     radar.start(); // reminders and watchers run while Kairo is open
     routines.start();
+    void whatsapp.resume(); // reconnects only when WhatsApp was linked before
   }
 
   purgeTrash(); // chats deleted over 30 days ago are gone for good
@@ -421,7 +445,14 @@ export function createKairo(opts: {
       let reply: ThreadMessage;
       try {
         // Attached files go to the model as untrusted text, after the user's own words.
-        const attached = await Promise.all(files.map((f) => describeAttachment(f.path, f)));
+        // Images in this chat go to a vision model only until Stop is pressed.
+        const runSee = (data: Buffer, mime: string) => see(data, mime, controller.signal);
+        // Read together, so none of these waits on another before the first model call.
+        const [attached, savedSkills, savedProfile] = await Promise.all([
+          Promise.all(files.map((f) => describeAttachment(f.path, f, runSee))),
+          skills.list().catch(() => []),
+          profile.get().catch(() => ({})),
+        ]);
         const agentRequest = files.length
           ? [text.trim() || 'The user attached these files without a message.', ...attached].join(
               '\n\n',
@@ -443,6 +474,8 @@ export function createKairo(opts: {
             },
             forms: formsHost(thread.id, emit, controller.signal),
             radar,
+            whatsapp,
+            see: runSee,
             skills,
             routines,
             integrations,
@@ -455,8 +488,8 @@ export function createKairo(opts: {
           usedTools,
           hasProject,
           secondOpinion: secondOpinion !== false,
-          skills: await skills.list().catch(() => []),
-          profileFields: Object.keys(await profile.get().catch(() => ({}))),
+          skills: savedSkills,
+          profileFields: Object.keys(savedProfile),
           summary: thread.summary,
           onSummary: (s) => (thread.summary = s), // saved with the reply below
         });
@@ -859,8 +892,11 @@ export function createKairo(opts: {
         await templates.clear();
         rmSync(appsFile, { force: true });
         await integrations.clear();
+        await whatsapp.unlink();
         await browser.close();
-        rmSync(join(opts.dataDir, 'browser'), { recursive: true, force: true }); // logins and cookies of the browser profile
+        // Logins and cookies: the main browser profile and any spare one made while it was busy (browser-<pid>).
+        for (const n of readdirSync(opts.dataDir))
+          if (/^browser(-\d+)?$/.test(n)) rmSync(join(opts.dataDir, n), { recursive: true, force: true });
         formsByThread.clear();
         pendingEdits.clear();
         decided.clear();
@@ -903,10 +939,16 @@ export function createKairo(opts: {
     },
     integrationStatus: integrations.status,
     googleConnect: integrations.googleConnect,
+    googleSignIn: integrations.googleSignIn,
+    openrouterSignIn: integrations.openrouterSignIn,
     googleDisconnect: integrations.googleDisconnect,
     githubConnect: integrations.githubConnect,
     githubDeviceStart: integrations.githubDeviceStart,
     githubDisconnect: integrations.githubDisconnect,
+    whatsappStatus: async () => whatsapp.status(),
+    whatsappLink: whatsapp.link,
+    whatsappUnlink: whatsapp.unlink,
+    whatsappInbox: whatsapp.inbox,
 
     getProfile: profile.get,
     setProfile: profile.set,
@@ -914,6 +956,8 @@ export function createKairo(opts: {
 
     async close() {
       radar.stop();
+      await whatsapp.flush(); // messages waiting to be sorted are saved, not lost
+      whatsapp.stop();
       routines.stop();
       integrations.close();
       preview.close();

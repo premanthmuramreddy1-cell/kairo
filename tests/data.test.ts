@@ -113,6 +113,17 @@ describe('Your data', () => {
     expect(existsSync(dir)).toBe(false);
   });
 
+  it('delete everything removes the browser profile and its per-process fallbacks', async () => {
+    const { kairo, dataDir } = await seed();
+    for (const n of ['browser', 'browser-4242']) {
+      mkdirSync(join(dataDir, n, 'Default'), { recursive: true });
+      writeFileSync(join(dataDir, n, 'Default', 'Cookies'), 'session cookie');
+    }
+    await kairo.deleteEverything();
+    expect(existsSync(join(dataDir, 'browser'))).toBe(false);
+    expect(existsSync(join(dataDir, 'browser-4242'))).toBe(false);
+  });
+
   it('delete everything removes chats, files, profile, skills, applications and reminders', async () => {
     const { kairo, outRoot, dataDir } = await seed();
     await kairo.deleteEverything();
