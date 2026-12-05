@@ -16,7 +16,8 @@ export interface AccessInfo extends Access {
   host?: string; // where the check-in goes, for the disclosure in Settings
 }
 const STATUSES: AccessStatus[] = ['active', 'restricted', 'banned', 'pending'];
-const EVERY = 30 * 60_000;
+// How soon an owner's change reaches this copy: a waiting or limited copy asks every minute.
+const EVERY = { active: 5 * 60_000, other: 60_000 };
 
 export function createControl(opts: {
   url?: string;
@@ -37,11 +38,13 @@ export function createControl(opts: {
       throw new Error('old');
     saved.used ??= { day: '', count: 0 };
   } catch {
-    // A damaged file must not wipe a ban: until the owner's server answers, the copy starts restricted.
+    // Until the owner's server answers, a managed copy is not allowed in: a new one waits for approval (so a
+    // failed first check-in, or deleting control.json while offline, never unlocks it) and a damaged file,
+    // which may have held a ban, starts restricted.
     const damaged = Boolean(opts.url) && existsSync(opts.file);
     saved = {
       id: randomUUID(),
-      access: { status: damaged ? 'restricted' : 'active' },
+      access: { status: damaged ? 'restricted' : opts.url ? 'pending' : 'active' },
       used: { day: '', count: 0 },
     };
   }
@@ -53,7 +56,8 @@ export function createControl(opts: {
   };
   if (opts.url && !existsSync(opts.file)) save();
   const today = () => new Date(now()).toDateString();
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let running = false;
 
   // The server's answer, checked; a copy that cannot reach the server keeps its last answer.
   async function check(): Promise<Access> {
@@ -92,12 +96,19 @@ export function createControl(opts: {
   return {
     enabled: Boolean(opts.url),
     start() {
-      if (!opts.url || timer) return;
-      void check();
-      timer = setInterval(() => void check(), EVERY);
-      timer.unref?.();
+      if (!opts.url || running) return;
+      running = true;
+      const next = () => {
+        if (!running) return; // stopped while a check was in flight
+        timer = setTimeout(() => void check().then(next), saved.access.status === 'active' ? EVERY.active : EVERY.other);
+        timer.unref?.();
+      };
+      void check().then(next);
     },
-    stop: () => clearInterval(timer),
+    stop: () => {
+      running = false;
+      clearTimeout(timer);
+    },
     check,
     info(): AccessInfo {
       return {

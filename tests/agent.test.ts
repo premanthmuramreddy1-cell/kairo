@@ -232,6 +232,9 @@ describe('agent: smarter routing and faster look-ups', () => {
     for (const chat of ['Thanks, I understand now', 'Why not?', 'How do you do?', 'thanks for the example!'])
       expect(pickTier(chat)).toBe('fast');
     expect(pickTier('how do you find the area of a circle')).toBe('smart');
+    // Short real questions are not chit-chat: they used to get the small model and shallow answers.
+    for (const q of ['what is photosynthesis?', 'whats my name', 'who won the 2011 world cup'])
+      expect(pickTier(q)).toBe('smart');
   });
 
   it('keeps code tools when an explanation question also asks for something to be written', () => {
@@ -284,5 +287,13 @@ describe('agent: smarter routing and faster look-ups', () => {
       emit: (e) => events.push(e as KairoEvent),
     });
     expect(r.text).toMatch(/^long answer\n\n.*length limit.*continue/s);
+  });
+});
+
+describe('agent: greetings do not hide real questions', () => {
+  it('sends a question after a greeting or thanks to the strong model', () => {
+    for (const q of ['hi, why is the sky blue', 'thanks! how does photosynthesis work', 'ok so what is 12% of 80'])
+      expect(pickTier(q)).toBe('smart');
+    expect(pickTier('hi there')).toBe('fast');
   });
 });

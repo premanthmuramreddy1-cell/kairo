@@ -18,7 +18,7 @@ if (!token) {
     writeFileSync(tokenFile, randomBytes(24).toString('hex'), { mode: 0o600 });
   }
   token = readFileSync(tokenFile, 'utf8').trim();
-  console.log(`Admin token (saved in ${tokenFile}): ${token}`);
+  console.log(`Admin token saved in ${tokenFile} (never printed). Read it with: cat "${tokenFile}"`);
 }
 const app = buildControlServer({
   file: dataFile,

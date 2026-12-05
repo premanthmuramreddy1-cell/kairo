@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Cipher } from './keystore.js';
-import { htmlToText, isPublicHttpUrl } from './tools/web.js';
+import { fetchPublic, htmlToText, isPublicHttpUrl, readBodyCapped } from './tools/web.js';
 
 // Deadline Radar: reminders and watched pages, kept encrypted on this device and checked in the background.
 export interface Reminder {
@@ -70,9 +70,10 @@ export function createRadar(opts: {
   async function check(w: Watch) {
     let text: string;
     try {
-      const res = await doFetch(w.url, { headers: UA, signal: AbortSignal.timeout(20_000) });
+      // Every hop and the address actually connected to must be public, and at most 2 MB is read.
+      const res = await fetchPublic({ fetch: doFetch, signal: AbortSignal.timeout(20_000) }, w.url, UA);
       if (!res.ok) return;
-      text = htmlToText(await res.text()).slice(0, 20_000);
+      text = htmlToText((await readBodyCapped(res)).text).slice(0, 20_000);
     } catch {
       return; // offline or slow: try again next round
     } finally {

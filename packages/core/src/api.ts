@@ -4,6 +4,7 @@ import type { Profile } from './forms/profile.js';
 import type { Application } from './service.js';
 import type { Reminder, Watch } from './radar.js';
 import type { Skill } from './skills.js';
+import type { MemoryNote } from './memory.js';
 import type { Routine } from './routines.js';
 import type { IntegrationStatus } from './integrations.js';
 import type { WaItem, WhatsAppStatus } from './whatsapp.js';
@@ -84,6 +85,8 @@ export interface KairoAPI {
   setRoutinePaused(id: string, paused: boolean): Promise<void>;
   listSkills(): Promise<Skill[]>; // Skill Forge: Settings list + command palette
   removeSkill(id: string): Promise<void>;
+  listMemories(): Promise<MemoryNote[]>; // what Kairo learned about the user; Settings → You
+  removeMemory(id: string): Promise<void>;
   // Settings → Connections. Secrets go in, only status comes out.
   integrationStatus(): Promise<IntegrationStatus>;
   googleConnect(clientId?: string, clientSecret?: string): Promise<{ url: string }>; // no args = Kairo's built-in client; the UI opens url

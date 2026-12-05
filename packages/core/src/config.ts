@@ -41,9 +41,10 @@ export const ROUTES: Record<Tier, Route[]> = {
     { provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free' },
   ],
   smart: [
-    { provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b' }, // largest free model with tool calls
+    // Strong and fast first: the 550B model answers well but often takes 20-60s, which made every answer feel slow.
     { provider: 'groq', model: 'openai/gpt-oss-120b', effort: 'medium' }, // high risks the 60s budget
     { provider: 'gemini', model: 'gemini-flash-latest' },
+    { provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b' }, // largest free model with tool calls
     { provider: 'openrouter', model: 'nvidia/nemotron-3-ultra-550b-a55b:free' },
     { provider: 'nvidia', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
   ],
@@ -70,7 +71,7 @@ export const HISTORY_LIMITS = {
   refreshAfter: 4,
   summaryTail: 40,
   summaryChars: 12_000,
-  recentChars: 1_500,
+  recentChars: 4_000,
   failBackoffMs: 10 * 60_000,
 };
 

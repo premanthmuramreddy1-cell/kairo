@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createControl, createKairo } from '@kairo/core';
 import { buildControlServer } from '../apps/control/src/server.ts';
 import { tempDir, testCipher } from './helpers';
@@ -169,6 +169,21 @@ describe('Kairo control', () => {
     expect((await s.admin('GET', '/admin/api/devices')).json().devices[0].status).toBe('active');
   });
 
+  it('a fresh copy that cannot reach the owner waits for approval instead of starting allowed', async () => {
+    const c = createControl({
+      url: 'https://control.example',
+      file: join(tempDir(), 'control.json'),
+      version: '1',
+      platform: 'x',
+      fetch: (async () => {
+        throw new Error('offline');
+      }) as typeof fetch,
+    });
+    expect((await c.check()).status).toBe('pending');
+    expect(c.takeMessage()).toMatch(/waiting for its owner to approve/);
+    expect(c.restricted()).toBe(true);
+  });
+
   it('is off, and never blocks, without a control address', () => {
     const c = createControl({ file: join(tempDir(), 'control.json'), version: '1', platform: 'x' });
     expect(c.enabled).toBe(false);
@@ -225,5 +240,31 @@ describe('Kairo control: review fixes', () => {
     const reopened = createControl({ url: 'https://control.example', file: join(dir, 'control.json'), version: '1', platform: 'x', fetch: (async () => { throw new Error('offline'); }) as typeof fetch });
     expect(reopened.info().status).toBe('restricted');
     expect(reopened.restricted()).toBe(true);
+  });
+});
+
+describe('Kairo control: owner changes arrive quickly', () => {
+  it('asks every minute while waiting for approval, then every 5 minutes once allowed, and stops', async () => {
+    vi.useFakeTimers();
+    try {
+      let status = 'pending';
+      const fetch = vi.fn(async () => new Response(JSON.stringify({ status })));
+      const c = createControl({ url: 'http://owner.test', file: join(tempDir(), 'control.json'), version: '1', platform: 'test', fetch });
+      c.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      status = 'active'; // the owner approves this copy
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(c.info().status).toBe('active');
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+      expect(fetch).toHaveBeenCalledTimes(2); // active: no check before 5 minutes
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetch).toHaveBeenCalledTimes(3);
+      c.stop();
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(fetch).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

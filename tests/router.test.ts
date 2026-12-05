@@ -18,20 +18,20 @@ describe('router', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('sends hard tasks to the strongest model, and falls back silently when its key is revoked (401)', async () => {
+  it('sends hard tasks to a strong, fast model first, and falls back silently when its key is revoked (401)', async () => {
     const ok = await createRouter({ getKey: allKeys, fetch: vi.fn(async () => reply('x')) }).chat({
       messages: msgs,
       tier: 'smart',
     });
-    expect(ok).toMatchObject({ provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b' });
+    expect(ok).toMatchObject({ provider: 'groq', model: 'openai/gpt-oss-120b' });
     const fetch = vi.fn(async (url: string | URL | Request) =>
-      String(url).includes('nvidia.com') ? new Response('{}', { status: 401 }) : reply('from groq'),
+      String(url).includes('groq.com') ? new Response('{}', { status: 401 }) : reply('from gemini'),
     );
     const r = await createRouter({ getKey: allKeys, fetch }).chat({
       messages: msgs,
       tier: 'smart',
     });
-    expect(r).toMatchObject({ provider: 'groq', model: 'openai/gpt-oss-120b' });
+    expect(r).toMatchObject({ provider: 'gemini', model: 'gemini-flash-latest' });
   });
 
   it('benches only the busy model, not the rest of its provider', async () => {
@@ -255,7 +255,8 @@ describe('router: thinking and answer length', () => {
 
   it('sends no reasoning field to providers that do not document one', async () => {
     const fetch = vi.fn(async () => reply('ok'));
-    await createRouter({ getKey: allKeys, fetch }).chat({ messages: msgs, tier: 'smart' });
+    const nvidiaOnly = async (p: string) => (p === 'nvidia' ? 'k' : undefined);
+    await createRouter({ getKey: nvidiaOnly, fetch }).chat({ messages: msgs, tier: 'smart' });
     const [nvidia] = bodies(fetch);
     expect(nvidia.url).toContain('nvidia.com');
     expect(nvidia).not.toHaveProperty('reasoning_effort');

@@ -18,7 +18,11 @@ import { Composer } from './components/Composer';
 import { EditQuestion, MessageActions } from './components/MessageActions';
 import { FileCard } from './components/FileCard';
 import { Home } from './components/Home';
-import { Markdown } from './components/Markdown';
+import { RevealMarkdown } from './components/Markdown';
+
+// When each answer arrived in this session: an answer just in types itself in, older ones show whole.
+const arrived = new Map<string, number>();
+const isFresh = (runId = '') => Date.now() - (arrived.get(runId) ?? 0) < 5_000;
 import { Mark, Orb } from './components/Orb';
 import { PreviewPane } from './components/PreviewPane';
 import { LockScreen } from './components/LockScreen';
@@ -29,8 +33,11 @@ import { Deadlines } from './components/Deadlines';
 import { WaitCard } from './components/WaitCard';
 import { ThoughtStream } from './components/ThoughtStream';
 import { useVoice } from './voice';
-import { chime, useHandsFree, VOICE_OFF, VOICE_ON } from './handsfree';
-import { speechText } from './speech';
+import { chime, HUSH, useHandsFree, VOICE_OFF, VOICE_ON } from './handsfree';
+
+// What Kairo is reading aloud now, so voice mode never mistakes its own voice for the user's.
+const spokenNow = { current: '' };
+import { PALETTE_KEY, quotePrompt, speechText } from './speech';
 import { VoiceMode } from './components/VoiceMode';
 import { checkChatName, groupChats } from './chats';
 import { errorAction, GREETED_KEY, greetingLine } from './onboarding';
@@ -77,6 +84,28 @@ export function App() {
     () => localStorage.getItem('kairo-second-opinion') !== 'off',
   );
   const [draft, setDraft] = useState<{ text: string } | null>(null);
+  // Text selected in an answer: a small "Ask about this" button floats above it.
+  const [picked, setPicked] = useState<{ text: string; x: number; y: number } | null>(null);
+  useEffect(() => {
+    const check = () => {
+      const s = window.getSelection();
+      const text = s?.toString().trim() ?? '';
+      const node = s?.rangeCount ? s.getRangeAt(0).commonAncestorContainer : null;
+      const inReply = (node instanceof Element ? node : node?.parentElement)?.closest('.reply');
+      if (!inReply || text.length < 2) return setPicked(null);
+      const r = s!.getRangeAt(0).getBoundingClientRect();
+      setPicked({ text: text.slice(0, 2000), x: r.left + r.width / 2, y: r.top });
+    };
+    document.addEventListener('selectionchange', check);
+    return () => document.removeEventListener('selectionchange', check);
+  }, []);
+  const askAbout = () => {
+    if (!picked) return;
+    setDraft({ text: quotePrompt(picked.text) });
+    window.getSelection()?.removeAllRanges();
+    setPicked(null);
+    requestAnimationFrame(() => document.getElementById('composer-input')?.focus());
+  };
   const [lockPrefs, setLockPrefs] = useState<LockPrefs>(() => readLockPrefs(localStorage));
   const [locked, setLocked] = useState(() => readLockPrefs(localStorage).onOpen);
   // Sign-in page on launch while no key is saved, unless "Paste a key myself" was chosen this session.
@@ -259,6 +288,7 @@ export function App() {
           refreshThreads();
         } else {
           // export_file asked for a save dialog (desktop) or download (web); the dialog is the approval.
+          if (e.type === 'final') arrived.set(e.runId, Date.now());
           if (e.type === 'export') api.exportFile(e.path).catch((err) => setError(err.message));
           // Spoken replies start with the first sentence the moment the answer arrives.
           if (
@@ -268,6 +298,7 @@ export function App() {
           ) {
             spokenAsk.current = false;
             if (voiceModeRef.current) setVm((v) => ({ ...v, reply: speechText(e.text).slice(0, 400) }));
+            spokenNow.current = speechText(e.text);
             if (!lockedRef.current) speak(e.text);
           }
           if (e.type === 'screenshot') {
@@ -328,6 +359,14 @@ export function App() {
     setVm({ heard: '', reply: '', error: '', failed: '' });
     setVoiceMode(true);
     chime(true);
+    // Hearing needs the free Groq key: say so now, not after the first sentence is lost.
+    void api
+      .listKeys()
+      .then((keys) => {
+        if (!keys.some((k) => k.provider === 'groq' && k.set))
+          setVm((v) => ({ ...v, error: 'Voice needs a free Groq key to hear you. Add one in Settings → API keys, then come back.' }));
+      })
+      .catch(() => {});
   };
   const exitVoice = () => {
     if (!voiceModeRef.current) return;
@@ -671,13 +710,23 @@ export function App() {
     active: voiceMode && !locked,
     attempt: micTry,
     paused: running || voice.speaking || pending !== null,
-    onText: async (text) => {
-      setVm({ heard: text, reply: '', error: '', failed: '' });
-      spokenAsk.current = true;
-      if (!(await send(text))) setVm((v) => ({ ...v, failed: text })); // kept, with "Send it again"
+    // While Kairo thinks or talks, "Kairo" stops it; whatever follows the name is the next question.
+    wake: (voice.speaking || running) && pending === null,
+    spoken: () => spokenNow.current,
+    onWake: (followUp) => {
+      stopSpeaking();
+      if (activeLive) void api.stop(activeLive.runId).catch(() => {});
+      if (followUp.length > 1 && !HUSH.test(followUp)) void handsFreeSend(followUp);
+      else setVm({ heard: '', reply: '', error: '', failed: '' }); // just quiet: back to listening
     },
+    onText: (text) => void handsFreeSend(text),
     onError: (m) => setVm((v) => ({ ...v, error: m })),
   });
+  async function handsFreeSend(text: string) {
+    setVm({ heard: text, reply: '', error: '', failed: '' });
+    spokenAsk.current = true;
+    if (!(await send(text))) setVm((v) => ({ ...v, failed: text })); // kept, with "Send it again"
+  }
   if (locked) return <LockScreen onUnlock={() => setLocked(false)} />;
   if (access?.enabled && (access.status === 'banned' || access.status === 'pending'))
     return (
@@ -779,7 +828,7 @@ export function App() {
             onClick={() => setOverlay('palette')}
             aria-label="Command palette"
           >
-            ⌘K
+            {PALETTE_KEY}
           </button>
         </header>
 
@@ -865,6 +914,16 @@ export function App() {
           voice={voice}
           draft={draft}
         />
+        {picked && (
+          <button
+            className="ask-selection"
+            style={{ left: picked.x, top: Math.max(8, picked.y - 44) }}
+            onMouseDown={(e) => e.preventDefault()} // keep the selection while clicking
+            onClick={askAbout}
+          >
+            Ask about this
+          </button>
+        )}
       </main>
 
       {previewing && <PreviewPane project={previewing} onClose={() => setPreviewing(null)} />}
@@ -1056,7 +1115,7 @@ function Message({
         />
       )}
       <div className={failed ? 'error-reply' : ''}>
-        <Markdown text={m.text} />
+        <RevealMarkdown text={m.text} animate={isFresh(m.steps?.[0]?.runId)} />
         {action && (
           <button onClick={action.kind === 'retry' ? () => retry && onRetry(retry) : onSettings}>
             {action.label}

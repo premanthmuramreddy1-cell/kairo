@@ -140,7 +140,10 @@ export function useVoice({
   const cb = useRef({ onText, onError });
   cb.current = { onText, onError };
 
+  // Browsers sometimes drop the last "end" event; then "speaking" would stay on and voice mode stay deaf.
+  const watchdog = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const stopSpeaking = useCallback(() => {
+    clearInterval(watchdog.current);
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     setSpeaking(false);
   }, []);
@@ -163,6 +166,12 @@ export function useVoice({
       u.onend = u.onerror = () => i === parts.length - 1 && setSpeaking(false);
       speechSynthesis.speak(u);
     });
+    clearInterval(watchdog.current);
+    watchdog.current = setInterval(() => {
+      if (speechSynthesis.speaking || speechSynthesis.pending) return;
+      clearInterval(watchdog.current);
+      setSpeaking(false);
+    }, 1_500);
   }, []);
 
   const release = () => {

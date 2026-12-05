@@ -158,8 +158,9 @@ describe('selectTools', () => {
 });
 
 describe('pickTier for the economy rules', () => {
-  it('keeps short plain questions on the fast model', () => {
-    expect(pickTier('what is gravity?')).toBe('fast');
+  it('sends short real questions to the strong model, keeping chit-chat on the fast one', () => {
+    expect(pickTier('what is gravity?')).toBe('smart');
+    expect(pickTier('thanks!')).toBe('fast');
   });
   it('sends sources, charts and themes to the smart model', () => {
     expect(pickTier('give me sources for this')).toBe('smart');

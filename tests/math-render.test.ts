@@ -112,3 +112,13 @@ describe('Markdown math inside bold', () => {
     expect(html).not.toContain('$');
   });
 });
+
+describe('markdown lists', () => {
+  const html = (t: string) =>
+    renderToStaticMarkup(createElement(Markdown, { text: t })).replace(/^<div class="md">|<\/div>$/g, '');
+  it('keeps numbered steps numbered, in both 1. and 1) styles, and bullets as bullets', () => {
+    expect(html('1. Open it\n2. Save it')).toBe('<ol start="1"><li>Open it</li><li>Save it</li></ol>');
+    expect(html('3) Third\n4) Fourth')).toBe('<ol start="3"><li>Third</li><li>Fourth</li></ol>');
+    expect(html('- a\n- b')).toBe('<ul><li>a</li><li>b</li></ul>');
+  });
+});

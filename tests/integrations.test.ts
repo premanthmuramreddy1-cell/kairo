@@ -147,6 +147,26 @@ describe('Google connection', () => {
   });
 });
 
+describe('Google token refresh', () => {
+  it('a refresh that finishes after disconnect does not bring the connection back', async () => {
+    const connected = await connectedGoogle({ 'GET https://www.googleapis.com/ping': () => json({ ok: true }) });
+    let answer!: (r: Response) => void;
+    const t = connected.apis.fetch;
+    const integrations = createIntegrations({
+      file: connected.file,
+      cipher: connected.cipher,
+      fetch: (async (u: any, i: any) =>
+        String(u).includes('/token') ? new Promise<Response>((r) => (answer = r)) : t(u, i)) as any,
+    });
+    const call = integrations.googleFetch('https://www.googleapis.com/ping');
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    await integrations.googleDisconnect();
+    answer(json({ access_token: 'late-token', expires_in: 3600 }));
+    await expect(call).rejects.toThrow('Google was disconnected');
+    expect((await integrations.status()).google.connected).toBe(false);
+  });
+});
+
 describe('Google tools', () => {
   it('email_draft saves a Gmail draft (never sends) with a workspace attachment', async () => {
     const { integrations, apis } = await connectedGoogle({

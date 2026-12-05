@@ -54,7 +54,8 @@ export const comingUpTool: Tool = {
   label: () => 'Checking what is coming up',
   async run(_a, ctx) {
     need(ctx.deadlines, 'Coming up is not available here.');
-    const { items } = await ctx.deadlines();
+    // The whole 30 days, not the panel's first 60, so the plan never silently leaves deadlines out.
+    const { items, more = 0 } = await ctx.deadlines(500);
     if (!items.length) return { content: 'Nothing is due in the next 30 days that Kairo knows of.' };
     const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
     const when = (d: (typeof items)[number]) =>
@@ -66,7 +67,7 @@ export const comingUpTool: Tool = {
     );
     return {
       content: untrusted('WhatsApp, calendar and reminders',
-        `Coming up:\n${list.join('\n')}${plan.length ? `\n\nOrder to start the work:\n${plan.join('\n')}` : ''}`,
+        `Coming up:\n${list.join('\n')}${more ? `\n…and ${more} more not listed` : ''}${plan.length ? `\n\nOrder to start the work:\n${plan.join('\n')}` : ''}`,
       ),
     };
   },

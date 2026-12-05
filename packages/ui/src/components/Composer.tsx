@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { PALETTE_KEY } from '../speech';
 import { api } from '../api';
 import type { Voice } from '../voice';
 
@@ -279,7 +280,7 @@ export function Composer({
         </button>
       )}
       <p className="hint" aria-hidden>
-        <span className="hint-wide">⌘K commands · </span>↵ send · ⇧↵ new line<span className="hint-wide"> · hold Space to talk</span>
+        <span className="hint-wide">{PALETTE_KEY} commands · </span>↵ send · ⇧↵ new line<span className="hint-wide"> · hold Space to talk</span>
       </p>
       {notice && (
         <p className="error attach-notice" role="alert">

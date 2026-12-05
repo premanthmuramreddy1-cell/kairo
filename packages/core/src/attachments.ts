@@ -172,6 +172,11 @@ export function releaseStaged(outRoot: string, id: string) {
 }
 
 // Drops staged copies left by drafts that were never sent. Run once at startup.
+// "Delete everything": every staged upload goes, however new.
+export function clearStaging(outRoot: string) {
+  rmSync(join(outRoot, STAGING), { recursive: true, force: true });
+}
+
 export function sweepStaging(outRoot: string, now = Date.now()) {
   const root = join(outRoot, STAGING);
   if (!existsSync(root)) return;

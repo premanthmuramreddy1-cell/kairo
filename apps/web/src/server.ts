@@ -178,6 +178,13 @@ export function buildServer(token: string, kairo: Kairo) {
     ),
   );
   app.get('/api/skills', () => kairo.listSkills());
+  app.get('/api/memory', () => kairo.listMemories());
+  app.post<{ Params: { id: string } }>('/api/memory/:id/remove', (req, reply) =>
+    kairo.removeMemory(req.params.id).then(
+      () => ({ ok: true }),
+      (e) => fail(reply, e),
+    ),
+  );
   app.get('/api/routines', () => kairo.listRoutines());
   app.post<{ Params: { id: string; action: string } }>(
     '/api/routines/:id/:action',

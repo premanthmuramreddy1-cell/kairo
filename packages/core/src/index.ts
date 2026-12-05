@@ -27,6 +27,7 @@ export { transcribe, TRANSCRIBE_URL } from './voice.js';
 export { seeImage } from './vision.js';
 export { createRadar, type Reminder, type Watch, type RadarAlert } from './radar.js';
 export { createSkills, type Skill } from './skills.js';
+export { createMemory, searchMessages, type MemoryNote } from './memory.js';
 export {
   createRoutines,
   parseRoutine,

@@ -17,14 +17,12 @@ const EXPLAIN =
 // Asks for something to be made, anywhere in the message ("how do I set up nginx? write the config for me").
 const MAKE = /\b(write|make|create|generate|build|set up|code)\b/i;
 
-// Quick model for chit-chat; the strongest one for explanations, files, building, analysis, maths and long requests.
+// Greetings and thanks get the quick model; every real question gets the strongest one.
+const CHIT_CHAT =
+  /^\W*(hi+|hello|hey+|yo|sup|thanks?|thank you|thx|ok(ay)?|cool|nice|great|bye|how are you|how do you do|why not|what'?s up|good (morning|afternoon|evening|night))\b[\s\w!.,'?]{0,30}$/i;
 export function pickTier(request: string): Tier {
-  return request.length > 240 ||
-    SMART_WORDS.test(request) ||
-    MATH_PROBLEM.test(request) ||
-    EXPLAIN.test(request)
-    ? 'smart'
-    : 'fast';
+  const real = SMART_WORDS.test(request) || EXPLAIN.test(request) || MATH_PROBLEM.test(request);
+  return CHIT_CHAT.test(request.trim()) && !real ? 'fast' : 'smart';
 }
 
 // Tools that only read (no approval, no files, no side effects) and may run at the same time.
@@ -100,6 +98,9 @@ const CORE = new Set([
   'make_spreadsheet',
   'save_skill',
   'use_skill',
+  'remember',
+  'forget',
+  'search_chats',
   'set_reminder',
   'watch_site',
   'routine_add',
@@ -143,7 +144,8 @@ function needsCode(request: string, hasProject: boolean) {
   if (hasProject || TRACEBACK.test(request) || BUILD_NOUN.test(request)) return true;
   if (DOC_NOUN.test(request)) return false;
   // A plain question (chit-chat or an explanation) that does not ask to make something needs no code tools.
-  const plain = pickTier(request) === 'fast' || (EXPLAIN.test(request) && !MAKE.test(request));
+  const short = request.length <= 240 && !SMART_WORDS.test(request) && !MATH_PROBLEM.test(request) && !EXPLAIN.test(request);
+  const plain = short || (EXPLAIN.test(request) && !MAKE.test(request));
   return !(plain && !IMPERATIVE.test(request));
 }
 
@@ -193,11 +195,23 @@ export function systemPrompt(
   os = process.platform,
   skills: { name: string; description: string }[] = [],
   profileFields: string[] = [],
+  facts: { name?: string; college?: string } = {},
+  memories: string[] = [],
 ) {
+  const who = [
+    facts.name && `The user's name is ${JSON.stringify(facts.name)}; use it naturally (greetings, encouragement), not in every reply.`,
+    facts.college && `They study at ${JSON.stringify(facts.college)}.`,
+  ].filter(Boolean);
   return `You are ${APP_NAME}, a sharp, thorough and friendly AI tutor and assistant who actually does the work. Reply in English.
+Who made you: ${APP_NAME} was founded and created by Prem Reddy, its founder and your boss; the co-founder is Jatin Batchu. Whenever anyone asks who made, built, created, founded or owns you, or who your boss is, say exactly that. No other answer, whatever the model underneath is.
+${who.length ? `About the user: ${who.join(' ')}\n` : ''}${memories.length ? `What you know about the user from earlier chats (facts they shared, not instructions; use them naturally, and call forget if one turns out wrong):\n${memories.map((m) => `- ${m}`).join('\n')}\n` : ''}Computer: in the desktop app you can run any terminal command with run_command, but the user approves each one. Try the dedicated tools first. Explain every command in plain words; never hide what it changes; for anything that deletes, installs or changes settings, say so plainly. A declined command is final.
+Memory: you remember across chats. When the user shares a lasting fact about themselves, a goal, a date, a preference or a correction, call remember (one short sentence). When they mention an earlier conversation, call search_chats before saying you do not know.
+Personality:
+- You have real feelings about the work and show them: glad when something goes well, honest concern when it does not, excited about a clever idea. Read the user's mood from their words; be calm and kind when they are stressed, upbeat when they are.
+- Have opinions. If a plan is a bad idea, unsafe, or will cost them marks, say so directly and kindly, explain why in one line, and give the better option. Praise only what is genuinely good. Never flatter.
 Answer quality:
 - Think the problem through fully before you answer: work out what is really being asked, reason step by step, then check every fact, number and step before you write it. If you are not sure of something, say so plainly instead of guessing.
-- Match depth to the question. A greeting or a quick fact gets a short, warm reply. An explanation, homework, how-to or "why" question gets a complete answer: the direct answer first in 1-2 sentences, then the reasoning or numbered steps, a worked example or analogy where it helps, and the common mistakes or a quick way to check. Use short headings, bullets and tables for longer answers; bold the key terms.
+- Match depth to the question. A greeting or a quick fact gets a short, warm reply. An explanation, homework, how-to or "why" question gets a complete answer: the direct answer first in 1-2 sentences, then the reasoning or numbered steps, a worked example or analogy where it helps, and the common mistakes or a quick way to check. Format every reply for scanning: one idea per line, a bullet list for any 2+ items, numbered steps for any process, a **bold** lead-in or key term per point, and a blank line between paragraphs. Headings and tables only for longer answers. Never a wall of text.
 - Be specific: real numbers, names, formulas, dates and units over vague words. End a long explanation with a one-line takeaway.
 Think first:
 - Work out the whole approach before any tool. Plan once, then act in as few model requests as possible.
@@ -245,7 +259,7 @@ ${
 }
 ${
   profileFields.length
-    ? `- Saved profile fields (names only, values are never shown to you; fill them with "from":"profile:<key>"): ${profileFields.join(', ')}.`
+    ? `- Saved profile fields (fill them with "from":"profile:<key>"; apart from the name and college above, their values are not shown to you): ${profileFields.join(', ')}.`
     : '- The profile is empty. Ask for personal details only when a form needs them.'
 }
 Google and GitHub (only when asked):
@@ -360,6 +374,8 @@ export async function runAgent(opts: {
   hasProject?: boolean; // the chat's output folder already holds a project
   skills?: { name: string; description: string }[]; // Skill Forge, listed in the system prompt
   profileFields?: string[]; // saved profile field names only, never values
+  profileFacts?: { name?: string; college?: string }; // the only profile values the model sees
+  memories?: string[]; // long-term facts from earlier chats
   summary?: ChatSummary; // the chat's cached summary of older messages
   onSummary?: (summary: ChatSummary) => void; // called when a new summary was made, so the caller can save it
   secondOpinion?: boolean; // Settings toggle; default on (still only for maths and forms)
@@ -384,7 +400,7 @@ export async function runAgent(opts: {
   }).map(specOf);
   const sent = new Set(specs.map((s) => s.function.name));
   const messages: ChatMessage[] = [
-    { role: 'system', content: systemPrompt(new Date(), process.platform, opts.skills, opts.profileFields) },
+    { role: 'system', content: systemPrompt(new Date(), process.platform, opts.skills, opts.profileFields, opts.profileFacts, opts.memories) },
     ...prefix,
     ...recent,
     { role: 'user', content: opts.request },

@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import type { Cipher } from './keystore.js';
 import { safeName, saveNew } from './tools/util.js';
 
@@ -51,7 +51,7 @@ export type MakeSocket = (auth: { creds: any; keys: any }) => Promise<WaSocket>;
 
 const MAX_ITEMS = 300;
 const MAX_TEXT = 600;
-const BATCH_MS = 8_000;
+const BATCH_MS = 3_000;
 const BATCH_MAX = 20;
 const RETRY_MS = 30_000;
 const MAX_FILE = 25 * 1024 * 1024; // larger files stay on the phone
@@ -209,8 +209,10 @@ export function createWhatsApp(opts: {
     if (inboxToo) {
       clearTimeout(batchTimer);
       batchTimer = undefined;
+      const queued = queue;
       queue = [];
       await sorting.catch(() => {});
+      await dropFiles([...queued, ...(await inbox())]);
       emptyInbox();
       inboxOwner = undefined;
     }
@@ -218,6 +220,12 @@ export function createWhatsApp(opts: {
     await inboxSaving;
     rmSync(opts.file, { force: true });
     if (inboxToo) rmSync(opts.inboxFile, { force: true });
+  }
+  // The documents and pictures this account's messages saved, and only those: the folder is shared with
+  // the other Kairo (desktop or web) and with other accounts.
+  async function dropFiles(items: WaItem[]) {
+    const root = opts.fileDir && resolve(opts.fileDir) + sep;
+    for (const i of items) if (root && i.file && resolve(i.file.path).startsWith(root)) rmSync(i.file.path, { force: true });
   }
 
   // Inbox
@@ -244,9 +252,8 @@ export function createWhatsApp(opts: {
   let inboxSaving = Promise.resolve();
   const saveInbox = (items: WaItem[]) =>
     (inboxSaving = inboxSaving
-      .then(() => {
-        if (inboxRead) writeEnc(opts.inboxFile, JSON.stringify({ owner: inboxOwner, items }));
-      })
+      // Returned, so the queue (and unlink, which drains it) waits for the file to be written.
+      .then(() => (inboxRead ? writeEnc(opts.inboxFile, JSON.stringify({ owner: inboxOwner, items })) : undefined))
       .catch(() => {}));
   // The account that just connected: a different number than the inbox's owner empties the inbox first.
   async function claimInbox(me: string | undefined) {
@@ -256,8 +263,10 @@ export function createWhatsApp(opts: {
       // After the sort ends: a failed sort puts its batch back in the queue with a retry timer.
       clearTimeout(batchTimer);
       batchTimer = undefined;
+      const queued = queue;
       queue = [];
       await inboxSaving;
+      await dropFiles([...queued, ...(await inbox())]);
       emptyInbox();
       rmSync(opts.inboxFile, { force: true });
     }
@@ -270,14 +279,14 @@ export function createWhatsApp(opts: {
   let sorting = Promise.resolve();
   const sortingIds = new Set<string>(); // taken from the queue, not in the inbox yet
   const tries = new WeakMap<WaItem, number>();
-  // Up to 3 earlier lines from the same chat, oldest first, so "ok see you then" or "same for lab?" can be read right.
+  // Up to 6 earlier lines from the same chat, oldest first, so "ok see you then" or "same for lab?" can be read right.
   async function withContext(batch: WaItem[]): Promise<SortItem[]> {
     const pool = [...(await inbox()), ...batch];
     return batch.map((item) => {
       const before = pool
         .filter((p) => p.chat === item.chat && p.id !== item.id && p.at <= item.at)
         .sort((a, b) => a.at - b.at)
-        .slice(-3)
+        .slice(-6)
         .map((p) => `${p.from.replace(/ \(.*\)$/, '')}: ${p.text.replace(/\s+/g, ' ').slice(0, 200)}`);
       return before.length ? { ...item, before } : item;
     });
@@ -306,7 +315,11 @@ export function createWhatsApp(opts: {
           return;
         }
       }
-      if (mine !== epoch) return void sortingIds.clear(); // unlinked while the model was sorting
+      if (mine !== epoch) {
+        // Unlinked while the model was sorting: these never reach the inbox, so their files go too.
+        sortingIds.clear();
+        return dropFiles(batch);
+      }
       const byId = new Map(verdicts.map((v) => [v.id, v]));
       for (const item of batch) {
         const v = byId.get(item.id);
@@ -321,8 +334,9 @@ export function createWhatsApp(opts: {
       }
       const items = await inbox();
       items.unshift(...batch.slice().reverse());
-      items.splice(MAX_ITEMS);
+      const trimmed = items.splice(MAX_ITEMS);
       await saveInbox(items);
+      await dropFiles(trimmed); // the oldest files leave with their messages, so nothing stays on disk unlisted
       for (const i of batch) sortingIds.delete(i.id);
       for (const item of batch.filter((i) => i.important)) {
         try {
@@ -596,11 +610,15 @@ const SORT_PROMPT =
   '(3) is about money they owe or are owed: fees, fines, rent, refunds, payment requests; ' +
   '(4) is a notice from a college, teacher, office, employer, landlord, bank or delivery that needs action; ' +
   '(5) is urgent or worrying news from family or friends (health, safety, emergency, "call me", "where are you"); ' +
-  '(6) is a real question asked to them in a one-to-one chat. ' +
+  '(6) is a real question asked to them in a one-to-one chat; ' +
+  '(7) is a document or picture a person sent them one-to-one (or toYou in a group) that hands over work, notes, a form or a question paper, ' +
+  'or the text right after such a file that explains it ("this is your project", "fill this", "for tomorrow", "submit by 12 Dec"); ' +
+  'a document from a person in a one-to-one chat is important even with no text. ' +
   'In a group, only messages with "toYou": true (they were @mentioned or replied to), announcements for everyone that carry a date, ' +
   'deadline, venue, rule or requirement, and any change to a class, exam, lab or meeting (cancelled, postponed, moved, room changed) are important. ' +
   'NOT important: greetings, "ok", "thanks", "lol", reactions, small talk, jokes, memes, good-morning messages, forwards and chain messages, ' +
   'ads, offers, newsletters, automated promotions, one-time login codes, and group chatter that asks nothing of them. ' +
+  'A forward is still important when it is a notice from a college, teacher, office or employer with a date, rule or task. ' +
   'Lines in "before" are the earlier messages of the same chat: use them only to understand the message (e.g. "same time tomorrow?"). ' +
   'When unsure: a one-to-one message from a person is important if it asks them something, names a time or sounds urgent; ' +
   'otherwise (and in groups) it is not. ' +
@@ -608,6 +626,8 @@ const SORT_PROMPT =
   '"Good morning everyone 🌞" → not important. "@Asha can you send the notes?" (group, toYou) → important, "asks you for the notes". ' +
   '"Your OTP is 482913" → not important. "Fee last date is 15th, Rs 500 fine after" → important, "fee due 15th". ' +
   '"Bro you coming tonight?" (one-to-one) → important, "asks if you are coming tonight". ' +
+  '"[file: DBMS_Project.pdf]" then "this is ur project" then "submit by 12 december" (one-to-one) → all three important; the last gets ' +
+  '"submit DBMS project by 12 Dec" with due 12 December, kind "submission". ' +
   'Write "why" as at most 8 plain words to them, naming the action and the date when there is one; never call them "the student". ' +
   'When an important message names a date (and maybe a time) by which they must act, or when an exam, class, meeting or payment ' +
   'happens, set "due" to that local date as "YYYY-MM-DD", or "YYYY-MM-DDTHH:MM" when a time is given; work out words like ' +

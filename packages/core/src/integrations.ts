@@ -78,6 +78,9 @@ export function createIntegrations(opts: {
   };
 
   let access: { token: string; until: number } | undefined;
+  // Bumped when the Google connection changes (connect, disconnect, delete): a refresh that started
+  // before then must not store its token for a connection that is gone.
+  let googleGen = 0;
   let signIn: SignIn | undefined;
   // Each sign-in gets a number; a late result from an older attempt never overwrites a newer one's status.
   let attempt = 0;
@@ -156,6 +159,7 @@ export function createIntegrations(opts: {
           ? JSON.parse(Buffer.from(t.id_token.split('.')[1], 'base64url').toString()).email
           : undefined;
         stillWanted(myEra);
+        googleGen++;
         access = { token: t.access_token, until: Date.now() + (t.expires_in - 60) * 1000 };
         await save({
           ...(await load()),
@@ -223,6 +227,7 @@ export function createIntegrations(opts: {
 
   async function accessToken() {
     if (access && access.until > Date.now()) return access.token;
+    const mine = googleGen;
     const g = (await load()).google;
     if (!g?.refreshToken)
       throw new Error('Google is not connected. Connect it in Settings → Connections first.');
@@ -232,6 +237,7 @@ export function createIntegrations(opts: {
       client_id: g.clientId,
       client_secret: g.clientSecret,
     });
+    if (mine !== googleGen) throw new Error('Google was disconnected. Connect it in Settings → Connections first.');
     access = { token: t.access_token, until: Date.now() + (t.expires_in - 60) * 1000 };
     return access.token;
   }
@@ -361,6 +367,7 @@ export function createIntegrations(opts: {
       stopPending();
       const d = await load();
       const token = d.google?.refreshToken;
+      googleGen++;
       access = undefined;
       await save({ ...d, google: undefined });
       if (token)
@@ -530,6 +537,7 @@ export function createIntegrations(opts: {
     // Disconnects Google and GitHub and deletes the stored tokens.
     clear: () => {
       era++;
+      googleGen++;
       attempt++; // older sign-ins can no longer report "done"
       signIn = undefined;
       stopPending();

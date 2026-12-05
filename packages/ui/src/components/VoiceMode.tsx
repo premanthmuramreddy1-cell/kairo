@@ -1,6 +1,26 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { HandsFreePhase } from '../handsfree';
-import { Orb, type OrbState } from './Orb';
+import { speechText } from '../speech';
+import { NanoOrb } from './NanoOrb';
+import type { OrbState } from './Orb';
+
+// The reply in short phrases the particles can spell out one at a time.
+export function phrases(reply: string, max = 42): string[] {
+  const out: string[] = [];
+  for (const sentence of speechText(reply).split(/(?<=[.!?])\s+/)) {
+    let line = '';
+    for (const w of sentence.split(/\s+/).filter(Boolean)) {
+      if (line && (line + ' ' + w).length > max) {
+        out.push(line);
+        line = w;
+      } else line = line ? `${line} ${w}` : w;
+    }
+    if (line) out.push(line);
+  }
+  return out;
+}
+
+const orbSize = () => Math.round(Math.min(560, Math.min(window.innerWidth, window.innerHeight) * 0.78));
 
 // Voice mode: the whole window is the orb. Kairo listens, answers aloud, and listens again.
 // Esc (or the button) goes back to the chat; everything said is in that chat too.
@@ -19,6 +39,27 @@ export function VoiceMode(p: {
   onResend: () => void;
 }) {
   const exitRef = useRef<HTMLButtonElement>(null);
+  const [size, setSize] = useState(orbSize);
+  useEffect(() => {
+    const resize = () => setSize(orbSize());
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+  // The answer, phrase by phrase, at about the pace it is spoken; then the particles go back to the orb.
+  const [shown, setShown] = useState('');
+  useEffect(() => {
+    const list = phrases(p.reply);
+    let i = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const next = () => {
+      setShown(list[i] ?? '');
+      if (i >= list.length) return;
+      timer = setTimeout(next, Math.max(1600, list[i].length * 75));
+      i++;
+    };
+    next();
+    return () => clearTimeout(timer);
+  }, [p.reply]);
   const onExit = useRef(p.onExit);
   onExit.current = p.onExit;
   useEffect(() => {
@@ -77,15 +118,18 @@ export function VoiceMode(p: {
         aria-label={p.speaking ? 'Stop talking and listen' : status}
         tabIndex={p.speaking ? 0 : -1}
       >
-        <Orb size={240} state={state} level={p.level} />
+        <NanoOrb size={size} state={state} level={p.level} text={shown} />
       </button>
       <p className="vm-status" aria-live="polite">
         {status}
       </p>
-      <div className="vm-captions" aria-live="polite">
-        {p.heard && <p className="vm-heard">“{p.heard}”</p>}
-        {p.reply && <p className="vm-reply">{p.reply}</p>}
-        {p.error && <p className="vm-error">{p.error}</p>}
+      {/* What was heard and said, for screen readers; on screen the particles spell it out. */}
+      <div className="sr-only" aria-live="polite">
+        {p.heard && <p>You said: {p.heard}</p>}
+        {p.reply && <p>{speechText(p.reply)}</p>}
+      </div>
+      <div className="vm-captions">
+        {p.error && <p className="vm-error" role="alert">{p.error}</p>}
         {p.failed && (
           <button className="vm-retry" onClick={p.onResend}>
             Send it again
@@ -99,7 +143,7 @@ export function VoiceMode(p: {
       </div>
       <footer className="vm-foot">
         <span className="muted small">
-          Just talk. Say “exit voice mode” or press <kbd>Esc</kbd> to go back to the chat.
+          Just talk. Say “Kairo” to cut in while it speaks, or “exit voice mode” or press <kbd>Esc</kbd> to go back to the chat.
         </span>
         <button ref={exitRef} className="ghost vm-exit" onClick={p.onExit}>
           Back to chat

@@ -15,11 +15,19 @@ export function Deadlines(props: {
   onPlan: (prompt: string) => void; // asks Kairo for a day-by-day plan
 }) {
   const [tab, setTab] = useState<'upcoming' | 'plan'>('upcoming');
-  const [done, setDone] = useState<string[]>(() => readDone());
+  const [done, setDone] = useState<string[]>(() => readIds(DONE_KEY));
   const toggleDone = (id: string) =>
     setDone((d) => {
       const next = d.includes(id) ? d.filter((x) => x !== id) : [...d, id];
       localStorage.setItem(DONE_KEY, JSON.stringify(next));
+      return next;
+    });
+  // Items the user removed from Coming up: hidden on this device, newest 300 kept.
+  const [removed, setRemoved] = useState<string[]>(() => readIds(REMOVED_KEY));
+  const remove = (id: string) =>
+    setRemoved((r) => {
+      const next = [...r.filter((x) => x !== id), id].slice(-300);
+      localStorage.setItem(REMOVED_KEY, JSON.stringify(next));
       return next;
     });
   const [list, setList] = useState<DeadlineList>();
@@ -60,11 +68,12 @@ export function Deadlines(props: {
     return () => window.removeEventListener('keydown', esc);
   }, [props.open]);
 
-  const groups = list ? groupDeadlines(list.items, now) : [];
+  const shown = list ? list.items.filter((d) => !removed.includes(d.id)) : [];
+  const groups = list ? groupDeadlines(shown, now) : [];
   // One number for the badge here and the header button: what has not passed yet, plus any beyond the list.
   const count = groups.flatMap((g) => g.items).filter((d) => !d.passed).length + (list?.more ?? 0);
   useEffect(() => props.onCount(count), [count]);
-  const plan = list ? planTasks(list.items) : [];
+  const plan = list ? planTasks(shown) : [];
   const todo = plan.filter((d) => !done.includes(d.id));
   // Done marks are kept only for tasks still in the plan, so the list never grows or drops a live one.
   useEffect(() => {
@@ -179,6 +188,9 @@ export function Deadlines(props: {
                     </span>
                     <Files d={d} onOpen={openFile} />
                   </span>
+                  <button className="dl-remove ghost" onClick={() => remove(d.id)} aria-label={`Remove: ${d.title}`} title="Remove from Coming up">
+                    ✕
+                  </button>
                 </li>
               ))}
             </ul>
@@ -215,9 +227,10 @@ export function Deadlines(props: {
 }
 
 const DONE_KEY = 'kairo.plan.done';
-function readDone(): string[] {
+const REMOVED_KEY = 'kairo.deadlines.removed';
+function readIds(key: string): string[] {
   try {
-    const v = JSON.parse(localStorage.getItem(DONE_KEY) ?? '[]');
+    const v = JSON.parse(localStorage.getItem(key) ?? '[]');
     return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
   } catch {
     return [];

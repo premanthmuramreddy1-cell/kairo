@@ -1,9 +1,11 @@
-import { memo, useState, type ReactNode } from 'react';
+import { memo, useEffect, useState, type ReactNode } from 'react';
 import { texToHtml } from '../math';
 
 // Small, safe markdown: paragraphs, lists, headings, quotes, tables, fenced code, **bold**, `code`,
 // [label](https://…) links, [n] citation chips and TeX math ($…$, \(…\), $$…$$, \[…\]). Math is
 // escaped by texToHtml, the only HTML path. Links are limited to http(s).
+const LIST = /^\s*(?:[-*•]|\d+[.)])\s+/;
+
 function inline(text: string): ReactNode[] {
   // $…$: no space after the opening $ or before the closing $, and no digit after the closing $ (so
   // "$5 and $10" stays currency). Math never spans a backtick, so code spans are not touched.
@@ -172,16 +174,20 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
       continue;
     }
 
-    if (/^\s*(?:[-*•]|\d+\.)\s+/.test(line)) {
+    if (LIST.test(line)) {
       const items: string[] = [];
-      for (; i < lines.length && /^\s*(?:[-*•]|\d+\.)\s+/.test(lines[i]); i++)
-        items.push(lines[i].replace(/^\s*(?:[-*•]|\d+\.)\s+/, ''));
+      for (; i < lines.length && LIST.test(lines[i]); i++) items.push(lines[i].replace(LIST, ''));
+      const lis = items.map((b, j) => <li key={j}>{inline(b)}</li>);
+      // Numbered steps keep their numbers: "1." and "1)" both start an ordered list.
+      const first = /^\s*(\d+)[.)]/.exec(line);
       blocks.push(
-        <ul key={k}>
-          {items.map((b, j) => (
-            <li key={j}>{inline(b)}</li>
-          ))}
-        </ul>,
+        first ? (
+          <ol key={k} start={Number(first[1])}>
+            {lis}
+          </ol>
+        ) : (
+          <ul key={k}>{lis}</ul>
+        ),
       );
       continue;
     }
@@ -201,3 +207,30 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
   }
   return <div className="md">{blocks}</div>;
 });
+
+// The first `n` characters, extended to the end of the word so a reveal never shows half a word.
+export function cutAt(text: string, n: number): string {
+  if (n >= text.length) return text;
+  const end = text.slice(n).search(/\s/);
+  return end < 0 ? text : text.slice(0, n + end);
+}
+
+// A new answer writes itself in over about two seconds, whatever its length, so it reads like
+// it is being typed without making anyone wait. Older answers and reduced motion show at once.
+export function RevealMarkdown({ text, animate }: { text: string; animate: boolean }) {
+  const [n, setN] = useState(() =>
+    animate && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : text.length,
+  );
+  useEffect(() => {
+    if (n >= text.length) return;
+    const step = Math.max(3, Math.ceil(text.length / 120));
+    const raf = requestAnimationFrame(() => setN((v) => v + step));
+    return () => cancelAnimationFrame(raf);
+  }, [n, text.length]);
+  const done = n >= text.length;
+  return (
+    <div className={done ? undefined : 'revealing'} aria-busy={!done}>
+      <Markdown text={done ? text : cutAt(text, n)} />
+    </div>
+  );
+}

@@ -3,6 +3,7 @@ import { transcribe } from './voice.js';
 import { seeImage } from './vision.js';
 import { createRadar } from './radar.js';
 import { createSkills } from './skills.js';
+import { createMemory, searchMessages } from './memory.js';
 import { createRoutines, Deferred } from './routines.js';
 import { createIntegrations } from './integrations.js';
 import { classifyWith, createWhatsApp } from './whatsapp.js';
@@ -28,7 +29,7 @@ import JSZip from 'jszip';
 import { runAgent } from './agent.js';
 import type { KairoEvent, WaitKind } from './events.js';
 import { createBrowser } from './forms/browser.js';
-import { createProfileStore } from './forms/profile.js';
+import { createProfileStore, type Profile } from './forms/profile.js';
 import { createTemplateStore } from './forms/templates.js';
 import { startPortal } from './forms/portal.js';
 import type { Page } from 'playwright-core';
@@ -48,6 +49,7 @@ import {
   MAX_ATTACHMENTS,
   stageFile,
   sweepStaging,
+  clearStaging,
   releaseStaged,
   takeStaged,
   type Attachment,
@@ -230,6 +232,7 @@ export function createKairo(opts: {
     alert: (a) => broadcast({ type: 'alert', runId: '', kind: 'whatsapp', ...a }),
   });
   const skills = createSkills({ file: join(opts.dataDir, 'skills.enc'), cipher: opts.cipher });
+  const memory = createMemory({ file: join(opts.dataDir, 'memory.enc'), cipher: opts.cipher });
   // A routine run is an ordinary chat turn, so it gets the same tools, limits and saved history.
   const routines = createRoutines({
     file: join(opts.dataDir, 'routines.enc'),
@@ -485,10 +488,11 @@ export function createKairo(opts: {
         // Images in this chat go to a vision model only until Stop is pressed.
         const runSee = (data: Buffer, mime: string) => see(data, mime, controller.signal);
         // Read together, so none of these waits on another before the first model call.
-        const [attached, savedSkills, savedProfile] = await Promise.all([
+        const [attached, savedSkills, savedProfile, notes] = await Promise.all([
           Promise.all(files.map((f) => describeAttachment(f.path, f, runSee))),
           skills.list().catch(() => []),
-          profile.get().catch(() => ({})),
+          profile.get().catch((): Profile => ({})),
+          memory.list().catch(() => []),
         ]);
         const agentRequest = files.length
           ? [text.trim() || 'The user attached these files without a message.', ...attached].join(
@@ -514,10 +518,17 @@ export function createKairo(opts: {
             whatsapp,
             see: runSee,
             skills,
+            memory,
+            searchChats: async (q) => {
+              // shortcut: decrypts the 150 newest chats per search; an index would be needed for thousands.
+              const others = (await threads.list()).filter((s) => s.id !== thread.id).slice(0, 150);
+              const loaded = await Promise.all(others.map((s) => threads.get(s.id).catch(() => null)));
+              return searchMessages(loaded.filter((t) => t !== null), q);
+            },
             routines,
             integrations,
             ...(opts.systemAccess && !control.restricted() ? { system: { outRoot } } : {}),
-            deadlines: () => kairo.deadlines(),
+            deadlines: (limit) => kairo.deadlines(limit),
             confirm: waitFor(emit, controller.signal),
           },
           emit,
@@ -528,7 +539,15 @@ export function createKairo(opts: {
           hasProject,
           secondOpinion: secondOpinion !== false,
           skills: savedSkills,
+          memories: notes.slice(0, 60).map((n) => n.text),
           profileFields: Object.keys(savedProfile),
+          profileFacts: {
+            name:
+              savedProfile.fullName ||
+              [savedProfile.firstName, savedProfile.lastName].filter(Boolean).join(' ') ||
+              undefined,
+            college: savedProfile.college || undefined,
+          },
           summary: thread.summary,
           onSummary: (s) => (thread.summary = s), // saved with the reply below
         });
@@ -902,7 +921,9 @@ export function createKairo(opts: {
           zip.file(`files/${relative(outRoot, f.full).split(sep).join('/')}`, readFileSync(f.full));
       zip.file('profile.json', JSON.stringify(await profile.get(), null, 2));
       zip.file('skills.json', JSON.stringify(await skills.list(), null, 2));
+      zip.file('memory.json', JSON.stringify(await memory.list(), null, 2));
       zip.file('reminders.json', JSON.stringify(await radar.list(), null, 2));
+      zip.file('routines.json', JSON.stringify(await routines.list(), null, 2));
       zip.file('applications.json', JSON.stringify(readApps(), null, 2));
       return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
     },
@@ -923,14 +944,17 @@ export function createKairo(opts: {
               .filter((n) => unreadable.some((id) => n.endsWith(` ${id}`)))
               .map((n) => join(outRoot, n))
           : [];
-        // WhatsApp first: unlinking stops downloads still on their way, so none lands after the folder is gone.
+        // Unlinking stops downloads on their way and deletes this Kairo's own WhatsApp files; the WhatsApp
+        // folder itself is shared with the other Kairo (desktop or web), so it is never removed whole.
         await whatsapp.unlink();
-        for (const dir of [...ownedFolders(chats), ...lost, join(outRoot, 'WhatsApp')])
+        for (const dir of [...ownedFolders(chats), ...lost])
           rmSync(dir, { recursive: true, force: true });
+        clearStaging(outRoot); // files attached to a message not sent yet (no send runs: checked above)
         rmSync(join(opts.dataDir, 'versions'), { recursive: true, force: true }); // plaintext copies of saved versions
         rmSync(trashRoot, { recursive: true, force: true });
         await profile.set({});
         await skills.clear();
+        await memory.clear();
         await radar.clear();
         await routines.clear();
         await templates.clear();
@@ -977,6 +1001,8 @@ export function createKairo(opts: {
     removeRadar: radar.remove,
     listSkills: skills.list,
     removeSkill: skills.remove,
+    listMemories: memory.list,
+    removeMemory: memory.remove,
     listRoutines: routines.list,
     async setRoutinePaused(id: unknown, paused: unknown) {
       await routines.setPaused(String(id), paused === true);
@@ -996,7 +1022,7 @@ export function createKairo(opts: {
     whatsappLink: whatsapp.link,
     whatsappUnlink: whatsapp.unlink,
     whatsappInbox: whatsapp.inbox,
-    async deadlines() {
+    async deadlines(limit = DEADLINE_SHOWN) {
       const now = Date.now();
       const google = (await integrations.status()).google;
       let calendar: 'connected' | 'off' | 'failed' = google.connected ? 'connected' : 'off';
@@ -1028,8 +1054,8 @@ export function createKairo(opts: {
       const [wa, radarData] = await Promise.all([whatsapp.inbox(), radar.list()]);
       const all = gatherDeadlines({ whatsapp: wa, events, reminders: radarData.reminders, now });
       return {
-        items: all.slice(0, DEADLINE_SHOWN),
-        more: Math.max(0, all.length - DEADLINE_SHOWN),
+        items: all.slice(0, limit),
+        more: Math.max(0, all.length - limit),
         calendar,
         whatsapp: whatsapp.status().state === 'connected',
       };

@@ -5,6 +5,10 @@ import { createKairo, createRadar, TOOLS, type RadarAlert } from '@kairo/core';
 import { buildServer } from '../apps/web/src/server.ts';
 import { tempDir, testCipher, toolCtx } from './helpers';
 
+// Watches resolve the host before every check; tests answer with a public address instead of the real DNS.
+const dnsLookup = vi.hoisted(() => vi.fn(async () => [{ address: '93.184.216.34', family: 4 }]));
+vi.mock('node:dns/promises', () => ({ lookup: dnsLookup }));
+
 const MIN = 60_000;
 const page = (lines: string[]) =>
   new Response(`<html><body>${lines.map((l) => `<p>${l}</p>`).join('')}</body></html>`);
@@ -383,5 +387,27 @@ describe('radar: damaged file and erase during a check', () => {
     await Promise.all([running, erased]);
     const reopened = createRadar({ file, cipher, alert: () => true });
     expect((await reopened.list()).watches).toEqual([]);
+  });
+});
+
+describe('radar: watched pages stay on the public internet', () => {
+  it('does not follow a watched page that redirects to a private address', async () => {
+    let t = Date.parse('2026-12-03T10:00:00');
+    const seen: string[] = [];
+    const meta = 'http://169.254.169.254/latest/meta-data';
+    // Like a real fetch: unless told not to, it follows the redirect itself.
+    const fetch = (async (url: string, init?: RequestInit) => {
+      seen.push(String(url));
+      if (seen.length === 1) return page(['one']);
+      if (init?.redirect !== 'manual') return (seen.push(meta), page(['secret']));
+      return new Response('', { status: 302, headers: { location: meta } });
+    }) as unknown as typeof globalThis.fetch;
+    const alerts: RadarAlert[] = [];
+    const radar = createRadar({ file: join(tempDir(), 'radar.enc'), cipher: testCipher(), fetch, alert: (a) => (alerts.push(a), true), now: () => t });
+    await radar.addWatch('https://example.com/fees', 'Fees');
+    t += 61 * 60_000;
+    await radar.tick();
+    expect(seen).not.toContain(meta);
+    expect(alerts).toEqual([]);
   });
 });

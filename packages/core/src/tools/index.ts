@@ -17,7 +17,7 @@ import { presentationTool } from './presentation.js';
 import { setReminderTool, watchSiteTool } from './radar.js';
 import { comingUpTool, whatsappInboxTool } from './whatsapp.js';
 import { SYSTEM_TOOLS } from './system.js';
-import { saveSkillTool, useSkillTool } from './skills.js';
+import { forgetTool, rememberTool, saveSkillTool, searchChatsTool, useSkillTool } from './skills.js';
 import { routineAddTool, routineListTool, routinePauseTool } from './routines.js';
 import { calendarAddTool, driveUploadTool, emailDraftTool } from './google.js';
 import { githubPushTool } from './github.js';
@@ -55,6 +55,9 @@ export const TOOLS: Tool[] = [
   ...SYSTEM_TOOLS,
   saveSkillTool,
   useSkillTool,
+  rememberTool,
+  forgetTool,
+  searchChatsTool,
   routineAddTool,
   routineListTool,
   routinePauseTool,

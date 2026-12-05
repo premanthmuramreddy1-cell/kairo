@@ -380,3 +380,76 @@ describe('voice mode', async () => {
     expect(VOICE_OFF.test('how do I turn off voice mode on my iPhone?')).toBe(false);
   });
 });
+
+describe('voice mode phrases', async () => {
+  const { phrases } = await import('../packages/ui/src/components/VoiceMode.tsx');
+  it('splits an answer into short phrases the particles can spell, without markdown', () => {
+    const out = phrases('**Photosynthesis** turns light into food. Plants use water, carbon dioxide and sunlight to make glucose!');
+    expect(out[0]).toBe('Photosynthesis turns light into food.');
+    expect(out.every((p) => p.length <= 42)).toBe(true);
+    expect(out.join(' ')).toContain('make glucose!');
+    expect(out.join(' ')).not.toContain('**');
+    expect(phrases('')).toEqual([]);
+  });
+});
+
+describe('settings focus trap', async () => {
+  const { wrapFocus } = await import('../packages/ui/src/components/Settings.tsx');
+  it('wraps Tab from the last control to the first and Shift+Tab from the first to the last', () => {
+    expect(wrapFocus(5, 4, false)).toBe(0);
+    expect(wrapFocus(5, 0, true)).toBe(4);
+    expect(wrapFocus(5, -1, true)).toBe(4); // focus outside the dialog comes back in
+    expect(wrapFocus(5, 2, false)).toBeNull(); // the browser moves it normally
+    expect(wrapFocus(0, 0, false)).toBeNull();
+  });
+});
+
+describe('answer reveal', async () => {
+  const { cutAt } = await import('../packages/ui/src/components/Markdown.tsx');
+  it('never cuts a word in half while an answer types itself in', () => {
+    expect(cutAt('Photosynthesis makes food', 3)).toBe('Photosynthesis');
+    expect(cutAt('Photosynthesis makes food', 16)).toBe('Photosynthesis makes');
+    expect(cutAt('short', 99)).toBe('short');
+    expect(cutAt('', 0)).toBe('');
+  });
+});
+
+describe('ask about a selection', () => {
+  it('quotes every selected line so the question is about that passage', async () => {
+    const { quotePrompt } = await import('../packages/ui/src/speech.ts');
+    expect(quotePrompt('  Mitosis makes two cells.\nMeiosis makes four. ')).toBe('> Mitosis makes two cells.\n> Meiosis makes four.\n\n');
+  });
+});
+
+describe('voice mode: say "Kairo" to interrupt', async () => {
+  const { wakeFollowUp, createVad } = await import('../packages/ui/src/handsfree.ts');
+  it('hears its name however speech-to-text spells it, and keeps what follows as the next question', () => {
+    expect(wakeFollowUp('Kairo')).toBe('');
+    expect(wakeFollowUp('Kairo, what about chapter 3?')).toBe('what about chapter 3?');
+    expect(wakeFollowUp('hey Cairo, stop')).toBe('stop');
+    expect(wakeFollowUp('Okay Kyro. Explain it simpler')).toBe('Explain it simpler');
+    expect(wakeFollowUp('Cairo')).toBe('');
+  });
+  it('ignores its own voice and speech that does not start with its name', () => {
+    expect(wakeFollowUp('Photosynthesis turns light into food')).toBeNull();
+    expect(wakeFollowUp("I'm Kairo, your assistant")).toBeNull();
+    expect(wakeFollowUp('Kairosene is a word')).toBeNull();
+    expect(wakeFollowUp("Cairo's weather is hot")).toBeNull(); // the city, not a call
+    expect(wakeFollowUp('Kyra asked me')).toBeNull();
+  });
+  it('treats "Kairo, stop" as quiet, and its own words through the speakers as an echo', async () => {
+    const { HUSH, isEcho } = await import('../packages/ui/src/handsfree.ts');
+    for (const w of ['stop', 'wait.', 'be quiet', 'OK']) expect(HUSH.test(w)).toBe(true);
+    expect(HUSH.test('stop and explain chapter 3')).toBe(false);
+    const said = 'Kairo can help with that. Photosynthesis turns light into food.';
+    expect(isEcho('Kairo can help with that', said)).toBe(true);
+    expect(isEcho('Kairo, what about chapter three?', said)).toBe(false);
+    expect(isEcho('Kairo', said)).toBe(false); // the bare name is always the user calling
+  });
+  it('needs louder speech to interrupt than to start talking, so the speakers do not trigger it', () => {
+    const wake = createVad({ start: 0.3, stop: 0.12, silenceMs: 900, minSpeechMs: 300, maxMs: 12_000 });
+    let t = 0;
+    for (; t < 500; t += 40) expect(wake.step(0.2, t)).toBeNull(); // normal talking level over the speakers
+    expect([wake.step(0.4, t), wake.step(0.4, t + 80)]).toContain('start');
+  });
+});

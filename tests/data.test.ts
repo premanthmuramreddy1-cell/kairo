@@ -5,8 +5,11 @@ import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import {
   createKairo,
+  createMemory,
+  searchMessages,
   createProfileStore,
   createRadar,
+  createRoutines,
   createSkills,
   createThreadStore,
 } from '@kairo/core';
@@ -196,5 +199,73 @@ describe('Your data', () => {
     expect(res.headers['content-type']).toContain('application/zip');
     const zip = await JSZip.loadAsync(res.rawPayload);
     expect(Object.keys(zip.files)).toContain('applications.json');
+  });
+});
+
+describe('Your data: review fixes', () => {
+  it('export everything includes scheduled routines', async () => {
+    const dataDir = tempDir();
+    const cipher = testCipher();
+    await createRoutines({ file: join(dataDir, 'routines.enc'), cipher, run: async () => '' }).add(
+      'Summarise my WhatsApp',
+      'every day at 8am',
+    );
+    const kairo = createKairo({ dataDir, outRoot: tempDir(), cipher, background: false });
+    const zip = await JSZip.loadAsync(await kairo.exportEverything());
+    const routines = JSON.parse(await zip.file('routines.json')!.async('string'));
+    expect(routines[0].task).toBe('Summarise my WhatsApp');
+  });
+
+  it('delete everything also removes files attached to a message that was never sent', async () => {
+    const { kairo, outRoot } = await seed();
+    await kairo.addAttachment('draft.txt', Buffer.from('private draft').toString('base64'));
+    expect(existsSync(join(outRoot, '.uploads'))).toBe(true);
+    await kairo.deleteEverything();
+    expect(existsSync(join(outRoot, '.uploads'))).toBe(false);
+  });
+});
+
+describe('long-term memory', () => {
+  it('remembers facts across chats, refreshes repeats, refuses secrets and forgets on request', async () => {
+    let t = 1;
+    const memory = createMemory({ file: join(tempDir(), 'memory.enc'), cipher: testCipher(), now: () => t++ });
+    await memory.add('Studies ECE, 3rd year.');
+    await memory.add('Prefers short answers.');
+    await memory.add('studies ece,  3rd year.'); // same fact again: one note, now the newest
+    expect((await memory.list()).map((m) => m.text)).toEqual(['studies ece, 3rd year.', 'Prefers short answers.']);
+    await expect(memory.add('password: hunter2')).rejects.toThrow('never remembers');
+    await memory.remove('Prefers short answers.');
+    expect(await memory.list()).toHaveLength(1);
+  });
+
+  it('finds an earlier chat by keywords, newest first, one excerpt per chat', () => {
+    const chat = (title: string, updatedAt: number, ...texts: string[]) => ({
+      title,
+      updatedAt,
+      messages: texts.map((text) => ({ role: 'user', text })),
+    });
+    const hits = searchMessages(
+      [
+        chat('Old', 1, 'DBMS project due friday', 'dbms project again'),
+        chat('New', 2, 'my DBMS mini project is on hostels'),
+        chat('Other', 3, 'physics notes'),
+      ],
+      'dbms project',
+    );
+    expect(hits.map((h) => h.title)).toEqual(['New', 'Old']);
+    expect(hits[0].excerpt).toContain('DBMS mini project');
+    expect(searchMessages([chat('x', 1, 'a')], ' ')).toEqual([]);
+  });
+
+  it('is exported with everything and wiped by delete everything', async () => {
+    const dataDir = tempDir();
+    const cipher = testCipher();
+    await createMemory({ file: join(dataDir, 'memory.enc'), cipher }).add('Exam on 12 December.');
+    const kairo = createKairo({ dataDir, outRoot: tempDir(), cipher, background: false });
+    const zip = await JSZip.loadAsync(await kairo.exportEverything());
+    expect(JSON.parse(await zip.file('memory.json')!.async('string'))[0].text).toBe('Exam on 12 December.');
+    expect(await kairo.listMemories()).toHaveLength(1);
+    await kairo.deleteEverything();
+    expect(await kairo.listMemories()).toEqual([]);
   });
 });
