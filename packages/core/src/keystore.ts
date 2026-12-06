@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { PROVIDERS, type Provider } from './config.js';
 import type { KeyStatus } from './api.js';
@@ -38,8 +38,20 @@ export function aesCipher(keyFile: string): Cipher {
 
 // Stores API keys encrypted on disk. Never returns key values, only whether each is set.
 export function createKeystore(file: string, cipher: Cipher) {
-  const read = async (): Promise<Partial<Record<Provider, string>>> =>
-    existsSync(file) ? JSON.parse(await cipher.decrypt(readFileSync(file))) : {};
+  // Decrypted once and kept in memory: every model request reads a key, and the OS keychain is slow.
+  // The file's size and change time key the cache, so an edit on disk is always read again.
+  let cached: Promise<Partial<Record<Provider, string>>> | undefined;
+  let stamp = '';
+  const stampOf = () => (existsSync(file) ? `${statSync(file).mtimeMs}:${statSync(file).size}` : 'none');
+  const read = (): Promise<Partial<Record<Provider, string>>> => {
+    const now = stampOf();
+    if (!cached || now !== stamp) {
+      stamp = now;
+      cached = (async () => (existsSync(file) ? JSON.parse(await cipher.decrypt(readFileSync(file))) : {}))();
+      cached.catch(() => (cached = undefined)); // a failed read is retried next time, not remembered
+    }
+    return cached.then((k) => ({ ...k }));
+  };
 
   const status = (keys: Partial<Record<Provider, string>>): KeyStatus[] =>
     PROVIDERS.map((provider) => ({ provider, set: Boolean(keys[provider]) }));
@@ -66,11 +78,14 @@ export function createKeystore(file: string, cipher: Cipher) {
         if (trimmed) keys[provider as Provider] = trimmed;
         else delete keys[provider as Provider]; // empty input clears the key
         writePrivate(file, await cipher.encrypt(JSON.stringify(keys)));
+        cached = Promise.resolve({ ...keys });
+        stamp = stampOf();
         return status(keys);
       });
     },
     removeAll() {
       rmSync(file, { force: true });
+      cached = undefined;
     },
     // For the brain only (Phase 1 router); never exposed to the UI.
     async getKey(provider: Provider): Promise<string | undefined> {

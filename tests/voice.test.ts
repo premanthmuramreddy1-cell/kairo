@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createKairo, transcribe, TRANSCRIBE_URL } from '@kairo/core';
 import { buildServer } from '../apps/web/src/server.ts';
-import { sentences, speechText } from '../packages/ui/src/speech.ts';
+import { sentences, speechText, waAlertSpeech } from '../packages/ui/src/speech.ts';
 import { tempDir, testCipher } from './helpers';
 
 const audio = new Uint8Array([1, 2, 3, 4]);
@@ -322,5 +322,134 @@ describe('voice: spoken replies', () => {
         '## Notes\n**Bold** see [the docs](https://x.y/z) or https://a.b\n```js\nlet a = 1;\n```\n- one\n- two',
       ),
     ).toBe('Notes Bold see the docs or the link The code is in the reply. one two');
+  });
+});
+
+describe('reading WhatsApp alerts aloud', () => {
+  it('says who it is from without reading the phone number digit by digit', () => {
+    expect(waAlertSpeech('WhatsApp: Principal (+919000000001)', 'Pay the fee by Friday')).toBe(
+      'Important WhatsApp message from Principal. Pay the fee by Friday',
+    );
+    expect(waAlertSpeech('WhatsApp: CS Batch 2027', 'exam moved')).toBe(
+      'Important WhatsApp message from CS Batch 2027. exam moved',
+    );
+  });
+});
+
+describe("Kairo's voice", () => {
+  const v = (name: string, lang = 'en-US', extra: object = {}) =>
+    ({ name, lang, default: false, localService: true, voiceURI: name, ...extra }) as SpeechSynthesisVoice;
+  it('picks a soft natural voice over the default or a novelty voice', async () => {
+    const { pickVoice, VOICE_STYLE } = await import('../packages/ui/src/voice.ts');
+    const voices = [v('Bubbles'), v('Fred', 'en-US', { default: true }), v('Daniel', 'en-GB'), v('Ava (Premium)'), v('Amélie', 'fr-CA')];
+    expect(pickVoice(voices)?.name).toBe('Ava (Premium)');
+    expect(pickVoice([v('Bubbles'), v('Daniel', 'en-GB')])?.name).toBe('Daniel');
+    expect(pickVoice([v('Karen', 'en-AU'), v('Moira', 'en-IE'), v('Samantha (English (US))')])?.name).toBe('Samantha (English (US))');
+    expect(pickVoice([v('Amélie', 'fr-CA')])).toBeUndefined();
+    expect(VOICE_STYLE.rate).toBeLessThan(1); // calm: a little slower
+    expect(VOICE_STYLE.pitch).toBeGreaterThan(1); // sweet: a little higher
+  });
+});
+
+describe('voice mode', async () => {
+  const { createVad, VOICE_ON, VOICE_OFF } = await import('../packages/ui/src/handsfree.ts');
+  // Feeds one loudness value every 40 ms, as the mic meter does.
+  const run = (levels: number[]) => {
+    const vad = createVad();
+    return levels.map((l, i) => vad.step(l, i * 40)).filter(Boolean);
+  };
+  it('hears a sentence: starts on speech and ends after a second of quiet', () => {
+    const speech = [...Array(3).fill(0), ...Array(20).fill(0.4), ...Array(5).fill(0.1), ...Array(30).fill(0.01)];
+    expect(run(speech)).toEqual(['start', 'end']);
+  });
+  it('keeps listening through short pauses between words', () => {
+    const words = [...Array(10).fill(0.4), ...Array(15).fill(0.01), ...Array(10).fill(0.4), ...Array(40).fill(0.01)];
+    expect(run(words)).toEqual(['start', 'end']);
+  });
+  it('drops a cough or a click, and ignores a single loud blip', () => {
+    expect(run([0.5, ...Array(40).fill(0)])).toEqual([]);
+    expect(run([...Array(4).fill(0.5), ...Array(40).fill(0)])).toEqual(['start', 'short']);
+  });
+  it('knows when to turn voice mode on and off', () => {
+    for (const on of ['activate voice mode', 'Activate voice mode.', 'hey Kairo, start voice mode', 'turn on voice only mode'])
+      expect(VOICE_ON.test(on)).toBe(true);
+    for (const not of ['how do I activate voice mode on my phone?', 'what is voice mode', 'activate the lab booking'])
+      expect(VOICE_ON.test(not)).toBe(false);
+    expect(VOICE_OFF.test('ok exit voice mode')).toBe(true);
+    expect(VOICE_OFF.test('turn off voice mode please')).toBe(true);
+    expect(VOICE_OFF.test('how do I turn off voice mode on my iPhone?')).toBe(false);
+  });
+});
+
+describe('voice mode phrases', async () => {
+  const { phrases } = await import('../packages/ui/src/components/VoiceMode.tsx');
+  it('splits an answer into short phrases the particles can spell, without markdown', () => {
+    const out = phrases('**Photosynthesis** turns light into food. Plants use water, carbon dioxide and sunlight to make glucose!');
+    expect(out[0]).toBe('Photosynthesis turns light into food.');
+    expect(out.every((p) => p.length <= 42)).toBe(true);
+    expect(out.join(' ')).toContain('make glucose!');
+    expect(out.join(' ')).not.toContain('**');
+    expect(phrases('')).toEqual([]);
+  });
+});
+
+describe('settings focus trap', async () => {
+  const { wrapFocus } = await import('../packages/ui/src/components/Settings.tsx');
+  it('wraps Tab from the last control to the first and Shift+Tab from the first to the last', () => {
+    expect(wrapFocus(5, 4, false)).toBe(0);
+    expect(wrapFocus(5, 0, true)).toBe(4);
+    expect(wrapFocus(5, -1, true)).toBe(4); // focus outside the dialog comes back in
+    expect(wrapFocus(5, 2, false)).toBeNull(); // the browser moves it normally
+    expect(wrapFocus(0, 0, false)).toBeNull();
+  });
+});
+
+describe('answer reveal', async () => {
+  const { cutAt } = await import('../packages/ui/src/components/Markdown.tsx');
+  it('never cuts a word in half while an answer types itself in', () => {
+    expect(cutAt('Photosynthesis makes food', 3)).toBe('Photosynthesis');
+    expect(cutAt('Photosynthesis makes food', 16)).toBe('Photosynthesis makes');
+    expect(cutAt('short', 99)).toBe('short');
+    expect(cutAt('', 0)).toBe('');
+  });
+});
+
+describe('ask about a selection', () => {
+  it('quotes every selected line so the question is about that passage', async () => {
+    const { quotePrompt } = await import('../packages/ui/src/speech.ts');
+    expect(quotePrompt('  Mitosis makes two cells.\nMeiosis makes four. ')).toBe('> Mitosis makes two cells.\n> Meiosis makes four.\n\n');
+  });
+});
+
+describe('voice mode: say "Kairo" to interrupt', async () => {
+  const { wakeFollowUp, createVad } = await import('../packages/ui/src/handsfree.ts');
+  it('hears its name however speech-to-text spells it, and keeps what follows as the next question', () => {
+    expect(wakeFollowUp('Kairo')).toBe('');
+    expect(wakeFollowUp('Kairo, what about chapter 3?')).toBe('what about chapter 3?');
+    expect(wakeFollowUp('hey Cairo, stop')).toBe('stop');
+    expect(wakeFollowUp('Okay Kyro. Explain it simpler')).toBe('Explain it simpler');
+    expect(wakeFollowUp('Cairo')).toBe('');
+  });
+  it('ignores its own voice and speech that does not start with its name', () => {
+    expect(wakeFollowUp('Photosynthesis turns light into food')).toBeNull();
+    expect(wakeFollowUp("I'm Kairo, your assistant")).toBeNull();
+    expect(wakeFollowUp('Kairosene is a word')).toBeNull();
+    expect(wakeFollowUp("Cairo's weather is hot")).toBeNull(); // the city, not a call
+    expect(wakeFollowUp('Kyra asked me')).toBeNull();
+  });
+  it('treats "Kairo, stop" as quiet, and its own words through the speakers as an echo', async () => {
+    const { HUSH, isEcho } = await import('../packages/ui/src/handsfree.ts');
+    for (const w of ['stop', 'wait.', 'be quiet', 'OK']) expect(HUSH.test(w)).toBe(true);
+    expect(HUSH.test('stop and explain chapter 3')).toBe(false);
+    const said = 'Kairo can help with that. Photosynthesis turns light into food.';
+    expect(isEcho('Kairo can help with that', said)).toBe(true);
+    expect(isEcho('Kairo, what about chapter three?', said)).toBe(false);
+    expect(isEcho('Kairo', said)).toBe(false); // the bare name is always the user calling
+  });
+  it('needs louder speech to interrupt than to start talking, so the speakers do not trigger it', () => {
+    const wake = createVad({ start: 0.3, stop: 0.12, silenceMs: 900, minSpeechMs: 300, maxMs: 12_000 });
+    let t = 0;
+    for (; t < 500; t += 40) expect(wake.step(0.2, t)).toBeNull(); // normal talking level over the speakers
+    expect([wake.step(0.4, t), wake.step(0.4, t + 80)]).toContain('start');
   });
 });

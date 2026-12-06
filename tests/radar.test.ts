@@ -5,6 +5,10 @@ import { createKairo, createRadar, TOOLS, type RadarAlert } from '@kairo/core';
 import { buildServer } from '../apps/web/src/server.ts';
 import { tempDir, testCipher, toolCtx } from './helpers';
 
+// Watches resolve the host before every check; tests answer with a public address instead of the real DNS.
+const dnsLookup = vi.hoisted(() => vi.fn(async () => [{ address: '93.184.216.34', family: 4 }]));
+vi.mock('node:dns/promises', () => ({ lookup: dnsLookup }));
+
 const MIN = 60_000;
 const page = (lines: string[]) =>
   new Response(`<html><body>${lines.map((l) => `<p>${l}</p>`).join('')}</body></html>`);
@@ -281,6 +285,54 @@ describe('Deadline Radar', () => {
     expect(new Date(rem.at).getHours()).toBe(9);
   });
 
+  it('set_reminder refuses a bare date, which JavaScript would read as UTC midnight', async () => {
+    const { radar } = setup();
+    const { ctx } = toolCtx({ radar });
+    const tool = TOOLS.find((t) => t.name === 'set_reminder')!;
+    await expect(tool.run({ text: 'Exam', when: '2026-12-10' }, ctx)).rejects.toThrow(
+      'Give the time too',
+    );
+    expect((await radar.list()).reminders).toEqual([]);
+  });
+
+  it('set_reminder takes "in N minutes" without date arithmetic by the model', async () => {
+    const { radar } = setup();
+    const { ctx } = toolCtx({ radar });
+    const tool = TOOLS.find((t) => t.name === 'set_reminder')!;
+    const before = Date.now();
+    await tool.run({ text: 'Tea', in_minutes: 5 }, ctx);
+    const [rem] = (await radar.list()).reminders;
+    expect(rem.at - before).toBeGreaterThanOrEqual(5 * MIN);
+    expect(rem.at - before).toBeLessThan(5 * MIN + 2_000);
+    await expect(tool.run({ text: 'Bad', in_minutes: 0 }, ctx)).rejects.toThrow('above 0');
+    await expect(tool.run({ text: 'Bad', in_minutes: 1e15 }, ctx)).rejects.toThrow('at most a year');
+    await expect(tool.run({ text: 'Bad' }, ctx)).rejects.toThrow('in_minutes');
+  });
+
+  it('a started radar delivers a due reminder within about 5 seconds, not 30', async () => {
+    vi.useFakeTimers();
+    try {
+      let t = Date.parse('2026-12-03T10:00:00');
+      const alerts: RadarAlert[] = [];
+      const radar = createRadar({
+        file: join(tempDir(), 'radar.enc'),
+        cipher: testCipher(),
+        alert: (a) => (alerts.push(a), true),
+        now: () => t,
+      });
+      await radar.addReminder('Call home', t + 10_000);
+      radar.start();
+      await radar.tick(); // the first check, at start, finds nothing due yet
+      expect(alerts).toEqual([]);
+      t += 11_000; // just past due
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(alerts.map((a) => a.body)).toEqual(['Call home']);
+      radar.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('web shell lists and removes radar entries with the token', async () => {
     const app = buildServer(
       't0ken',
@@ -335,5 +387,27 @@ describe('radar: damaged file and erase during a check', () => {
     await Promise.all([running, erased]);
     const reopened = createRadar({ file, cipher, alert: () => true });
     expect((await reopened.list()).watches).toEqual([]);
+  });
+});
+
+describe('radar: watched pages stay on the public internet', () => {
+  it('does not follow a watched page that redirects to a private address', async () => {
+    let t = Date.parse('2026-12-03T10:00:00');
+    const seen: string[] = [];
+    const meta = 'http://169.254.169.254/latest/meta-data';
+    // Like a real fetch: unless told not to, it follows the redirect itself.
+    const fetch = (async (url: string, init?: RequestInit) => {
+      seen.push(String(url));
+      if (seen.length === 1) return page(['one']);
+      if (init?.redirect !== 'manual') return (seen.push(meta), page(['secret']));
+      return new Response('', { status: 302, headers: { location: meta } });
+    }) as unknown as typeof globalThis.fetch;
+    const alerts: RadarAlert[] = [];
+    const radar = createRadar({ file: join(tempDir(), 'radar.enc'), cipher: testCipher(), fetch, alert: (a) => (alerts.push(a), true), now: () => t });
+    await radar.addWatch('https://example.com/fees', 'Fees');
+    t += 61 * 60_000;
+    await radar.tick();
+    expect(seen).not.toContain(meta);
+    expect(alerts).toEqual([]);
   });
 });

@@ -72,13 +72,13 @@ describe('form rules', () => {
   });
 });
 
-describe('form engine on the bundled portal', () => {
+describe('form engine on the bundled portal', { timeout: 60_000 }, () => { // real browser in every test
   let browser: Browser;
   let portal: Awaited<ReturnType<typeof startPortal>>;
   beforeAll(async () => {
     browser = await chromium.launch();
     portal = await startPortal();
-  });
+  }, 60_000); // a cold Chromium launch can pass the 10 s hook default
   afterAll(async () => {
     await browser?.close();
     portal?.close();

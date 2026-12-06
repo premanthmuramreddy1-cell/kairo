@@ -5,15 +5,43 @@ import { sentences, speechText } from './speech';
 const MIN_HOLD_MS = 350; // shorter presses are taps, not speech
 const MAX_HOLD_MS = 120_000;
 
-// Best natural English voice the OS offers (macOS Premium/Enhanced, Windows Natural, Siri).
-function pickVoice(): SpeechSynthesisVoice | undefined {
-  const en = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith('en'));
-  return (
-    en.find((v) => /premium|enhanced|natural|neural|siri/i.test(v.name)) ??
-    en.find((v) => v.default) ??
-    en.find((v) => v.localService) ??
-    en[0]
-  );
+// Kairo's voice: soft, warm and calm. The browser can only use voices the OS already has, so this picks
+// the gentlest natural one (macOS Ava/Samantha/Zoe, Windows Aria/Jenny, Chrome's UK female) and then
+// speaks a touch higher and slower than normal.
+export const VOICE_STYLE = { rate: 0.92, pitch: 1.15 };
+// Gentlest first.
+const SOFT_VOICES = [
+  'ava',
+  'zoe',
+  'samantha',
+  'allison',
+  'susan',
+  'serena',
+  'aria',
+  'jenny',
+  'sonia',
+  'libby',
+  'kate',
+  'fiona',
+  'victoria',
+  'karen',
+  'tessa',
+  'moira',
+  'natasha',
+  'zira',
+  'uk english female',
+  'us english',
+];
+const NOVELTY =
+  /\b(albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|fred|junior|ralph|grandpa|grandma|rocko|eddy|reed|shelley|sandy|flo)\b/i;
+export function pickVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | undefined {
+  const en = voices.filter((v) => v.lang.toLowerCase().startsWith('en') && !NOVELTY.test(v.name));
+  const score = (v: SpeechSynthesisVoice) => {
+    const i = SOFT_VOICES.findIndex((n) => new RegExp(`\\b${n}\\b`, 'i').test(v.name));
+    const natural = /premium|enhanced|natural|neural|siri/i.test(v.name) ? 1 : 0;
+    return (i < 0 ? 0 : (SOFT_VOICES.length - i) * 2) + natural;
+  };
+  return [...en].sort((a, b) => score(b) - score(a))[0];
 }
 
 // The mic prompt can take seconds. If the key was let go or the attempt cancelled meanwhile, drop the stream: nothing records or gets sent.
@@ -112,7 +140,10 @@ export function useVoice({
   const cb = useRef({ onText, onError });
   cb.current = { onText, onError };
 
+  // Browsers sometimes drop the last "end" event; then "speaking" would stay on and voice mode stay deaf.
+  const watchdog = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const stopSpeaking = useCallback(() => {
+    clearInterval(watchdog.current);
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     setSpeaking(false);
   }, []);
@@ -120,7 +151,7 @@ export function useVoice({
   const speak = useCallback((markdown: string) => {
     if (!('speechSynthesis' in window)) return;
     speechSynthesis.cancel();
-    const voice = pickVoice();
+    const voice = pickVoice(speechSynthesis.getVoices());
     const parts = sentences(speechText(markdown));
     if (!parts.length) return;
     // Queue every sentence now: the first starts speaking at once instead of after the whole reply is processed.
@@ -128,11 +159,19 @@ export function useVoice({
       const u = new SpeechSynthesisUtterance(s);
       if (voice) u.voice = voice;
       u.lang = voice?.lang ?? 'en-US';
+      u.rate = VOICE_STYLE.rate;
+      u.pitch = VOICE_STYLE.pitch;
       u.onstart = () => i === 0 && setSpeaking(true);
       u.onboundary = () => (level.current = 1);
       u.onend = u.onerror = () => i === parts.length - 1 && setSpeaking(false);
       speechSynthesis.speak(u);
     });
+    clearInterval(watchdog.current);
+    watchdog.current = setInterval(() => {
+      if (speechSynthesis.speaking || speechSynthesis.pending) return;
+      clearInterval(watchdog.current);
+      setSpeaking(false);
+    }, 1_500);
   }, []);
 
   const release = () => {

@@ -11,11 +11,13 @@
     "build:ui": "npm run build:core && vite build packages/ui",
     "start": "npm run build:ui && electron apps/desktop/main.mjs",
     "web": "npm run build:core && node apps/web/src/main.ts",
+    "control": "node apps/control/src/main.ts",
     "test": "npm run build:core && vitest run",
-    "typecheck": "npm run build:core && tsc -p packages/core --noEmit && tsc -p packages/ui --noEmit && tsc -p apps/web --noEmit",
+    "typecheck": "npm run build:core && tsc -p packages/core --noEmit && tsc -p packages/ui --noEmit && tsc -p apps/web --noEmit && tsc -p apps/control --noEmit",
     "format": "prettier --write ."
   },
   "dependencies": {
+    "@whiskeysockets/baileys": "^7.0.2",
     "docx": "^9.16.2",
     "exceljs": "^4.4.0",
     "fastify": "^5.12.8",
@@ -23,11 +25,15 @@
     "pdf-lib": "^1.17.1",
     "playwright-core": "^1.65.2",
     "pptxgenjs": "^4.0.1",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "undici": "^7.30.5",
+    "unpdf": "^2.2.3"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

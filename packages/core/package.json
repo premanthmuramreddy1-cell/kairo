@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./dist/index.js",
-    "./config": "./dist/config.js"
+    "./config": "./dist/config.js",
+    "./deadlines": "./dist/deadlines.js"
   }
 }

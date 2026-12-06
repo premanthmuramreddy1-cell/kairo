@@ -1,6 +1,9 @@
 import { isIP } from 'node:net';
 import { lookup } from 'node:dns/promises';
+import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
+import { Agent } from 'undici';
 import { untrusted, type Tool, type ToolContext } from './types.js';
+import { fileText, kindOfType, MAX_ATTACH_BYTES } from '../attachments.js';
 import { isText, need, textList } from './util.js';
 
 const TIMEOUT_MS = 15_000;
@@ -63,8 +66,8 @@ export function isPublicHttpUrl(raw: string) {
 }
 
 // Full check before any request: the address text, then every address the name resolves to.
-// shortcut: DNS answer can change between this check and the connect (rebinding); pin via an undici dispatcher
-// with a checking lookup when undici becomes a declared dependency of @kairo/core.
+// The DNS answer could change between this check and the connect (rebinding), so the connection itself
+// also goes through publicDispatcher, which checks the address it is about to connect to.
 export async function assertPublicUrl(raw: string) {
   need(isPublicHttpUrl(raw), 'address must be a public http or https link');
   const host = hostOf(new URL(raw));
@@ -81,6 +84,22 @@ export async function assertPublicUrl(raw: string) {
   );
 }
 
+// Connections for public fetches: the address is checked again at connect time, so a name that
+// resolved to a public address for assertPublicUrl cannot then connect to a private one.
+export function checkedLookup(resolve: typeof dnsLookup = dnsLookup) {
+  return (host: string, options: any, done: (...a: any[]) => void) =>
+    resolve(host, { ...options, all: true }, (err, found) => {
+      if (err) return done(err);
+      const list = found as unknown as LookupAddress[];
+      if (!list.length || list.some((a) => isPrivateIp(a.address)))
+        return done(new Error(`${host} points to a private network, not a public site`));
+      return options?.all ? done(null, list) : done(null, list[0].address, list[0].family);
+    });
+}
+export const publicDispatcher = (resolve?: typeof dnsLookup) =>
+  new Agent({ connect: { lookup: checkedLookup(resolve) as any } });
+let sharedDispatcher: Agent | undefined;
+
 // GET that follows up to 3 redirects by hand; every hop is checked, so a redirect cannot reach a private address.
 export async function fetchPublic(
   ctx: { fetch: typeof fetch; signal?: AbortSignal },
@@ -93,11 +112,13 @@ export async function fetchPublic(
     const res = await ctx.fetch(current, {
       headers,
       redirect: 'manual',
+      // undici option (Node's fetch is undici): connect only to the public address that was checked
+      dispatcher: (sharedDispatcher ??= publicDispatcher()),
       signal: AbortSignal.any([
         AbortSignal.timeout(TIMEOUT_MS),
         ...(ctx.signal ? [ctx.signal] : []),
       ]),
-    });
+    } as RequestInit);
     const location = res.headers.get('location');
     if (res.status >= 300 && res.status < 400 && location) {
       need(hop < MAX_HOPS, 'the link redirected too many times');
@@ -110,23 +131,44 @@ export async function fetchPublic(
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 // Reads at most 2 MB of a response; past the cap the stream is cancelled and the text is marked truncated.
-export async function readBodyCapped(res: Response): Promise<{ text: string; truncated: boolean }> {
-  if (!res.body) return { text: '', truncated: false };
+export async function readBytesCapped(res: Response, max = MAX_BODY_BYTES): Promise<{ data: Buffer; truncated: boolean }> {
+  if (!res.body) return { data: Buffer.alloc(0), truncated: false };
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    if (total + value.byteLength > MAX_BODY_BYTES) {
-      chunks.push(value.subarray(0, MAX_BODY_BYTES - total));
+    if (total + value.byteLength > max) {
+      chunks.push(value.subarray(0, max - total));
       await reader.cancel();
-      return { text: new TextDecoder().decode(Buffer.concat(chunks)), truncated: true };
+      return { data: Buffer.concat(chunks), truncated: true };
     }
     total += value.byteLength;
     chunks.push(value);
   }
-  return { text: new TextDecoder().decode(Buffer.concat(chunks)), truncated: false };
+  return { data: Buffer.concat(chunks), truncated: false };
+}
+
+export async function readBodyCapped(res: Response): Promise<{ text: string; truncated: boolean }> {
+  const { data, truncated } = await readBytesCapped(res);
+  return { text: new TextDecoder().decode(data), truncated };
+}
+
+const DOC_CHARS = 30_000;
+// A linked PDF or Office file: read with the same readers as attachments. Null when it is a web page.
+// Images are not read: only pictures the user attached go to a vision model.
+async function readLinkedFile(res: Response, url: string): Promise<string | null> {
+  const type = (res.headers.get('content-type') ?? '').toLowerCase();
+  // Office types contain "xml" (openxmlformats), so they are let through here.
+  if (/text\/|json/.test(type) || (type.includes('xml') && !type.includes('openxmlformats'))) return null;
+  const kind = kindOfType(type, url);
+  if (!['pdf', 'docx', 'xlsx', 'pptx'].includes(kind)) return null;
+  const { data, truncated } = await readBytesCapped(res, MAX_ATTACH_BYTES);
+  need(!truncated, 'that file is over 20 MB');
+  const text = await fileText(data, kind, new URL(url).pathname);
+  need(text, kind === 'pdf' ? 'that PDF has no text (it may be scanned pages)' : `could not read that ${kind} file`);
+  return text!.length > DOC_CHARS ? `${text!.slice(0, DOC_CHARS)}\n[cut short after ${DOC_CHARS} characters]` : text;
 }
 
 // Drops script/style/... blocks in one pass; an unclosed block drops the rest (a regex here is quadratic on unclosed tags).
@@ -567,7 +609,10 @@ export const researchTool: Tool = {
       picks.map(async (p) => {
         try {
           const res = await fetchPublic(ctx, p.href, UA);
-          if (!res.ok || !/text|html/.test(res.headers.get('content-type') ?? '')) return '';
+          if (!res.ok) return '';
+          const doc = await readLinkedFile(res, p.href).catch(() => null); // a result that is a PDF
+          if (doc) return doc.slice(0, PAGE_CHARS);
+          if (!/text|html/.test(res.headers.get('content-type') ?? '')) return '';
           const { text, truncated } = await readBodyCapped(res);
           return htmlToText(text).slice(0, PAGE_CHARS) + (truncated ? '\n[page cut at 2 MB]' : '');
         } catch {
@@ -636,7 +681,7 @@ export const researchTool: Tool = {
 export const fetchPageTool: Tool = {
   name: 'fetch_page',
   description:
-    'Read the text of a public web page. Use after web_search to check details and dates.',
+    'Read the text of a public web page, or a linked PDF, Word, Excel, PowerPoint or image file. Use after web_search to check details and dates.',
   parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
   label: (a) =>
     `Reading ${String(a.url)
@@ -646,6 +691,8 @@ export const fetchPageTool: Tool = {
     need(isText(args.url) && isPublicHttpUrl(args.url), 'url must be a public http(s) address');
     const res = await fetchPublic(ctx, args.url, UA);
     need(res.ok, `page answered ${res.status}`);
+    const doc = await readLinkedFile(res, args.url);
+    if (doc !== null) return { content: untrusted(args.url, doc) };
     const type = res.headers.get('content-type') ?? '';
     need(/text|html|json|xml/.test(type), `cannot read ${type || 'this file type'} yet`);
     const { text: raw, truncated } = await readBodyCapped(res);

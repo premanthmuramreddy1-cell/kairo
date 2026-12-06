@@ -21,7 +21,7 @@ import {
   resolve,
   sep,
 } from 'node:path';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import type { Browser, Page } from 'playwright-core';
 import { lineDiff } from '../diff.js';
 import { createPreviewServer } from '../preview.js';
 import { hasCommand, runSandboxed } from '../sandbox.js';
@@ -404,6 +404,7 @@ async function runBrowserCheck(
       }
     };
     try {
+      const { chromium } = await import('playwright-core'); // loaded on first browser check only
       browser = await chromium.launch({ headless: true });
     } catch {
       return 'Browser check FAILED: Chromium is not installed for Kairo. Run "npx playwright install chromium" and try again.';

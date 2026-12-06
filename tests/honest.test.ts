@@ -13,6 +13,21 @@ const stub = (name: string): Tool => ({
 });
 
 describe('systemPrompt profile and skills', () => {
+  it('always names Prem Reddy as founder and Jatin Batchu as co-founder, and shows memories', () => {
+    const prompt = systemPrompt(new Date(), 'darwin', [], [], ['Studies ECE.']);
+    expect(prompt).toMatch(/founded and created by Prem Reddy, its founder and your boss; the co-founder is Jatin Batchu/);
+    expect(prompt).toContain('- Studies ECE.');
+    expect(prompt).toMatch(/call remember/);
+    expect(systemPrompt(new Date(), 'darwin')).not.toContain('from earlier chats (');
+  });
+
+  it('gives Kairo opinions, mood reading and scannable formatting', () => {
+    const prompt = systemPrompt(new Date(), 'darwin');
+    expect(prompt).toMatch(/bad idea/);
+    expect(prompt).toMatch(/mood/);
+    expect(prompt).toMatch(/bullet list for any 2\+ items/);
+  });
+
   it('lists saved profile field names but never their values', () => {
     const prompt = systemPrompt(new Date(), 'darwin', [], ['fullName', 'email']);
     expect(prompt).toContain('fullName, email');
@@ -20,7 +35,7 @@ describe('systemPrompt profile and skills', () => {
     expect(prompt).not.toContain('priya@example.com');
   });
 
-  it('sends profile field names from the stored profile to the model, never values', async () => {
+  it('sends profile field names but none of their values to the model', async () => {
     const dataDir = tempDir();
     const sent: string[] = [];
     const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
@@ -29,7 +44,7 @@ describe('systemPrompt profile and skills', () => {
     });
     const kairo = createKairo({ dataDir, outRoot: tempDir(), cipher: testCipher(), fetch: fetch as any });
     await kairo.setKey('groq', 'groq-test-key');
-    await kairo.setProfile({ fullName: 'Priya Sharma', email: 'priya@example.com' } as any);
+    await kairo.setProfile({ fullName: 'Priya Sharma', email: 'priya@example.com', college: 'NIT Trichy', rollNumber: 'CS21B042' } as any);
     const done = new Promise((resolve) => {
       const off = kairo.onEvent((e) => e.type === 'done' && (off(), resolve(e)));
     });
@@ -39,8 +54,11 @@ describe('systemPrompt profile and skills', () => {
       JSON.parse(sent[0]).messages.filter((m: { role: string }) => m.role === 'system'),
     );
     expect(system).toContain('fullName, email');
+    // Settings promises the details are never sent to the model.
     expect(system).not.toContain('Priya Sharma');
+    expect(system).not.toContain('NIT Trichy');
     expect(system).not.toContain('priya@example.com');
+    expect(system).not.toContain('CS21B042');
   });
 
   it('lists custom skill names in the prompt', () => {

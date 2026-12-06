@@ -11,7 +11,7 @@ export const textList = (v: unknown): string[] =>
 
 // File/folder name safe on Mac and Windows.
 export const safeName = (title: string, fallback = 'Kairo file') =>
-  title.replace(/[^\w\- ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || fallback;
+  title.replace(/[^\p{L}\p{M}\p{N}_\- ]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || fallback;
 
 // Safe file name; never overwrites: "Notes.pdf" -> "Notes (2).pdf".
 export function saveNew(

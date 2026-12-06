@@ -1,4 +1,5 @@
 import type { Page } from 'playwright-core';
+import type { Ratio } from '../draw.js';
 import type { Emit, FileCard, PlanStep, WaitKind } from '../events.js';
 import type { FormRead } from '../forms/page.js';
 import type { Profile } from '../forms/profile.js';
@@ -6,7 +7,10 @@ import type { Template } from '../forms/templates.js';
 import type { Radar } from '../radar.js';
 import type { Routines } from '../routines.js';
 import type { Skills } from '../skills.js';
+import type { Memory } from '../memory.js';
 import type { Integrations } from '../integrations.js';
+import type { WhatsApp } from '../whatsapp.js';
+import type { Deadline } from '../deadlines.js';
 
 // What the form tools need from the service. State lives per chat, so a form survives an ask_user pause.
 export interface FormsHost {
@@ -54,9 +58,19 @@ export interface ToolContext {
   proposeEdit?(edit: { path: string; before: string; after: string }): string;
   forms?: FormsHost;
   radar?: Pick<Radar, 'addReminder' | 'addWatch'>;
+  whatsapp?: Pick<WhatsApp, 'inbox' | 'status'>;
+  see?: (data: Buffer, mime: string) => Promise<string>; // reads an image attachment with a vision model
+  draw?: (
+    prompt: string,
+    ratio: Ratio,
+  ) => Promise<{ data: Buffer; mime: 'image/png' | 'image/jpeg'; size?: [number, number] }>; // makes a picture
   skills?: Pick<Skills, 'save' | 'get'>;
+  memory?: Pick<Memory, 'add' | 'remove'>; // long-term facts about the user, shown to every chat
+  searchChats?: (query: string) => Promise<{ title: string; date: string; excerpt: string }[]>; // the user's other chats
   routines?: Pick<Routines, 'add' | 'list' | 'setPaused'>;
   integrations?: Pick<Integrations, 'googleFetch' | 'githubFetch' | 'githubLogin'>;
+  system?: { outRoot: string }; // desktop app: apps, files and settings on the user's own computer
+  deadlines?: (limit?: number) => Promise<{ items: Deadline[]; more?: number }>; // what is coming up (WhatsApp, calendar, reminders)
   // Approval card only the user's own click answers (same as form submits).
   confirm?(req: {
     kind: WaitKind;

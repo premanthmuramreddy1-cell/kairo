@@ -1,9 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { transcribe } from './voice.js';
+import { seeImage } from './vision.js';
+import { drawImage } from './draw.js';
 import { createRadar } from './radar.js';
 import { createSkills } from './skills.js';
+import { createMemory, searchMessages } from './memory.js';
 import { createRoutines, Deferred } from './routines.js';
 import { createIntegrations } from './integrations.js';
+import { classifyWith, createWhatsApp } from './whatsapp.js';
+import { DEADLINE_DAYS, gatherDeadlines, type CalendarEvent } from './deadlines.js';
+
+const DEADLINE_SHOWN = 60;
 import {
   cpSync,
   existsSync,
@@ -23,7 +30,7 @@ import JSZip from 'jszip';
 import { runAgent } from './agent.js';
 import type { KairoEvent, WaitKind } from './events.js';
 import { createBrowser } from './forms/browser.js';
-import { createProfileStore } from './forms/profile.js';
+import { createProfileStore, type Profile } from './forms/profile.js';
 import { createTemplateStore } from './forms/templates.js';
 import { startPortal } from './forms/portal.js';
 import type { Page } from 'playwright-core';
@@ -35,6 +42,7 @@ import { buildReport, type ReportEvent } from './feedback.js';
 import { TOOLS, type FormsHost } from './tools/index.js';
 import { safeName } from './tools/util.js';
 import { chatVersions } from './versions.js';
+import { createControl } from './control.js';
 import {
   checkStaged,
   describeAttachment,
@@ -42,6 +50,7 @@ import {
   MAX_ATTACHMENTS,
   stageFile,
   sweepStaging,
+  clearStaging,
   releaseStaged,
   takeStaged,
   type Attachment,
@@ -130,11 +139,25 @@ export function createKairo(opts: {
   headlessBrowser?: boolean;
   background?: boolean;
   version?: string; // shown in problem reports
+  systemAccess?: boolean; // desktop app: tools that open apps and files on this computer
+  control?: { url?: string; name?: string }; // the owner's control server (allow, restrict, ban); off without a url
 }) {
   const doFetch = opts.fetch ?? fetch;
+  const control = createControl({
+    url: opts.control?.url,
+    file: join(opts.dataDir, 'control.json'),
+    version: opts.version ?? 'dev',
+    platform: process.platform,
+    name: opts.control?.name,
+    fetch: doFetch,
+  });
+  control.start();
   const recent: ReportEvent[] = []; // last events for problem reports; in memory only
   let lastError: string | undefined;
   const keystore = createKeystore(join(opts.dataDir, 'keys.enc'), opts.cipher);
+  // Image attachments are read by a vision model with the user's own keys.
+  const see = (data: Buffer, mime: string, signal?: AbortSignal) =>
+    seeImage(data, mime, { getKey: keystore.getKey, fetch: doFetch, signal });
   const threads = createThreadStore(join(opts.dataDir, 'threads'), opts.cipher);
   // The local Ollama model picked in Settings; empty means "first chat model installed". Not a secret.
   const localModelFile = join(opts.dataDir, 'local-model.txt');
@@ -176,8 +199,37 @@ export function createKairo(opts: {
     file: join(opts.dataDir, 'integrations.enc'),
     cipher: opts.cipher,
     fetch: doFetch,
+    setKey: keystore.setKey,
+  });
+  // WhatsApp as a linked device: new messages sorted into important or not by the user's strongest model.
+  let calendarCache: { at: number; email?: string; events: CalendarEvent[] } | undefined;
+  // Bumped whenever the cached events may be wrong (an event added, Google disconnected, data deleted):
+  // a Google read already in flight then does not store what it got.
+  let calendarGen = 0;
+  const forgetCalendar = () => {
+    calendarGen++;
+    calendarCache = undefined;
+  };
+  const addingEvent = new Set<string>(); // runs that called calendar_add
+  const whatsapp = createWhatsApp({
+    file: join(opts.dataDir, 'whatsapp.enc'),
+    inboxFile: join(opts.dataDir, 'whatsapp-inbox.enc'),
+    fileDir: join(outRoot, 'WhatsApp'), // PDFs and pictures from chats, opened from Coming up
+    cipher: opts.cipher,
+    classify: classifyWith(async (system, user) => {
+      const reply = await router.chat({
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+        tier: 'smart', // sorting is judged once per burst; accuracy matters more than a second saved
+      });
+      return reply.message.content ?? ''; // no profile values: Settings promises they never reach the model
+    }),
+    alert: (a) => broadcast({ type: 'alert', runId: '', kind: 'whatsapp', ...a }),
   });
   const skills = createSkills({ file: join(opts.dataDir, 'skills.enc'), cipher: opts.cipher });
+  const memory = createMemory({ file: join(opts.dataDir, 'memory.enc'), cipher: opts.cipher });
   // A routine run is an ordinary chat turn, so it gets the same tools, limits and saved history.
   const routines = createRoutines({
     file: join(opts.dataDir, 'routines.enc'),
@@ -327,6 +379,12 @@ export function createKairo(opts: {
     recent.push({ type: e.type, at: Date.now() });
     if (recent.length > 50) recent.shift();
     if (e.type === 'error') lastError = e.message;
+    // "Coming up" reads Google again once the event exists: at the start and when the run ends.
+    if (e.type === 'tool:start' && e.name === 'calendar_add') {
+      addingEvent.add(e.runId);
+      forgetCalendar();
+    }
+    if (e.type === 'done' && addingEvent.delete(e.runId)) forgetCalendar();
     let received = false;
     for (const l of listeners) {
       try {
@@ -341,6 +399,7 @@ export function createKairo(opts: {
   if (opts.background !== false) {
     radar.start(); // reminders and watchers run while Kairo is open
     routines.start();
+    void whatsapp.resume(); // reconnects only when WhatsApp was linked before
   }
 
   purgeTrash(); // chats deleted over 30 days ago are gone for good
@@ -349,6 +408,8 @@ export function createKairo(opts: {
     if (busy.has(threadId)) throw new Deferred('Still working in this chat. Wait or press Stop.');
     if (runs.size >= MAX_PARALLEL_RUNS)
       throw new Deferred('Kairo is already on 3 tasks. Stop one or wait a moment.');
+    const blocked = control.takeMessage(); // banned, waiting for approval, or over today's limit
+    if (blocked) throw new Error(blocked);
     const runId = randomUUID();
     const controller = new AbortController();
     runs.set(runId, controller);
@@ -421,7 +482,15 @@ export function createKairo(opts: {
       let reply: ThreadMessage;
       try {
         // Attached files go to the model as untrusted text, after the user's own words.
-        const attached = await Promise.all(files.map((f) => describeAttachment(f.path, f)));
+        // Images in this chat go to a vision model only until Stop is pressed.
+        const runSee = (data: Buffer, mime: string) => see(data, mime, controller.signal);
+        // Read together, so none of these waits on another before the first model call.
+        const [attached, savedSkills, savedProfile, notes] = await Promise.all([
+          Promise.all(files.map((f) => describeAttachment(f.path, f, runSee))),
+          skills.list().catch(() => []),
+          profile.get().catch((): Profile => ({})),
+          memory.list().catch(() => []),
+        ]);
         const agentRequest = files.length
           ? [text.trim() || 'The user attached these files without a message.', ...attached].join(
               '\n\n',
@@ -443,9 +512,31 @@ export function createKairo(opts: {
             },
             forms: formsHost(thread.id, emit, controller.signal),
             radar,
+            whatsapp,
+            see: runSee,
+            draw: (prompt, ratio) =>
+              drawImage(prompt, ratio, {
+                getKey: keystore.getKey,
+                fetch: doFetch,
+                signal: controller.signal,
+              }),
             skills,
+            memory,
+            searchChats: async (q) => {
+              // shortcut: decrypts the 150 newest chats per search; an index would be needed for thousands.
+              const others = (await threads.list()).filter((s) => s.id !== thread.id).slice(0, 150);
+              const loaded = await Promise.all(
+                others.map((s) => threads.get(s.id).catch(() => null)),
+              );
+              return searchMessages(
+                loaded.filter((t) => t !== null),
+                q,
+              );
+            },
             routines,
             integrations,
+            ...(opts.systemAccess && !control.restricted() ? { system: { outRoot } } : {}),
+            deadlines: (limit) => kairo.deadlines(limit),
             confirm: waitFor(emit, controller.signal),
           },
           emit,
@@ -455,8 +546,9 @@ export function createKairo(opts: {
           usedTools,
           hasProject,
           secondOpinion: secondOpinion !== false,
-          skills: await skills.list().catch(() => []),
-          profileFields: Object.keys(await profile.get().catch(() => ({}))),
+          skills: savedSkills,
+          memories: notes.slice(0, 60).map((n) => n.text),
+          profileFields: Object.keys(savedProfile),
           summary: thread.summary,
           onSummary: (s) => (thread.summary = s), // saved with the reply below
         });
@@ -585,6 +677,7 @@ export function createKairo(opts: {
         // The message was not saved: drop the copies so a retry with the same chips does not duplicate them.
         for (const f of files) rmSync(f.path, { force: true });
         unreserve(thread.id, runId);
+        control.giveBack(); // not sent: the daily count stays as it was
         throw e;
       }
       return launch(thread, history, runId, controller, text, files, secondOpinion);
@@ -615,6 +708,7 @@ export function createKairo(opts: {
         return started(launch(thread, history, runId, controller, question.text, files, undefined));
       } catch (e) {
         unreserve(thread.id, runId);
+        control.giveBack(); // not sent: the daily count stays as it was
         throw e;
       }
     },
@@ -646,6 +740,7 @@ export function createKairo(opts: {
         return started(launch(thread, history, runId, controller, text.trim(), files, undefined));
       } catch (e) {
         unreserve(thread.id, runId);
+        control.giveBack(); // not sent: the daily count stays as it was
         throw e;
       }
     },
@@ -827,7 +922,9 @@ export function createKairo(opts: {
           zip.file(`files/${relative(outRoot, f.full).split(sep).join('/')}`, readFileSync(f.full));
       zip.file('profile.json', JSON.stringify(await profile.get(), null, 2));
       zip.file('skills.json', JSON.stringify(await skills.list(), null, 2));
+      zip.file('memory.json', JSON.stringify(await memory.list(), null, 2));
       zip.file('reminders.json', JSON.stringify(await radar.list(), null, 2));
+      zip.file('routines.json', JSON.stringify(await routines.list(), null, 2));
       zip.file('applications.json', JSON.stringify(readApps(), null, 2));
       return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
     },
@@ -848,19 +945,28 @@ export function createKairo(opts: {
               .filter((n) => unreadable.some((id) => n.endsWith(` ${id}`)))
               .map((n) => join(outRoot, n))
           : [];
+        // Unlinking stops downloads on their way and deletes this Kairo's own WhatsApp files; the WhatsApp
+        // folder itself is shared with the other Kairo (desktop or web), so it is never removed whole.
+        await whatsapp.unlink();
         for (const dir of [...ownedFolders(chats), ...lost])
           rmSync(dir, { recursive: true, force: true });
+        clearStaging(outRoot); // files attached to a message not sent yet (no send runs: checked above)
         rmSync(join(opts.dataDir, 'versions'), { recursive: true, force: true }); // plaintext copies of saved versions
         rmSync(trashRoot, { recursive: true, force: true });
         await profile.set({});
         await skills.clear();
+        await memory.clear();
         await radar.clear();
         await routines.clear();
         await templates.clear();
         rmSync(appsFile, { force: true });
         await integrations.clear();
+        forgetCalendar();
         await browser.close();
-        rmSync(join(opts.dataDir, 'browser'), { recursive: true, force: true }); // logins and cookies of the browser profile
+        // Logins and cookies: the main browser profile and any spare one made while it was busy (browser-<pid>).
+        for (const n of readdirSync(opts.dataDir))
+          if (/^browser(-\d+)?$/.test(n))
+            rmSync(join(opts.dataDir, n), { recursive: true, force: true });
         formsByThread.clear();
         pendingEdits.clear();
         decided.clear();
@@ -897,23 +1003,82 @@ export function createKairo(opts: {
     removeRadar: radar.remove,
     listSkills: skills.list,
     removeSkill: skills.remove,
+    listMemories: memory.list,
+    removeMemory: memory.remove,
     listRoutines: routines.list,
     async setRoutinePaused(id: unknown, paused: unknown) {
       await routines.setPaused(String(id), paused === true);
     },
     integrationStatus: integrations.status,
     googleConnect: integrations.googleConnect,
-    googleDisconnect: integrations.googleDisconnect,
+    googleSignIn: integrations.googleSignIn,
+    openrouterSignIn: integrations.openrouterSignIn,
+    async googleDisconnect() {
+      forgetCalendar();
+      return integrations.googleDisconnect();
+    },
     githubConnect: integrations.githubConnect,
     githubDeviceStart: integrations.githubDeviceStart,
     githubDisconnect: integrations.githubDisconnect,
+    whatsappStatus: async () => whatsapp.status(),
+    whatsappLink: whatsapp.link,
+    whatsappUnlink: whatsapp.unlink,
+    whatsappInbox: whatsapp.inbox,
+    async deadlines(limit = DEADLINE_SHOWN) {
+      const now = Date.now();
+      const google = (await integrations.status()).google;
+      let calendar: 'connected' | 'off' | 'failed' = google.connected ? 'connected' : 'off';
+      let events: CalendarEvent[] = [];
+      const gen = calendarGen;
+      if (google.connected) {
+        // The panel asks every minute or so; Google is asked at most every 5 minutes.
+        if (
+          calendarCache &&
+          calendarCache.email === google.email &&
+          now - calendarCache.at < 5 * 60_000
+        )
+          events = calendarCache.events;
+        else
+          try {
+            const u = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');
+            const from = new Date(now);
+            from.setHours(0, 0, 0, 0);
+            u.search = new URLSearchParams({
+              timeMin: from.toISOString(),
+              timeMax: new Date(from.getTime() + (DEADLINE_DAYS + 1) * 86_400_000).toISOString(),
+              singleEvents: 'true',
+              orderBy: 'startTime',
+              maxResults: '50',
+            }).toString();
+            const res = await integrations.googleFetch(u.toString());
+            events = (((await res.json()) as { items?: CalendarEvent[] }).items ?? []).slice(0, 50);
+            if (gen === calendarGen) calendarCache = { at: now, email: google.email, events };
+          } catch {
+            calendar = 'failed';
+          }
+      }
+      const [wa, radarData] = await Promise.all([whatsapp.inbox(), radar.list()]);
+      const all = gatherDeadlines({ whatsapp: wa, events, reminders: radarData.reminders, now });
+      return {
+        items: all.slice(0, limit),
+        more: Math.max(0, all.length - limit),
+        calendar,
+        whatsapp: whatsapp.status().state === 'connected',
+      };
+    },
 
     getProfile: profile.get,
     setProfile: profile.set,
     listApplications: async () => readApps().reverse(),
 
+    // This copy's standing with the owner's control server (always "active" when there is none).
+    access: async () => (await control.check(), control.info()),
+
     async close() {
+      control.stop();
       radar.stop();
+      await whatsapp.flush(); // messages waiting to be sorted are saved, not lost
+      whatsapp.stop();
       routines.stop();
       integrations.close();
       preview.close();

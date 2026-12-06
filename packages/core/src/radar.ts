@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Cipher } from './keystore.js';
-import { htmlToText, isPublicHttpUrl } from './tools/web.js';
+import { fetchPublic, htmlToText, isPublicHttpUrl, readBodyCapped } from './tools/web.js';
 
 // Deadline Radar: reminders and watched pages, kept encrypted on this device and checked in the background.
 export interface Reminder {
@@ -35,7 +35,7 @@ interface Data {
 export const MIN_WATCH_MIN = 15; // be polite to the sites we watch
 const MAX_WATCHES = 20;
 const MAX_REMINDERS = 200;
-const TICK_MS = 30_000;
+const TICK_MS = 5_000; // reminders fire at most 5 s late; a tick scans the cached list (a damaged file is re-read each tick), watches keep their own pace
 const UA = { 'user-agent': 'Mozilla/5.0 (Kairo desktop assistant)' };
 
 export function createRadar(opts: {
@@ -70,9 +70,10 @@ export function createRadar(opts: {
   async function check(w: Watch) {
     let text: string;
     try {
-      const res = await doFetch(w.url, { headers: UA, signal: AbortSignal.timeout(20_000) });
+      // Every hop and the address actually connected to must be public, and at most 2 MB is read.
+      const res = await fetchPublic({ fetch: doFetch, signal: AbortSignal.timeout(20_000) }, w.url, UA);
       if (!res.ok) return;
-      text = htmlToText(await res.text()).slice(0, 20_000);
+      text = htmlToText((await readBodyCapped(res)).text).slice(0, 20_000);
     } catch {
       return; // offline or slow: try again next round
     } finally {

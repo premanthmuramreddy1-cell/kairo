@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { pickTier, runAgent, TOOLS, type KairoEvent, type Router } from '@kairo/core';
+import { pickTier, runAgent, selectTools, TOOLS, type KairoEvent, type Router } from '@kairo/core';
 import { tempDir, types } from './helpers';
 
 // A router that plays back a fixed script of model replies.
@@ -158,7 +158,7 @@ describe('agent loop', () => {
     expect(r.text).toContain('Stopped after 24 steps');
   });
 
-  it('keeps only the last 16 history messages', async () => {
+  it('keeps the whole history up to the summary limit, so nothing is dropped unsummarized', async () => {
     const router = scripted([{ role: 'assistant', content: 'ok' }]);
     const history = Array.from({ length: 30 }, (_, i) => ({
       role: 'user' as const,
@@ -172,8 +172,8 @@ describe('agent loop', () => {
       ctx: { outDir: tempDir(), fetch },
       emit: () => {},
     });
-    expect(router.calls[0]).toHaveLength(1 + 16 + 1);
-    expect(router.calls[0][1].content).toBe('m14');
+    expect(router.calls[0]).toHaveLength(1 + 30 + 1);
+    expect(router.calls[0][1].content).toBe('m0');
   });
 
   it('ends the turn on ask_user', async () => {
@@ -219,5 +219,81 @@ describe('agent loop', () => {
     expect(pickTier('Build an app')).toBe('smart');
     expect(pickTier('Fill a form')).toBe('smart');
     expect(pickTier('analyse this data and compare the two options')).toBe('smart');
+  });
+});
+
+describe('agent: smarter routing and faster look-ups', () => {
+  it('sends explanation questions to the strong model and keeps chit-chat quick', () => {
+    expect(pickTier('explain why the sky is blue')).toBe('smart');
+    expect(pickTier('how does photosynthesis work?')).toBe('smart');
+    expect(pickTier('what is the difference between mitosis and meiosis')).toBe('smart');
+    expect(pickTier('hi')).toBe('fast');
+    expect(pickTier('how are you doing today?')).toBe('fast');
+    for (const chat of ['Thanks, I understand now', 'Why not?', 'How do you do?', 'thanks for the example!'])
+      expect(pickTier(chat)).toBe('fast');
+    expect(pickTier('how do you find the area of a circle')).toBe('smart');
+    // Short real questions are not chit-chat: they used to get the small model and shallow answers.
+    for (const q of ['what is photosynthesis?', 'whats my name', 'who won the 2011 world cup'])
+      expect(pickTier(q)).toBe('smart');
+  });
+
+  it('keeps code tools when an explanation question also asks for something to be written', () => {
+    const names = (r: string) => selectTools(TOOLS, r, []).map((t) => t.name);
+    expect(names('How do I set up an nginx reverse proxy? Write the config for me.')).toContain('write_project');
+    expect(names('Explain the water cycle')).not.toContain('write_project');
+  });
+
+  it('runs read-only look-ups at the same time and keeps their results in call order', async () => {
+    const slow = (name: string) => ({
+      name,
+      description: name,
+      parameters: { type: 'object', properties: {} },
+      label: () => name,
+      run: async () => (await new Promise((r) => setTimeout(r, 150)), { content: `${name} result` }),
+    });
+    const router = scripted([
+      { role: 'assistant', content: null, tool_calls: [call('web_search', {}, 'a'), call('fetch_page', {}, 'b')] },
+      { role: 'assistant', content: 'done' },
+    ]);
+    const events: KairoEvent[] = [];
+    const t0 = Date.now();
+    await runAgent({
+      request: 'look it up',
+      history: [],
+      router,
+      tools: [slow('web_search'), slow('fetch_page')] as any,
+      ctx: { outDir: tempDir(), fetch },
+      emit: (e) => events.push(e as KairoEvent),
+    });
+    expect(Date.now() - t0).toBeLessThan(280);
+    const tools = router.calls[1].filter((m: any) => m.role === 'tool');
+    expect(tools.map((m: any) => m.content)).toEqual(['web_search result', 'fetch_page result']);
+    expect(events.filter((e) => e.type === 'tool:end').map((e: any) => e.id)).toEqual(['a', 'b']);
+  });
+
+  it('tells the user when an answer was cut off by the length cap', async () => {
+    const events: KairoEvent[] = [];
+    const router = {
+      async chat() {
+        return { message: { role: 'assistant' as const, content: 'long answer' }, provider: 'groq' as const, model: 'm', truncated: true };
+      },
+    };
+    const r = await runAgent({
+      request: 'hi',
+      history: [],
+      router,
+      tools: [],
+      ctx: { outDir: tempDir(), fetch },
+      emit: (e) => events.push(e as KairoEvent),
+    });
+    expect(r.text).toMatch(/^long answer\n\n.*length limit.*continue/s);
+  });
+});
+
+describe('agent: greetings do not hide real questions', () => {
+  it('sends a question after a greeting or thanks to the strong model', () => {
+    for (const q of ['hi, why is the sky blue', 'thanks! how does photosynthesis work', 'ok so what is 12% of 80'])
+      expect(pickTier(q)).toBe('smart');
+    expect(pickTier('hi there')).toBe('fast');
   });
 });

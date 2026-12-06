@@ -9,13 +9,16 @@ import {
 } from './code.js';
 import { calculateTool } from './calc.js';
 import { chartTool } from './chart.js';
+import { imageTool } from './image.js';
 import { documentTool } from './document.js';
 import { FORM_TOOLS } from './forms.js';
 import { pdfTool } from './pdf.js';
 import { planTool, planUpdateTool } from './plan.js';
 import { presentationTool } from './presentation.js';
 import { setReminderTool, watchSiteTool } from './radar.js';
-import { saveSkillTool, useSkillTool } from './skills.js';
+import { comingUpTool, whatsappInboxTool } from './whatsapp.js';
+import { SYSTEM_TOOLS } from './system.js';
+import { forgetTool, rememberTool, saveSkillTool, searchChatsTool, useSkillTool } from './skills.js';
 import { routineAddTool, routineListTool, routinePauseTool } from './routines.js';
 import { calendarAddTool, driveUploadTool, emailDraftTool } from './google.js';
 import { githubPushTool } from './github.js';
@@ -39,6 +42,7 @@ export const TOOLS: Tool[] = [
   pdfTool,
   spreadsheetTool,
   chartTool,
+  imageTool,
   studyPackTool,
   writeProjectTool,
   runCodeTool,
@@ -48,8 +52,14 @@ export const TOOLS: Tool[] = [
   ...FORM_TOOLS,
   setReminderTool,
   watchSiteTool,
+  whatsappInboxTool,
+  comingUpTool,
+  ...SYSTEM_TOOLS,
   saveSkillTool,
   useSkillTool,
+  rememberTool,
+  forgetTool,
+  searchChatsTool,
   routineAddTool,
   routineListTool,
   routinePauseTool,

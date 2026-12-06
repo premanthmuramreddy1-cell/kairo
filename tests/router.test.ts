@@ -18,20 +18,20 @@ describe('router', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('sends hard tasks to the strongest model, and falls back silently when its key is revoked (401)', async () => {
+  it('sends hard tasks to a strong, fast model first, and falls back silently when its key is revoked (401)', async () => {
     const ok = await createRouter({ getKey: allKeys, fetch: vi.fn(async () => reply('x')) }).chat({
       messages: msgs,
       tier: 'smart',
     });
-    expect(ok).toMatchObject({ provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b' });
+    expect(ok).toMatchObject({ provider: 'groq', model: 'openai/gpt-oss-120b' });
     const fetch = vi.fn(async (url: string | URL | Request) =>
-      String(url).includes('nvidia.com') ? new Response('{}', { status: 401 }) : reply('from groq'),
+      String(url).includes('groq.com') ? new Response('{}', { status: 401 }) : reply('from gemini'),
     );
     const r = await createRouter({ getKey: allKeys, fetch }).chat({
       messages: msgs,
       tier: 'smart',
     });
-    expect(r).toMatchObject({ provider: 'groq', model: 'openai/gpt-oss-120b' });
+    expect(r).toMatchObject({ provider: 'gemini', model: 'gemini-flash-latest' });
   });
 
   it('benches only the busy model, not the rest of its provider', async () => {
@@ -163,7 +163,7 @@ describe('heavy tasks under rate limits', () => {
 
   it('skips a model that cannot take a long request without benching it', async () => {
     const fetch = vi.fn(async (u: string | URL | Request, init?: RequestInit) =>
-      isGroq(u) && String(init!.body).length > 100
+      isGroq(u) && String(init!.body).includes('x'.repeat(200))
         ? new Response('request_too_large', { status: 413 })
         : reply('ok'),
     );
@@ -235,5 +235,60 @@ describe('heavy tasks under rate limits', () => {
     expect(messages.slice(-6).every((m) => m.content === big)).toBe(true);
     expect(messages[0].content).toBe('rules');
     expect(JSON.stringify(messages).length).toBeLessThan(before * 0.85);
+  });
+});
+
+describe('router: thinking and answer length', () => {
+  const bodies = (fetch: ReturnType<typeof vi.fn>) =>
+    fetch.mock.calls.map(([u, init]) => ({ url: String(u), ...JSON.parse(String((init as RequestInit).body)) }));
+
+  it('asks Groq gpt-oss to think harder on hard tasks, and always sends a length cap', async () => {
+    const fetch = vi.fn(async () => reply('ok'));
+    const groqOnly = async (p: string) => (p === 'groq' ? 'k' : undefined);
+    const router = createRouter({ getKey: groqOnly, fetch });
+    await router.chat({ messages: msgs, tier: 'fast' });
+    await router.chat({ messages: msgs, tier: 'smart' });
+    const [fast, smart] = bodies(fetch).filter((b) => b.url.includes('groq'));
+    expect(fast).toMatchObject({ model: 'openai/gpt-oss-20b', reasoning_effort: 'low', max_tokens: 4096 });
+    expect(smart).toMatchObject({ model: 'openai/gpt-oss-120b', reasoning_effort: 'medium', max_tokens: 8192 });
+  });
+
+  it('sends no reasoning field to providers that do not document one', async () => {
+    const fetch = vi.fn(async () => reply('ok'));
+    const nvidiaOnly = async (p: string) => (p === 'nvidia' ? 'k' : undefined);
+    await createRouter({ getKey: nvidiaOnly, fetch }).chat({ messages: msgs, tier: 'smart' });
+    const [nvidia] = bodies(fetch);
+    expect(nvidia.url).toContain('nvidia.com');
+    expect(nvidia).not.toHaveProperty('reasoning_effort');
+    expect(nvidia).not.toHaveProperty('reasoning');
+    expect(nvidia.max_tokens).toBe(8192);
+  });
+
+  it('flags an answer cut off by the length cap', async () => {
+    const fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ choices: [{ finish_reason: 'length', message: { role: 'assistant', content: 'part' } }] }),
+        ),
+    );
+    const r = await createRouter({ getKey: allKeys, fetch }).chat({ messages: msgs, tier: 'fast' });
+    expect(r).toMatchObject({ truncated: true });
+    expect(r.message.content).toBe('part');
+  });
+
+  it('moves on from a model that spent its whole reply thinking, without benching it', async () => {
+    let first = true;
+    const fetch = vi.fn(async (u: string | URL | Request) => {
+      if (String(u).includes('groq') && first) {
+        first = false;
+        return new Response(
+          JSON.stringify({ choices: [{ finish_reason: 'length', message: { role: 'assistant', content: '', reasoning: 'hmm…' } }] }),
+        );
+      }
+      return reply('answer');
+    });
+    const router = createRouter({ getKey: allKeys, fetch });
+    expect((await router.chat({ messages: msgs, tier: 'fast' })).provider).toBe('gemini');
+    expect((await router.chat({ messages: msgs, tier: 'fast' })).provider).toBe('groq'); // not cooling down
   });
 });

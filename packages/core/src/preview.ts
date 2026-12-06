@@ -20,10 +20,17 @@ const TYPES: Record<string, string> = {
 };
 
 // Serves web projects for the live preview on its own localhost port, so preview code never shares
-// an origin with Kairo's UI. A random path token keeps other local pages from finding it.
+// an origin with Kairo's UI. Each project gets its own random path token that opens only that project's
+// folder, so one generated page cannot read another project's files (or anything else under root).
 export function createPreviewServer(root: string) {
   const base = resolve(root);
-  const token = randomBytes(16).toString('hex');
+  const scopes = new Map<string, string>(); // token -> the project folder it opens
+  const tokenFor = (dir: string) => {
+    for (const [t, d] of scopes) if (d === dir) return t;
+    const t = randomBytes(16).toString('hex');
+    scopes.set(t, dir);
+    return t;
+  };
   let server: Server | undefined;
   let starting: Promise<void> | undefined;
   let port = 0;
@@ -31,13 +38,15 @@ export function createPreviewServer(root: string) {
   const handle: Parameters<typeof createServer>[1] = (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const parts = url.pathname.split('/');
-    if (req.method !== 'GET' || parts[1] !== token) return void res.writeHead(404).end('Not found');
+    const scope = scopes.get(parts[1]);
+    if (req.method !== 'GET' || !scope) return void res.writeHead(404).end('Not found');
     try {
       let file = resolve(base, decodeURIComponent(parts.slice(2).join('/')));
-      if (!file.startsWith(base + sep)) throw new Error('outside');
+      if (file !== scope && !file.startsWith(scope + sep)) throw new Error('outside');
       if (statSync(file).isDirectory()) file = join(file, 'index.html');
       // Real paths, so a symlink a program left in its project can't reach the rest of the disk.
-      if (!realpathSync(file).startsWith(realpathSync(base) + sep)) throw new Error('outside');
+      const real = realpathSync(file);
+      if (real !== realpathSync(scope) && !real.startsWith(realpathSync(scope) + sep)) throw new Error('outside');
       const size = statSync(file).size;
       res.writeHead(200, {
         'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
@@ -63,8 +72,9 @@ export function createPreviewServer(root: string) {
         port = (server.address() as { port: number }).port;
       })();
       await starting;
-      const path = relative(base, full).split(sep).map(encodeURIComponent).join('/');
-      return `http://127.0.0.1:${port}/${token}/${path}`;
+      const rel = relative(base, full).split(sep);
+      const token = tokenFor(rel.length > 1 ? join(base, rel[0]) : full); // the project folder, or only the loose page itself
+      return `http://127.0.0.1:${port}/${token}/${rel.map(encodeURIComponent).join('/')}`;
     },
     close: () => new Promise<void>((ok) => (server ? server.close(() => ok()) : ok())),
   };

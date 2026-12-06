@@ -75,6 +75,35 @@ describe('kairo service', () => {
     expect(thread!.messages[1].steps!.map((s) => s.type)).toContain('tool:end');
   });
 
+  it('never sends saved profile values to the model in ordinary chats', async () => {
+    const bodies: string[] = [];
+    const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(String(init?.body ?? ''));
+      return modelReply({ content: 'Hello!' });
+    });
+    const kairo = createKairo({
+      dataDir: tempDir(),
+      outRoot: tempDir(),
+      cipher: testCipher(),
+      fetch: fetch as typeof globalThis.fetch,
+    });
+    await kairo.setKey('groq', 'groq-key');
+    const markers = {
+      fullName: 'Zyxa Qorvanti',
+      college: 'Plimsollmere Institute',
+      email: 'zq7@example.test',
+      address: '7 Wexbury Lane',
+    };
+    await kairo.setProfile(markers);
+    for (const text of ['hi', 'Explain how tides work']) {
+      const done = until(kairo, 'done');
+      await kairo.send(null, text);
+      await done;
+    }
+    expect(bodies.length).toBeGreaterThanOrEqual(2);
+    for (const b of bodies) for (const v of Object.values(markers)) expect(b).not.toContain(v);
+  });
+
   it('lets only one of two simultaneous sends into a chat, and keeps both messages of the first', async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));

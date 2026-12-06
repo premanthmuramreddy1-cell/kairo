@@ -24,6 +24,9 @@ export const ENDPOINTS: Record<Brain, string> = {
 export interface Route {
   provider: Provider;
   model: string;
+  // How hard the model thinks before answering; sent only where the provider documents it
+  // (Groq gpt-oss: reasoning_effort, OpenRouter: reasoning.effort).
+  effort?: 'low' | 'medium' | 'high';
 }
 
 // Each tier tries its own models in order: chat wants the quickest answer, hard tasks the strongest model.
@@ -32,21 +35,25 @@ export interface Route {
 // (NVIDIA queue full), Mistral Large 4 (18s tool calls), GLM 5.3 Flash (hangs).
 export const ROUTES: Record<Tier, Route[]> = {
   fast: [
-    { provider: 'groq', model: 'openai/gpt-oss-20b' }, // ~0.4s
+    { provider: 'groq', model: 'openai/gpt-oss-20b', effort: 'low' }, // ~0.4s
     { provider: 'gemini', model: 'gemini-flash-lite-latest' }, // ~1s, stays up when Flash is overloaded
     { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
     { provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free' },
   ],
   smart: [
-    { provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b' }, // largest free model with tool calls
-    { provider: 'groq', model: 'openai/gpt-oss-120b' },
+    // Strong and fast first: the 550B model answers well but often takes 20-60s, which made every answer feel slow.
+    { provider: 'groq', model: 'openai/gpt-oss-120b', effort: 'medium' }, // high risks the 60s budget
     { provider: 'gemini', model: 'gemini-flash-latest' },
+    { provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b' }, // largest free model with tool calls
     { provider: 'openrouter', model: 'nvidia/nemotron-3-ultra-550b-a55b:free' },
     { provider: 'nvidia', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
   ],
 };
 
-export const AGENT_LIMITS = { maxSteps: 24, historyMessages: 16, toolResultChars: 12_000 };
+// historyMessages matches HISTORY_LIMITS.maxMessages: below that, nothing is summarized, so nothing may be dropped.
+export const AGENT_LIMITS = { maxSteps: 24, historyMessages: 30, toolResultChars: 12_000 };
+// Answer length cap sent with each request; provider defaults can be as low as 1,024 tokens and cut answers off.
+export const MAX_TOKENS: Record<Tier, number> = { fast: 4_096, smart: 8_192 };
 export const COOLDOWN_MS = 60_000;
 // A model that takes longer than this counts as failed; hard tasks write whole files, so they get longer.
 export const REQUEST_TIMEOUT_MS: Record<Tier, number> = { fast: 20_000, smart: 60_000 };
@@ -64,7 +71,7 @@ export const HISTORY_LIMITS = {
   refreshAfter: 4,
   summaryTail: 40,
   summaryChars: 12_000,
-  recentChars: 1_500,
+  recentChars: 4_000,
   failBackoffMs: 10 * 60_000,
 };
 

@@ -23,3 +23,22 @@ export function sentences(text: string): string[] {
   }
   return out;
 }
+
+// Important WhatsApp messages are read aloud unless switched off in Settings → Connections → WhatsApp.
+export const WA_SPEAK_KEY = 'kairo-wa-speak';
+
+// "WhatsApp: Principal (+919000000001)" → "Important WhatsApp message from Principal. <why>. <text>"
+// The number stays on screen; read aloud it is a long string of digits.
+export function waAlertSpeech(title: string, body: string): string {
+  const from = title.replace(/^WhatsApp:\s*/, '').replace(/\s*\(\+\d+\)\s*$/, '');
+  return `Important WhatsApp message from ${from || 'someone'}. ${body}`;
+}
+
+// A selected passage, quoted at the top of the composer so the question that follows is about it.
+export function quotePrompt(text: string): string {
+  return `${text.trim().split(/\r?\n/).map((l) => `> ${l}`).join('\n')}\n\n`;
+}
+
+// Shortcut label for this computer: ⌘K on a Mac, Ctrl+K on Windows and Linux.
+export const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+export const PALETTE_KEY = IS_MAC ? '⌘K' : 'Ctrl+K';

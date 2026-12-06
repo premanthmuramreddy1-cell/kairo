@@ -178,6 +178,13 @@ export function buildServer(token: string, kairo: Kairo) {
     ),
   );
   app.get('/api/skills', () => kairo.listSkills());
+  app.get('/api/memory', () => kairo.listMemories());
+  app.post<{ Params: { id: string } }>('/api/memory/:id/remove', (req, reply) =>
+    kairo.removeMemory(req.params.id).then(
+      () => ({ ok: true }),
+      (e) => fail(reply, e),
+    ),
+  );
   app.get('/api/routines', () => kairo.listRoutines());
   app.post<{ Params: { id: string; action: string } }>(
     '/api/routines/:id/:action',
@@ -224,6 +231,14 @@ export function buildServer(token: string, kairo: Kairo) {
     '/api/integrations/google',
     (req, reply) => done(kairo.googleConnect(req.body?.clientId, req.body?.clientSecret), reply),
   );
+  app.post('/api/signin/google', (_req, reply) => done(kairo.googleSignIn(), reply));
+  app.get('/api/whatsapp', (_req, reply) => done(kairo.whatsappStatus(), reply));
+  app.get('/api/whatsapp/inbox', (_req, reply) => done(kairo.whatsappInbox(), reply));
+  app.get('/api/deadlines', (_req, reply) => done(kairo.deadlines(), reply));
+  app.get('/api/access', (_req, reply) => done(kairo.access(), reply));
+  app.post('/api/whatsapp/link', (_req, reply) => done(kairo.whatsappLink(), reply));
+  app.post('/api/whatsapp/unlink', (_req, reply) => done(kairo.whatsappUnlink(), reply));
+  app.post('/api/signin/openrouter', (_req, reply) => done(kairo.openrouterSignIn(), reply));
   app.post('/api/integrations/google/disconnect', (_req, reply) =>
     done(kairo.googleDisconnect(), reply),
   );

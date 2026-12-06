@@ -3,11 +3,12 @@ import type { Brain } from './config.js';
 export interface FileCard {
   name: string;
   path: string;
-  kind: 'pptx' | 'docx' | 'pdf' | 'xlsx' | 'svg' | 'html' | 'project' | 'edit';
+  kind: 'pptx' | 'docx' | 'pdf' | 'xlsx' | 'svg' | 'html' | 'project' | 'edit' | 'image';
   size: number;
   summary: string; // e.g. "6 slides, dark theme"
   preview?: string; // project: the page the live preview opens
   svg?: string; // chart: the markup, shown inline in the chat
+  image?: string; // picture: a data URL, shown inline in the chat
   diff?: string; // edit: the change, shown before anything is written
   editId?: string; // edit: id for approve / discard
   status?: 'pending' | 'applied' | 'discarded'; // edit
@@ -48,7 +49,7 @@ export type KairoEvent = (
   | { type: 'done'; runId: string; threadId: string }
   // Sent first to every (re)connecting client: runs still going, with what they emitted so far (incl. open approvals).
   // Deadline Radar: a reminder is due or a watched page changed (not tied to a run).
-  | { type: 'alert'; runId: ''; kind: 'reminder' | 'watch' | 'routine'; title: string; body: string; url?: string; notified?: boolean } // notified: the desktop already showed the OS notification
+  | { type: 'alert'; runId: ''; kind: 'reminder' | 'watch' | 'routine' | 'whatsapp'; title: string; body: string; url?: string; notified?: boolean } // notified: the desktop already showed the OS notification
   | { type: 'snapshot'; runId: ''; runs: { runId: string; threadId: string; steps: KairoEvent[] }[] }
 ) & { at?: number }; // at: when it happened (ms), for the Time-Travel Log
 

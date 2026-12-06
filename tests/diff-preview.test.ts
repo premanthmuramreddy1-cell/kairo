@@ -45,6 +45,32 @@ describe('preview server', () => {
     await expect(server.urlFor('/etc/hosts')).rejects.toThrow('Only projects Kairo made');
   });
 
+  it('a project\'s link opens only that project, never another one under the same root', async () => {
+    const root = tempDir();
+    for (const p of ['A', 'B']) {
+      mkdirSync(join(root, p));
+      writeFileSync(join(root, p, 'index.html'), `<h1>${p}</h1>`);
+      writeFileSync(join(root, p, 'secret.txt'), `${p} secret`);
+    }
+    server = createPreviewServer(root);
+    const a = await server.urlFor(join(root, 'A', 'index.html'));
+    const b = await server.urlFor(join(root, 'B', 'secret.txt'));
+    expect((await fetch(a.replace('A/index.html', 'B/secret.txt'))).status).toBe(404);
+    expect(await (await fetch(b)).text()).toBe('B secret');
+    expect(await (await fetch(a.replace('index.html', 'secret.txt'))).text()).toBe('A secret');
+  });
+
+  it('a loose page saved straight in the root opens only itself', async () => {
+    const root = tempDir();
+    mkdirSync(join(root, 'B'));
+    writeFileSync(join(root, 'B', 'secret.txt'), 'B secret');
+    writeFileSync(join(root, 'page.html'), '<h1>loose</h1>');
+    server = createPreviewServer(root);
+    const url = await server.urlFor(join(root, 'page.html'));
+    expect(await (await fetch(url)).text()).toBe('<h1>loose</h1>');
+    expect((await fetch(url.replace('page.html', 'B/secret.txt'))).status).toBe(404);
+  });
+
   it('does not follow symlinks out of a project', async () => {
     const root = tempDir();
     mkdirSync(join(root, 'p'));

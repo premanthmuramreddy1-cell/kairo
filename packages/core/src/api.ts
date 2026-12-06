@@ -4,8 +4,18 @@ import type { Profile } from './forms/profile.js';
 import type { Application } from './service.js';
 import type { Reminder, Watch } from './radar.js';
 import type { Skill } from './skills.js';
+import type { MemoryNote } from './memory.js';
 import type { Routine } from './routines.js';
 import type { IntegrationStatus } from './integrations.js';
+import type { WaItem, WhatsAppStatus } from './whatsapp.js';
+import type { Deadline } from './deadlines.js';
+import type { AccessInfo } from './control.js';
+export interface DeadlineList {
+  items: Deadline[]; // the soonest DEADLINE_SHOWN
+  more: number; // how many more fall in the window
+  calendar: 'connected' | 'off' | 'failed'; // off: Google is not connected
+  whatsapp: boolean; // linked
+}
 import type { Thread, ThreadSummary } from './store.js';
 import type { ProviderUsage } from './router.js';
 import type { VersionInfo } from './versions.js';
@@ -75,10 +85,23 @@ export interface KairoAPI {
   setRoutinePaused(id: string, paused: boolean): Promise<void>;
   listSkills(): Promise<Skill[]>; // Skill Forge: Settings list + command palette
   removeSkill(id: string): Promise<void>;
+  listMemories(): Promise<MemoryNote[]>; // what Kairo learned about the user; Settings → You
+  removeMemory(id: string): Promise<void>;
   // Settings → Connections. Secrets go in, only status comes out.
   integrationStatus(): Promise<IntegrationStatus>;
   googleConnect(clientId?: string, clientSecret?: string): Promise<{ url: string }>; // no args = Kairo's built-in client; the UI opens url
-  githubDeviceStart(): Promise<{ code: string; url: string }>; // one-click GitHub: user enters code at url
+  // The login page: sign in and the key is created on the user's own account. The UI opens url, then follows status().signIn.
+  googleSignIn(): Promise<{ url: string }>;
+  openrouterSignIn(): Promise<{ url: string }>;
+  githubDeviceStart(): Promise<{ code: string; url: string }>;
+  // WhatsApp (linked device): link shows a QR in whatsappStatus(); the inbox holds sorted messages, newest first.
+  whatsappStatus(): Promise<WhatsAppStatus>;
+  whatsappLink(): Promise<void>;
+  whatsappUnlink(): Promise<void>;
+  whatsappInbox(): Promise<WaItem[]>; // sorted messages, newest first
+  // Coming up, soonest first: WhatsApp deadlines, Google Calendar events and reminders (the panel on the right).
+  deadlines(): Promise<DeadlineList>;
+  access(): Promise<AccessInfo>; // standing with the owner's control server
   googleDisconnect(): Promise<void>;
   githubConnect(token: string): Promise<string>; // GitHub login
   githubDisconnect(): Promise<void>;
