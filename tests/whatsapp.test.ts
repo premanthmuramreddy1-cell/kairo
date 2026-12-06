@@ -357,14 +357,14 @@ describe('classifyWith', () => {
     expect(await classifyWith(async () => reply)(items)).toEqual([{ id: 'x:1', important: true, why: 'asks to call' }]);
     expect(await classifyWith(async () => 'Nothing to sort: []')(items)).toEqual([]);
   });
-  it('tells the model when each message was sent, who the user is, and what came before', async () => {
+  it('tells the model when each message was sent and what came before, but nothing from the profile', async () => {
     const chat = vi.fn(async () => '[]');
     const at = new Date(2026, 11, 4, 18, 5).getTime(); // a Friday
-    await classifyWith(chat, async () => 'name Asha <b>; studies at VIT')([
+    await classifyWith(chat)([
       { ...items[0], at, group: true, toYou: true, before: ['Rep: lab is on Monday'] },
     ]);
     const [system, user] = chat.mock.calls[0] as unknown as [string, string];
-    expect(system).toContain('About them: name Asha b; studies at VIT.');
+    expect(system).not.toContain('About them');
     expect(user).toContain('"sent":"Fri 2026-12-04 18:05"');
     expect(user).toContain('"toYou":true');
     expect(user).toContain('"before":["Rep: lab is on Monday"]');

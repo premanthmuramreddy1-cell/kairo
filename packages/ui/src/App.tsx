@@ -976,8 +976,17 @@ export function App() {
           }}
         />
       )}
-      {toasts.length > 0 && (
+      {(toasts.length > 0 || undo) && (
         <div className="toasts" role="status" aria-live="polite">
+          {undo && (
+            <div className="toast undo-toast">
+              <span>Chat deleted.</span>
+              <button onClick={() => void undoDelete()}>Undo</button>
+              <button className="ghost" aria-label="Dismiss" onClick={() => setUndo(null)}>
+                ✕
+              </button>
+            </div>
+          )}
           {toasts.map((t) => (
             <div key={t.key} className="toast">
               <strong>{t.title}</strong>
@@ -996,17 +1005,6 @@ export function App() {
               </button>
             </div>
           ))}
-        </div>
-      )}
-      {undo && (
-        <div className="toasts">
-          <div className="toast" role="status">
-            <span>Chat deleted.</span>
-            <button onClick={() => void undoDelete()}>Undo</button>
-            <button className="ghost" aria-label="Dismiss" onClick={() => setUndo(null)}>
-              ✕
-            </button>
-          </div>
         </div>
       )}
       {confirmDelete && (

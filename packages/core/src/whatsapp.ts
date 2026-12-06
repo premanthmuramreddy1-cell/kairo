@@ -665,10 +665,8 @@ export function validDue(v: unknown): string | undefined {
 // One model call sorts a batch. The reply is checked, and messages it leaves out stay unsorted.
 export function classifyWith(
   chat: (system: string, user: string) => Promise<string>,
-  about?: () => Promise<string | undefined>, // who the user is, so "Asha, send it" or their college's notices are recognised
 ): Classify {
   return async (items) => {
-    const who = (await about?.().catch(() => undefined))?.trim();
     const list = items.map((i) => ({
       id: i.id,
       chat: i.chat,
@@ -681,8 +679,7 @@ export function classifyWith(
     }));
     // '<' is escaped so a message cannot close the <messages> block early.
     const data = JSON.stringify(list).replace(/</g, '\\u003c');
-    const system = who ? `${SORT_PROMPT} About them: ${who.replace(/[<>]/g, '')}.` : SORT_PROMPT;
-    const reply = await chat(system, `<messages>\n${data}\n</messages>`);
+    const reply = await chat(SORT_PROMPT, `<messages>\n${data}\n</messages>`);
     // The list of objects, even when the model put other [brackets] in its prose before it.
     const json = /\[\s*\{[\s\S]*\}\s*\]/.exec(reply)?.[0] ?? (/\[\s*\]/.test(reply) ? '[]' : '');
     const parsed: unknown = JSON.parse(json);

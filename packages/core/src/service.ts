@@ -223,11 +223,7 @@ export function createKairo(opts: {
         ],
         tier: 'smart', // sorting is judged once per burst; accuracy matters more than a second saved
       });
-      return reply.message.content ?? '';
-    }, async () => {
-      const p = await profile.get();
-      const name = p.fullName || [p.firstName, p.lastName].filter(Boolean).join(' ');
-      return [name && `name ${name}`, p.college && `studies at ${p.college}`].filter(Boolean).join('; ') || undefined;
+      return reply.message.content ?? ''; // no profile values: Settings promises they never reach the model
     }),
     alert: (a) => broadcast({ type: 'alert', runId: '', kind: 'whatsapp', ...a }),
   });
@@ -541,13 +537,6 @@ export function createKairo(opts: {
           skills: savedSkills,
           memories: notes.slice(0, 60).map((n) => n.text),
           profileFields: Object.keys(savedProfile),
-          profileFacts: {
-            name:
-              savedProfile.fullName ||
-              [savedProfile.firstName, savedProfile.lastName].filter(Boolean).join(' ') ||
-              undefined,
-            college: savedProfile.college || undefined,
-          },
           summary: thread.summary,
           onSummary: (s) => (thread.summary = s), // saved with the reply below
         });

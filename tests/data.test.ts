@@ -228,14 +228,42 @@ describe('Your data: review fixes', () => {
 describe('long-term memory', () => {
   it('remembers facts across chats, refreshes repeats, refuses secrets and forgets on request', async () => {
     let t = 1;
-    const memory = createMemory({ file: join(tempDir(), 'memory.enc'), cipher: testCipher(), now: () => t++ });
+    const memory = createMemory({
+      file: join(tempDir(), 'memory.enc'),
+      cipher: testCipher(),
+      now: () => t++,
+    });
     await memory.add('Studies ECE, 3rd year.');
     await memory.add('Prefers short answers.');
     await memory.add('studies ece,  3rd year.'); // same fact again: one note, now the newest
-    expect((await memory.list()).map((m) => m.text)).toEqual(['studies ece, 3rd year.', 'Prefers short answers.']);
+    expect((await memory.list()).map((m) => m.text)).toEqual([
+      'studies ece, 3rd year.',
+      'Prefers short answers.',
+    ]);
     await expect(memory.add('password: hunter2')).rejects.toThrow('never remembers');
     await memory.remove('Prefers short answers.');
     expect(await memory.list()).toHaveLength(1);
+  });
+
+  it('keeps both notes when two saves run at once', async () => {
+    const file = join(tempDir(), 'memory.enc');
+    const cipher = testCipher();
+    const memory = createMemory({ file, cipher });
+    await Promise.all([memory.add('Studies ECE.'), memory.add('Exam on 12 December.')]);
+    const texts = (await createMemory({ file, cipher }).list()).map((n) => n.text).sort();
+    expect(texts).toEqual(['Exam on 12 December.', 'Studies ECE.']);
+  });
+
+  it('after a failed write, lists only what is on disk and still saves the next note', async () => {
+    const file = join(tempDir(), 'memory.enc');
+    const cipher = testCipher();
+    let fail = true;
+    const flaky = { ...cipher, encrypt: (t: string) => (fail ? ((fail = false), Promise.reject(new Error('disk full'))) : cipher.encrypt(t)) };
+    const memory = createMemory({ file, cipher: flaky });
+    await expect(memory.add('Lost note.')).rejects.toThrow('disk full');
+    expect(await memory.list()).toEqual([]);
+    await memory.add('Kept note.');
+    expect((await createMemory({ file, cipher }).list()).map((n) => n.text)).toEqual(['Kept note.']);
   });
 
   it('finds an earlier chat by keywords, newest first, one excerpt per chat', () => {
@@ -263,7 +291,9 @@ describe('long-term memory', () => {
     await createMemory({ file: join(dataDir, 'memory.enc'), cipher }).add('Exam on 12 December.');
     const kairo = createKairo({ dataDir, outRoot: tempDir(), cipher, background: false });
     const zip = await JSZip.loadAsync(await kairo.exportEverything());
-    expect(JSON.parse(await zip.file('memory.json')!.async('string'))[0].text).toBe('Exam on 12 December.');
+    expect(JSON.parse(await zip.file('memory.json')!.async('string'))[0].text).toBe(
+      'Exam on 12 December.',
+    );
     expect(await kairo.listMemories()).toHaveLength(1);
     await kairo.deleteEverything();
     expect(await kairo.listMemories()).toEqual([]);

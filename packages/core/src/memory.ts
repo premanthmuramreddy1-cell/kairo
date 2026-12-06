@@ -23,19 +23,24 @@ export function createMemory(opts: { file: string; cipher: Cipher; now?: () => n
     (cache ??= existsSync(opts.file)
       ? opts.cipher.decrypt(readFileSync(opts.file)).then((t) => JSON.parse(t) as MemoryNote[])
       : Promise.resolve([]));
-  let saving = Promise.resolve();
-  const save = (d: MemoryNote[]) => {
+  // Only called inside change(), so writes never overlap; the cache moves only once the file is written.
+  const save = async (d: MemoryNote[]) => {
+    mkdirSync(dirname(opts.file), { recursive: true });
+    writeFileSync(opts.file, await opts.cipher.encrypt(JSON.stringify(d)), { mode: 0o600 });
     cache = Promise.resolve(d);
-    return (saving = saving.then(async () => {
-      mkdirSync(dirname(opts.file), { recursive: true });
-      writeFileSync(opts.file, await opts.cipher.encrypt(JSON.stringify(d)), { mode: 0o600 });
-    }));
+  };
+  // One change at a time: two saves reading the same list would otherwise overwrite each other.
+  let changing: Promise<unknown> = Promise.resolve();
+  const change = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = changing.then(fn);
+    changing = run.catch(() => {});
+    return run;
   };
 
   return {
     list: async () => [...(await load())].sort((a, b) => b.at - a.at),
     // A note that repeats an old one refreshes it; past the limit the oldest note is forgotten.
-    async add(text: string) {
+    add: (text: string) => change(async () => {
       text = text.trim().replace(/\s+/g, ' ');
       if (!text) throw new Error('Say what to remember.');
       if (text.length > MAX_CHARS)
@@ -45,16 +50,16 @@ export function createMemory(opts: { file: string; cipher: Cipher; now?: () => n
       const note = { id: randomUUID(), text, at: now() };
       await save([...d, note].slice(-MAX_NOTES));
       return note;
-    },
+    }),
     // By id (Settings) or by its exact text (the model forgetting on request).
-    async remove(idOrText: unknown) {
+    remove: (idOrText: unknown) => change(async () => {
       const d = await load();
       const key = norm(String(idOrText));
       const next = d.filter((n) => n.id !== idOrText && norm(n.text) !== key);
       if (next.length === d.length) throw new Error('That memory is already gone.');
       await save(next);
-    },
-    clear: () => save([]),
+    }),
+    clear: () => change(() => save([])),
   };
 }
 export type Memory = ReturnType<typeof createMemory>;
