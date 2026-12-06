@@ -258,12 +258,18 @@ describe('long-term memory', () => {
     const file = join(tempDir(), 'memory.enc');
     const cipher = testCipher();
     let fail = true;
-    const flaky = { ...cipher, encrypt: (t: string) => (fail ? ((fail = false), Promise.reject(new Error('disk full'))) : cipher.encrypt(t)) };
+    const flaky = {
+      ...cipher,
+      encrypt: (t: string) =>
+        fail ? ((fail = false), Promise.reject(new Error('disk full'))) : cipher.encrypt(t),
+    };
     const memory = createMemory({ file, cipher: flaky });
     await expect(memory.add('Lost note.')).rejects.toThrow('disk full');
     expect(await memory.list()).toEqual([]);
     await memory.add('Kept note.');
-    expect((await createMemory({ file, cipher }).list()).map((n) => n.text)).toEqual(['Kept note.']);
+    expect((await createMemory({ file, cipher }).list()).map((n) => n.text)).toEqual([
+      'Kept note.',
+    ]);
   });
 
   it('finds an earlier chat by keywords, newest first, one excerpt per chat', () => {

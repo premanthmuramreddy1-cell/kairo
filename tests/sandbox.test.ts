@@ -10,7 +10,10 @@ describe.runIf(process.platform === 'darwin')('code sandbox', () => {
     const started = Date.now();
     const r = await runSandboxed(
       'python3',
-      ['-c', 'import os,time\nif os.fork()==0:\n    os.setsid(); time.sleep(5); os._exit(0)\nprint(os.environ["TMPDIR"], flush=True); time.sleep(5)'],
+      [
+        '-c',
+        'import os,time\nif os.fork()==0:\n    os.setsid(); time.sleep(5); os._exit(0)\nprint(os.environ["TMPDIR"], flush=True); time.sleep(5)',
+      ],
       { cwd: tempDir(), timeoutMs: 1000 },
     );
     expect(r.timedOut).toBe(true);
@@ -22,7 +25,10 @@ describe.runIf(process.platform === 'darwin')('code sandbox', () => {
 
   it('reports a normal exit at once when a background child keeps the output open', async () => {
     const started = Date.now();
-    const r = await runSandboxed('/bin/sh', ['-c', 'echo done; (sleep 5) &'], { cwd: tempDir(), timeoutMs: 8000 });
+    const r = await runSandboxed('/bin/sh', ['-c', 'echo done; (sleep 5) &'], {
+      cwd: tempDir(),
+      timeoutMs: 8000,
+    });
     expect(r).toMatchObject({ code: 0, timedOut: false });
     expect(r.stdout).toContain('done');
     expect(Date.now() - started).toBeLessThan(3000);
@@ -31,7 +37,10 @@ describe.runIf(process.platform === 'darwin')('code sandbox', () => {
   it('writes only in the project and its own temp folder, never the shared temp folders', async () => {
     const r = await runSandboxed(
       '/bin/sh',
-      ['-c', `echo x > "$TMPDIR/own" && echo own-ok; echo x > /private/tmp/kairo-sbx-test || echo shared-denied; echo x > "${tmpdir()}/kairo-sbx-test" || echo tmp-denied`],
+      [
+        '-c',
+        `echo x > "$TMPDIR/own" && echo own-ok; echo x > /private/tmp/kairo-sbx-test || echo shared-denied; echo x > "${tmpdir()}/kairo-sbx-test" || echo tmp-denied`,
+      ],
       { cwd: tempDir(), timeoutMs: 10_000 },
     );
     expect(r.stdout).toContain('own-ok');
