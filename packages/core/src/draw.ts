@@ -12,23 +12,29 @@ const SIZES: Record<Shape, [number, number]> = {
   portrait: [768, 1344],
 };
 
-// NVIDIA's own words for a rejected request (FastAPI-style detail), so the user sees why.
-async function reason(res: Response) {
+// NVIDIA's validation answer (FastAPI style): which fields it refused, and its own words for the user.
+type Detail = { loc?: unknown[]; msg?: string; type?: string };
+async function refusal(res: Response): Promise<{ text: string; items: Detail[] }> {
   const body = await res.text().catch(() => '');
   try {
     const d = (JSON.parse(body) as { detail?: unknown }).detail;
-    const text = Array.isArray(d)
-      ? d
-          .map((x: { msg?: string }) => x?.msg)
-          .filter(Boolean)
-          .join('; ')
-      : d;
-    if (typeof text === 'string' && text) return `: ${text.slice(0, 200)}`;
+    if (Array.isArray(d)) {
+      const items = d as Detail[];
+      const text = items
+        .map((x) => x?.msg)
+        .filter(Boolean)
+        .join('; ');
+      return { text: text.slice(0, 200), items };
+    }
+    if (typeof d === 'string') return { text: d.slice(0, 200), items: [] };
   } catch {
     // not JSON
   }
-  return body ? `: ${body.slice(0, 200)}` : '';
+  return { text: body.slice(0, 200), items: [] };
 }
+const isExtra = (d: Detail) => d.type === 'extra_forbidden' || /extra inputs/i.test(d.msg ?? '');
+// Fields this model said it does not take; remembered so later pictures skip the failed first try.
+const refused = new Set<string>();
 
 export async function drawImage(
   prompt: string,
@@ -45,7 +51,7 @@ export async function drawImage(
       'Making pictures needs an NVIDIA key (free at build.nvidia.com). Add it in Settings → Keys.',
     );
   const doFetch = opts.fetch ?? fetch;
-  const ask = (size: [number, number]) =>
+  const ask = (fields: Record<string, number>) =>
     doFetch(DRAW_URL, {
       method: 'POST',
       headers: {
@@ -54,24 +60,50 @@ export async function drawImage(
         authorization: `Bearer ${key}`,
       },
       signal: AbortSignal.any([AbortSignal.timeout(90_000), ...(opts.signal ? [opts.signal] : [])]),
-      // A fresh seed each time: the model takes 0 literally, so every picture would come out the same.
-      body: JSON.stringify({
-        prompt: prompt.slice(0, 10_000),
-        width: size[0],
-        height: size[1],
-        seed: randomInt(1, 2_147_483_647),
-      }),
+      body: JSON.stringify({ prompt: prompt.slice(0, 10_000), ...fields }),
     });
-  let res = await ask(SIZES[shape]);
-  if (res.status === 422 && shape !== 'square') res = await ask(SIZES.square); // in case a size is refused
+  // Only prompt is required. NVIDIA's published schema has been wrong before, so its 422 answer decides:
+  // fields it names are left out; an answer naming none drops optional fields until only the prompt is left.
+  const [width, height] = SIZES[shape];
+  // A fresh seed each time: the model takes 0 literally, so every picture would come out the same.
+  const fields: Record<string, number> = { width, height, seed: randomInt(1, 2_147_483_647) };
+  for (const f of refused) delete fields[f];
+  let res = await ask(fields);
+  let why = '';
+  let whyOf: Response | undefined; // the response `why` was read from
+  for (let tries = 0; res.status === 422 && tries < 4; tries++) {
+    const { text, items } = await refusal(res);
+    why = text;
+    whyOf = res;
+    const named = items.filter((d) => {
+      const f = d.loc?.at(-1);
+      return typeof f === 'string' && f in fields;
+    });
+    if (named.length)
+      for (const d of named) {
+        const f = d.loc!.at(-1) as string;
+        delete fields[f];
+        if (isExtra(d)) refused.add(f);
+      }
+    else if (fields.width !== undefined && (fields.width !== 1024 || fields.height !== 1024))
+      fields.width = fields.height = 1024; // the only size the schema promises
+    else if (fields.seed !== undefined) delete fields.seed;
+    else if (fields.width !== undefined || fields.height !== undefined) {
+      delete fields.width;
+      delete fields.height;
+    } else break; // the prompt alone was refused: nothing left to leave out
+    res = await ask(fields);
+  }
   if (res.status === 401 || res.status === 403)
     throw new Error('NVIDIA did not accept the saved key. Check it in Settings → Keys.');
   if (res.status === 429)
     throw new Error('The picture service is busy right now. Try again in a minute.');
-  if (!res.ok)
+  if (!res.ok) {
+    const text = res.status === 422 && whyOf === res ? why : (await refusal(res)).text; // the last answer's own reason
     throw new Error(
-      `The picture service refused the request (HTTP ${res.status})${await reason(res)}.`,
+      `The picture service refused the request (HTTP ${res.status})${text ? `: ${text}` : ''}.`,
     );
+  }
   const json = (await res.json()) as {
     artifacts?: { base64?: string; finishReason?: string }[];
     data?: { b64_json?: string }[];

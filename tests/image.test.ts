@@ -61,11 +61,29 @@ describe('drawImage', () => {
     expect(out.data.equals(PNG)).toBe(true);
   });
 
-  it("quotes NVIDIA's reason when it rejects the request", async () => {
-    const res = new Response(JSON.stringify({ detail: [{ loc: ['body', 'steps'], msg: 'Extra inputs are not permitted' }] }), { status: 422 });
-    await expect(drawImage('x', 'square', { getKey: keys('k'), fetch: (async () => res) as any })).rejects.toThrow(
-      'refused the request (HTTP 422): Extra inputs are not permitted',
+  it("quotes NVIDIA's reason, and stops, when even the prompt alone is refused", async () => {
+    const fetch = vi.fn(
+      async () => new Response(JSON.stringify({ detail: [{ loc: ['body', 'prompt'], msg: 'String too long' }] }), { status: 422 }),
     );
+    await expect(drawImage('x', 'square', { getKey: keys('k'), fetch: fetch as any })).rejects.toThrow(
+      'refused the request (HTTP 422): String too long',
+    );
+    expect(fetch.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(JSON.parse(String((fetch.mock.calls.at(-1) as any)[1].body))).toEqual({ prompt: 'x' });
+  });
+
+  it("reports the last refusal's own reason when every try is refused", async () => {
+    // Unnamed, then seed, width and height named one by one (not as extra fields), then a new reason.
+    const answers = [['body'], ['body', 'seed'], ['body', 'width'], ['body', 'height'], ['body']];
+    let n = 0;
+    const fetch = vi.fn(async () => {
+      const loc = answers[Math.min(n, answers.length - 1)];
+      n++;
+      return new Response(JSON.stringify({ detail: [{ loc, msg: `reason ${n}`, type: 'value_error' }] }), { status: 422 });
+    });
+    const err = await drawImage('x', 'landscape', { getKey: keys('k'), fetch: fetch as any }).catch((e: Error) => e);
+    expect(n).toBe(5);
+    expect(String(err)).toContain('(HTTP 422): reason 5.');
   });
 
   it('explains a refused prompt and a rejected key', async () => {
@@ -81,6 +99,46 @@ describe('drawImage', () => {
         fetch: (async () => new Response('', { status: 401 })) as any,
       }),
     ).rejects.toThrow(/did not accept/);
+  });
+});
+
+// A fake NVIDIA that answers like the real one: 422 with FastAPI details for fields it does not take.
+const strictNvidia = (allowed: string[], named = true) =>
+  vi.fn(async (_url: string, init: RequestInit) => {
+    const extra = Object.keys(JSON.parse(String(init.body))).filter((k) => !allowed.includes(k));
+    if (!extra.length) return ok();
+    const detail = named
+      ? extra.map((k) => ({ type: 'extra_forbidden', loc: ['body', k], msg: 'Extra inputs are not permitted' }))
+      : [{ type: 'value_error', loc: ['body'], msg: 'Extra inputs are not permitted' }];
+    return new Response(JSON.stringify({ detail }), { status: 422 });
+  });
+const sent = (fetch: ReturnType<typeof strictNvidia>) =>
+  fetch.mock.calls.map((c) => Object.keys(JSON.parse(String((c as any)[1].body))).sort().join(','));
+
+describe('drawImage when NVIDIA refuses fields (runs last: it remembers refused fields)', () => {
+  it('works when NVIDIA names no field, ending with the prompt alone', async () => {
+    const fetch = strictNvidia(['prompt'], false);
+    const out = await drawImage('a fox', 'landscape', { getKey: keys('k'), fetch: fetch as any });
+    expect(out.data.equals(JPEG)).toBe(true);
+    expect(sent(fetch).at(-1)).toBe('prompt');
+  });
+
+  it('leaves out exactly the fields NVIDIA names, and skips them next time', async () => {
+    const fetch = strictNvidia(['prompt', 'width', 'height']);
+    await drawImage('a fox', 'landscape', { getKey: keys('k'), fetch: fetch as any });
+    expect(sent(fetch)).toEqual(['height,prompt,seed,width', 'height,prompt,width']);
+    const again = strictNvidia(['prompt', 'width', 'height']);
+    await drawImage('a cat', 'portrait', { getKey: keys('k'), fetch: again as any });
+    expect(sent(again)).toEqual(['height,prompt,width']); // no second refusal
+  });
+
+  it('works for every shape against a server that takes only the prompt', async () => {
+    for (const shape of ['square', 'landscape', 'portrait'] as const) {
+      const fetch = strictNvidia(['prompt']);
+      const out = await drawImage('a fox', shape, { getKey: keys('k'), fetch: fetch as any });
+      expect(out.data.equals(JPEG)).toBe(true);
+      expect(sent(fetch).at(-1)).toBe('prompt');
+    }
   });
 });
 
