@@ -514,15 +514,24 @@ export function createKairo(opts: {
             radar,
             whatsapp,
             see: runSee,
-            draw: (prompt, shape) =>
-              drawImage(prompt, shape, { getKey: keystore.getKey, fetch: doFetch, signal: controller.signal }),
+            draw: (prompt, ratio) =>
+              drawImage(prompt, ratio, {
+                getKey: keystore.getKey,
+                fetch: doFetch,
+                signal: controller.signal,
+              }),
             skills,
             memory,
             searchChats: async (q) => {
               // shortcut: decrypts the 150 newest chats per search; an index would be needed for thousands.
               const others = (await threads.list()).filter((s) => s.id !== thread.id).slice(0, 150);
-              const loaded = await Promise.all(others.map((s) => threads.get(s.id).catch(() => null)));
-              return searchMessages(loaded.filter((t) => t !== null), q);
+              const loaded = await Promise.all(
+                others.map((s) => threads.get(s.id).catch(() => null)),
+              );
+              return searchMessages(
+                loaded.filter((t) => t !== null),
+                q,
+              );
             },
             routines,
             integrations,
@@ -956,7 +965,8 @@ export function createKairo(opts: {
         await browser.close();
         // Logins and cookies: the main browser profile and any spare one made while it was busy (browser-<pid>).
         for (const n of readdirSync(opts.dataDir))
-          if (/^browser(-\d+)?$/.test(n)) rmSync(join(opts.dataDir, n), { recursive: true, force: true });
+          if (/^browser(-\d+)?$/.test(n))
+            rmSync(join(opts.dataDir, n), { recursive: true, force: true });
         formsByThread.clear();
         pendingEdits.clear();
         decided.clear();
@@ -1022,7 +1032,11 @@ export function createKairo(opts: {
       const gen = calendarGen;
       if (google.connected) {
         // The panel asks every minute or so; Google is asked at most every 5 minutes.
-        if (calendarCache && calendarCache.email === google.email && now - calendarCache.at < 5 * 60_000)
+        if (
+          calendarCache &&
+          calendarCache.email === google.email &&
+          now - calendarCache.at < 5 * 60_000
+        )
           events = calendarCache.events;
         else
           try {

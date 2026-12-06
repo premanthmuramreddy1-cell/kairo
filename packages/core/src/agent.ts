@@ -1,4 +1,11 @@
-import { AGENT_LIMITS, APP_NAME, CONTEXT_LIMITS, HISTORY_LIMITS, type Brain, type Tier } from './config.js';
+import {
+  AGENT_LIMITS,
+  APP_NAME,
+  CONTEXT_LIMITS,
+  HISTORY_LIMITS,
+  type Brain,
+  type Tier,
+} from './config.js';
 import type { Emit, FileCard } from './events.js';
 import type { ChatMessage, Router, ToolSpec } from './router.js';
 import type { ChatSummary } from './store.js';
@@ -38,7 +45,8 @@ const READ_ONLY = new Set([
 ]);
 
 // Second Opinion runs only for maths answers, form answers, or when the user asks for a double check.
-const DOUBLE_CHECK = /\b(double[- ]?check|second opinion|check (this|my|the) (answer|work|maths|math))\b/i;
+const DOUBLE_CHECK =
+  /\b(double[- ]?check|second opinion|check (this|my|the) (answer|work|maths|math))\b/i;
 export function needsSecondOpinion(request: string, answer: string, formAnswered = false) {
   if (DOUBLE_CHECK.test(request) || formAnswered) return true;
   return MATH_PROBLEM.test(request) && /\*\*[^*]*\d[^*]*\*\*/.test(answer); // final answer is bold and numeric
@@ -51,7 +59,9 @@ export async function reviewAnswer(
   answer: string,
   avoid: Brain,
   signal?: AbortSignal,
-): Promise<{ provider: Brain; model: string; verdict: 'checked' | 'disagrees'; note?: string } | undefined> {
+): Promise<
+  { provider: Brain; model: string; verdict: 'checked' | 'disagrees'; note?: string } | undefined
+> {
   try {
     const reply = await router.chat({
       messages: [
@@ -73,7 +83,10 @@ export async function reviewAnswer(
     const base = { provider: reply.provider, model: reply.model };
     // Exact format only: anything else is unclear and shows no badge.
     if (out === 'CHECKED') return { ...base, verdict: 'checked' };
-    const note = out.match(/^DISAGREES: ([^\n]+)$/)?.[1].trim().slice(0, 160);
+    const note = out
+      .match(/^DISAGREES: ([^\n]+)$/)?.[1]
+      .trim()
+      .slice(0, 160);
     return note ? { ...base, verdict: 'disagrees', note } : undefined;
   } catch (e) {
     if (signal?.aborted) throw e;
@@ -152,7 +165,11 @@ function needsCode(request: string, hasProject: boolean) {
   if (hasProject || TRACEBACK.test(request) || BUILD_NOUN.test(request)) return true;
   if (DOC_NOUN.test(request) || PICTURE_REQUEST.test(request)) return false;
   // A plain question (chit-chat or an explanation) that does not ask to make something needs no code tools.
-  const short = request.length <= 240 && !SMART_WORDS.test(request) && !MATH_PROBLEM.test(request) && !EXPLAIN.test(request);
+  const short =
+    request.length <= 240 &&
+    !SMART_WORDS.test(request) &&
+    !MATH_PROBLEM.test(request) &&
+    !EXPLAIN.test(request);
   const plain = short || (EXPLAIN.test(request) && !MAKE.test(request));
   return !(plain && !IMPERATIVE.test(request));
 }
@@ -231,7 +248,7 @@ Files (decks, documents, PDFs, spreadsheets):
 - Write the full content and self-review it for accuracy and length, then call the file tool once. Never paste file content into chat; the user sees a file card. Finish with a 2-4 sentence recap.
 - For facts that may have changed, use web_search and fetch_page and cite sources with dates.
 - Study help ("study", "revise", "flashcards", "quiz", "exam prep"): call study_pack once with notes, flashcards and questions written from the material (or from your own knowledge if none is given). Each question has 4 distinct options, one correct index 0-3, and a short why. Mention the file card; do not paste the cards into chat.
-- Pictures ("draw", "make an image", "logo idea", "wallpaper"): call make_image once with a detailed prompt and a fitting shape, then say one line about it. Never make sexual pictures, pictures of real people in fake or embarrassing scenes, or fake documents, IDs or screenshots.
+- Pictures ("draw", "make an image", "logo idea", "wallpaper"): call make_image once with a detailed prompt and the ratio asked for (9:16 for phone wallpapers or stories; 1:1 if none), then say one line about it, including the size from the tool result. Never make sexual pictures, pictures of real people in fake or embarrassing scenes, or fake documents, IDs or screenshots.
 Building code:
 - Make real projects with write_project. For more than 3 files or unclear requirements, write a short spec first (spec field) and stick to it.
 - Web apps: plain HTML/CSS/JS, index.html at the root, no build step, no installs. Put logic in .mjs modules imported with <script type="module">; test them with node --test in *.test.mjs.
@@ -309,14 +326,23 @@ export async function compactHistory(opts: {
   signal?: AbortSignal;
 }): Promise<{ prefix: ChatMessage[]; recent: ChatMessage[]; fresh?: ChatSummary }> {
   const { history, router, signal } = opts;
-  const { maxChars, maxMessages, keepRecent, refreshAfter, summaryTail, summaryChars, recentChars, failBackoffMs } =
-    HISTORY_LIMITS;
+  const {
+    maxChars,
+    maxMessages,
+    keepRecent,
+    refreshAfter,
+    summaryTail,
+    summaryChars,
+    recentChars,
+    failBackoffMs,
+  } = HISTORY_LIMITS;
   const chars = history.reduce((n, m) => n + (m.content?.length ?? 0), 0);
   const windowOnly = { prefix: [], recent: history.slice(-AGENT_LIMITS.historyMessages) };
   const cut = history.length - keepRecent;
   if (cut <= 0 || (history.length <= maxMessages && chars <= maxChars)) return windowOnly;
   // After a failed summary, skip the model for failBackoffMs so a failing model is not hit on every turn.
-  if (opts.summary?.failedAt && Date.now() - opts.summary.failedAt < failBackoffMs) return windowOnly;
+  if (opts.summary?.failedAt && Date.now() - opts.summary.failedAt < failBackoffMs)
+    return windowOnly;
   const base = opts.summary?.text && opts.summary.covers <= cut ? opts.summary : undefined;
   let summary = base && cut - base.covers < refreshAfter ? base : undefined;
   let fresh: ChatSummary | undefined;
@@ -342,7 +368,10 @@ export async function compactHistory(opts: {
     } catch (e) {
       if (signal?.aborted) throw e;
       // Keep the old text, record the failure time so later turns back off instead of retrying at once.
-      return { ...windowOnly, fresh: { text: base?.text ?? '', covers: base?.covers ?? 0, failedAt: Date.now() } };
+      return {
+        ...windowOnly,
+        fresh: { text: base?.text ?? '', covers: base?.covers ?? 0, failedAt: Date.now() },
+      };
     }
   }
   const capped = (m: ChatMessage): ChatMessage =>
@@ -404,7 +433,16 @@ export async function runAgent(opts: {
   }).map(specOf);
   const sent = new Set(specs.map((s) => s.function.name));
   const messages: ChatMessage[] = [
-    { role: 'system', content: systemPrompt(new Date(), process.platform, opts.skills, opts.profileFields, opts.memories) },
+    {
+      role: 'system',
+      content: systemPrompt(
+        new Date(),
+        process.platform,
+        opts.skills,
+        opts.profileFields,
+        opts.memories,
+      ),
+    },
     ...prefix,
     ...recent,
     { role: 'user', content: opts.request },
@@ -447,7 +485,9 @@ export async function runAgent(opts: {
     if (!calls.length) {
       const text =
         (reply.message.content?.trim() || 'Done.') +
-        (reply.truncated ? '\n\n*(This answer hit the length limit. Say "continue" for the rest.)*' : '');
+        (reply.truncated
+          ? '\n\n*(This answer hit the length limit. Say "continue" for the rest.)*'
+          : '');
       emit({ type: 'final', text });
       if (opts.secondOpinion !== false && needsSecondOpinion(opts.request, text, formAnswered)) {
         const review = await reviewAnswer(router, opts.request, text, reply.provider, signal);
@@ -458,7 +498,10 @@ export async function runAgent(opts: {
 
     messages.push(reply.message);
     // Look-ups with no side effects run together; anything else (approvals, files, forms) runs one at a time.
-    if (calls.length > 1 && calls.every((c) => READ_ONLY.has(c.function.name) && byName.has(c.function.name))) {
+    if (
+      calls.length > 1 &&
+      calls.every((c) => READ_ONLY.has(c.function.name) && byName.has(c.function.name))
+    ) {
       const parsed = calls.map((c) => {
         try {
           return JSON.parse(c.function.arguments || '{}') as unknown;
@@ -474,9 +517,15 @@ export async function runAgent(opts: {
       const results = await Promise.all(
         calls.map(async (c, i) => {
           if (parsed[i] === undefined)
-            return { ok: false, content: 'Error: the tool arguments were not valid JSON. Try again.' };
+            return {
+              ok: false,
+              content: 'Error: the tool arguments were not valid JSON. Try again.',
+            };
           try {
-            return { ok: true, content: (await byName.get(c.function.name)!.run(parsed[i], ctx)).content };
+            return {
+              ok: true,
+              content: (await byName.get(c.function.name)!.run(parsed[i], ctx)).content,
+            };
           } catch (e) {
             if (signal?.aborted) throw e;
             return { ok: false, content: `Error: ${(e as Error).message}` };
@@ -485,7 +534,12 @@ export async function runAgent(opts: {
       );
       calls.forEach((c, i) => {
         const content = results[i].content.slice(0, AGENT_LIMITS.toolResultChars);
-        emit({ type: 'tool:end', id: c.id, ok: results[i].ok, summary: content.split('\n')[0].slice(0, 160) });
+        emit({
+          type: 'tool:end',
+          id: c.id,
+          ok: results[i].ok,
+          summary: content.split('\n')[0].slice(0, 160),
+        });
         messages.push({ role: 'tool', tool_call_id: c.id, content });
       });
       continue;

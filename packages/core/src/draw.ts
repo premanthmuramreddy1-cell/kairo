@@ -5,11 +5,23 @@ import type { Provider } from './config.js';
 // FLUX.2 klein 4B: the hosted flux.1-schnell stopped answering in 2026 (it returned 422 for us).
 // (Gemini's image models have no free API tier, so a Gemini key alone cannot make pictures.)
 export const DRAW_URL = 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.2-klein-4b';
-export type Shape = 'square' | 'landscape' | 'portrait';
-const SIZES: Record<Shape, [number, number]> = {
-  square: [1024, 1024],
-  landscape: [1344, 768],
-  portrait: [768, 1344],
+export const RATIOS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'] as const;
+export type Ratio = (typeof RATIOS)[number];
+// Per ratio: the exact size (multiples of 16), then the nearest size in NVIDIA's published list if that is refused.
+const SIZES: Record<Ratio, [number, number][]> = {
+  '1:1': [[1024, 1024]],
+  '16:9': [
+    [1280, 720],
+    [1344, 768],
+  ],
+  '9:16': [
+    [720, 1280],
+    [768, 1344],
+  ],
+  '4:3': [[1280, 960]],
+  '3:4': [[960, 1280]],
+  '3:2': [[1344, 896]],
+  '2:3': [[896, 1344]],
 };
 
 // NVIDIA's validation answer (FastAPI style): which fields it refused, and its own words for the user.
@@ -38,13 +50,13 @@ const refused = new Set<string>();
 
 export async function drawImage(
   prompt: string,
-  shape: Shape,
+  ratio: Ratio,
   opts: {
     getKey: (p: Provider) => Promise<string | undefined>;
     fetch?: typeof fetch;
     signal?: AbortSignal;
   },
-): Promise<{ data: Buffer; mime: 'image/png' | 'image/jpeg' }> {
+): Promise<{ data: Buffer; mime: 'image/png' | 'image/jpeg'; size?: [number, number] }> {
   const key = await opts.getKey('nvidia');
   if (!key)
     throw new Error(
@@ -64,14 +76,15 @@ export async function drawImage(
     });
   // Only prompt is required. NVIDIA's published schema has been wrong before, so its 422 answer decides:
   // fields it names are left out; an answer naming none drops optional fields until only the prompt is left.
-  const [width, height] = SIZES[shape];
+  const sizes = [...(SIZES[ratio] ?? SIZES['1:1'])];
+  const [width, height] = sizes.shift()!;
   // A fresh seed each time: the model takes 0 literally, so every picture would come out the same.
   const fields: Record<string, number> = { width, height, seed: randomInt(1, 2_147_483_647) };
   for (const f of refused) delete fields[f];
   let res = await ask(fields);
   let why = '';
   let whyOf: Response | undefined; // the response `why` was read from
-  for (let tries = 0; res.status === 422 && tries < 4; tries++) {
+  for (let tries = 0; res.status === 422 && tries < 5; tries++) {
     const { text, items } = await refusal(res);
     why = text;
     whyOf = res;
@@ -79,7 +92,13 @@ export async function drawImage(
       const f = d.loc?.at(-1);
       return typeof f === 'string' && f in fields;
     });
-    if (named.length)
+    const sizeValue = named.some(
+      (d) => !isExtra(d) && ['width', 'height'].includes(d.loc!.at(-1) as string),
+    );
+    // A size it does not take (not a field it does not take): the nearest listed size keeps the shape.
+    if ((sizeValue || !named.length) && sizes.length && fields.width !== undefined)
+      [fields.width, fields.height] = sizes.shift()!;
+    else if (named.length)
       for (const d of named) {
         const f = d.loc!.at(-1) as string;
         delete fields[f];
@@ -115,5 +134,9 @@ export async function drawImage(
   if (!b64) throw new Error('The picture service returned no picture.');
   const data = Buffer.from(b64, 'base64');
   const png = data.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-  return { data, mime: png ? 'image/png' : 'image/jpeg' };
+  const size: [number, number] | undefined =
+    fields.width !== undefined && fields.height !== undefined
+      ? [fields.width, fields.height]
+      : undefined;
+  return { data, mime: png ? 'image/png' : 'image/jpeg', size };
 }
