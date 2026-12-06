@@ -17,7 +17,12 @@ async function reason(res: Response) {
   const body = await res.text().catch(() => '');
   try {
     const d = (JSON.parse(body) as { detail?: unknown }).detail;
-    const text = Array.isArray(d) ? d.map((x: { msg?: string }) => x?.msg).filter(Boolean).join('; ') : d;
+    const text = Array.isArray(d)
+      ? d
+          .map((x: { msg?: string }) => x?.msg)
+          .filter(Boolean)
+          .join('; ')
+      : d;
     if (typeof text === 'string' && text) return `: ${text.slice(0, 200)}`;
   } catch {
     // not JSON
@@ -63,7 +68,10 @@ export async function drawImage(
     throw new Error('NVIDIA did not accept the saved key. Check it in Settings → Keys.');
   if (res.status === 429)
     throw new Error('The picture service is busy right now. Try again in a minute.');
-  if (!res.ok) throw new Error(`The picture service refused the request (HTTP ${res.status})${await reason(res)}.`);
+  if (!res.ok)
+    throw new Error(
+      `The picture service refused the request (HTTP ${res.status})${await reason(res)}.`,
+    );
   const json = (await res.json()) as {
     artifacts?: { base64?: string; finishReason?: string }[];
     data?: { b64_json?: string }[];
