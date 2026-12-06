@@ -59,7 +59,7 @@ export interface ToolContext {
   radar?: Pick<Radar, 'addReminder' | 'addWatch'>;
   whatsapp?: Pick<WhatsApp, 'inbox' | 'status'>;
   see?: (data: Buffer, mime: string) => Promise<string>; // reads an image attachment with a vision model
-  draw?: (prompt: string, shape: 'square' | 'landscape' | 'portrait') => Promise<Buffer>; // makes a JPEG picture
+  draw?: (prompt: string, shape: 'square' | 'landscape' | 'portrait') => Promise<{ data: Buffer; mime: 'image/png' | 'image/jpeg' }>; // makes a picture
   skills?: Pick<Skills, 'save' | 'get'>;
   memory?: Pick<Memory, 'add' | 'remove'>; // long-term facts about the user, shown to every chat
   searchChats?: (query: string) => Promise<{ title: string; date: string; excerpt: string }[]>; // the user's other chats

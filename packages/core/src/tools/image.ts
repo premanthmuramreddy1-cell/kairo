@@ -22,8 +22,9 @@ export const imageTool: Tool = {
     need(prompt, 'Describe the picture to make.');
     need(ctx.draw, 'Making pictures is not available here.');
     const shape = SHAPES.includes(a.shape) ? a.shape : 'square';
-    const jpeg = await ctx.draw!(prompt, shape);
-    const saved = saveNew(ctx.outDir, String(a.title || 'Picture'), 'jpg', jpeg, ctx.versions);
+    const pic = await ctx.draw!(prompt, shape);
+    const ext = pic.mime === 'image/png' ? 'png' : 'jpg';
+    const saved = saveNew(ctx.outDir, String(a.title || 'Picture'), ext, pic.data, ctx.versions);
     const summary = `${shape} picture`;
     // shortcut: the picture travels inside the card (~100-300 KB) so the chat shows it without a file read;
     // switch to a file URL if chats start holding many pictures.
@@ -33,7 +34,7 @@ export const imageTool: Tool = {
         ...saved,
         kind: 'image',
         summary,
-        image: `data:image/jpeg;base64,${jpeg.toString('base64')}`,
+        image: `data:${pic.mime};base64,${pic.data.toString('base64')}`,
       },
     };
   },
