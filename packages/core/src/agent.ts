@@ -83,7 +83,7 @@ export async function reviewAnswer(
 
 // Tool groups: each request sends core plus only the groups it can use. Every request is billed
 // against a free quota and the tool specs are resent each time, so unused groups cost real tokens.
-type Group = 'core' | 'code' | 'forms' | 'google' | 'github' | 'chart' | 'study';
+type Group = 'core' | 'code' | 'forms' | 'google' | 'github' | 'chart' | 'study' | 'image';
 const CORE = new Set([
   'read_attachment',
   'plan',
@@ -114,6 +114,13 @@ const GOOGLE = new Set(['email_draft', 'calendar_add', 'drive_upload']);
 const GITHUB = new Set(['github_push']);
 const CHART = new Set(['make_chart']);
 const STUDY = new Set(['study_pack']);
+const IMAGE = new Set(['make_image']);
+// Picture words; "draw" and friends only with an object, so "draw up a plan" or "the big picture" do not count.
+const PICTURE =
+  /\b(images?|(?<!big )pictures?|pics?|photos?|drawings?|illustrations?|artwork|paintings?|logo|wallpaper|avatar|portrait of)\b|\b(draw|paint|sketch|illustrate)\s+(a|an|me|us|my|some|the)\b/i;
+// Asking for a picture itself, not code that handles pictures ("Write a crate that reads picture metadata").
+const PICTURE_REQUEST =
+  /\b(make|create|generate|draw|design|paint|give me|show me)\b[^.?!\n]{0,40}\b(images?|pictures?|pics?|photos?|drawings?|illustrations?|artwork|paintings?|logo|wallpaper|avatar)\b/i;
 // Nouns that mean "build something" (generic verbs like make/create do not count, so "make a deck" stays a document).
 const BUILD_NOUN =
   /\b(code|coding|app|apps|website|webpage|web page|page|site|game|dashboard|landing|portfolio|extension|bot|api|script|program|tool|calculator|tracker|quiz|widget|html|css|javascript|js|typescript|python|react|bugs?|errors?|traceback|exception|crash|function|cli|project|build|compile|implement|prototype|mvp|debug|fix|run|tests?)\b/i;
@@ -137,12 +144,13 @@ const GROUP_WORDS: Record<Exclude<Group, 'core' | 'code'>, RegExp[]> = {
   ],
   github: [/\b(github|repo|repos|repository|push|commit|git)\b/i],
   chart: [/\b(chart|charts|graph|graphs|plot|plots|pie|histogram|bar chart|line graph)\b/i],
+  image: [PICTURE],
 };
 
 // Code is the default: it is left out only for a plain question or a document-only request.
 function needsCode(request: string, hasProject: boolean) {
   if (hasProject || TRACEBACK.test(request) || BUILD_NOUN.test(request)) return true;
-  if (DOC_NOUN.test(request)) return false;
+  if (DOC_NOUN.test(request) || PICTURE_REQUEST.test(request)) return false;
   // A plain question (chit-chat or an explanation) that does not ask to make something needs no code tools.
   const short = request.length <= 240 && !SMART_WORDS.test(request) && !MATH_PROBLEM.test(request) && !EXPLAIN.test(request);
   const plain = short || (EXPLAIN.test(request) && !MAKE.test(request));
@@ -157,6 +165,7 @@ export function groupOf(name: string): Group | undefined {
   if (GITHUB.has(name)) return 'github';
   if (CHART.has(name)) return 'chart';
   if (STUDY.has(name)) return 'study';
+  if (IMAGE.has(name)) return 'image';
   return undefined; // unknown groups are always sent
 }
 
@@ -222,6 +231,7 @@ Files (decks, documents, PDFs, spreadsheets):
 - Write the full content and self-review it for accuracy and length, then call the file tool once. Never paste file content into chat; the user sees a file card. Finish with a 2-4 sentence recap.
 - For facts that may have changed, use web_search and fetch_page and cite sources with dates.
 - Study help ("study", "revise", "flashcards", "quiz", "exam prep"): call study_pack once with notes, flashcards and questions written from the material (or from your own knowledge if none is given). Each question has 4 distinct options, one correct index 0-3, and a short why. Mention the file card; do not paste the cards into chat.
+- Pictures ("draw", "make an image", "logo idea", "wallpaper"): call make_image once with a detailed prompt and a fitting shape, then say one line about it. Never make sexual pictures, pictures of real people in fake or embarrassing scenes, or fake documents, IDs or screenshots.
 Building code:
 - Make real projects with write_project. For more than 3 files or unclear requirements, write a short spec first (spec field) and stick to it.
 - Web apps: plain HTML/CSS/JS, index.html at the root, no build step, no installs. Put logic in .mjs modules imported with <script type="module">; test them with node --test in *.test.mjs.

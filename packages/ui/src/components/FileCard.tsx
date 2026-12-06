@@ -12,6 +12,7 @@ const BADGE: Record<File['kind'], string> = {
   html: 'STUDY',
   project: 'CODE',
   edit: 'DIFF',
+  image: 'IMG',
 };
 const size = (b: number) =>
   b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`;
@@ -25,6 +26,7 @@ const GLYPH: Record<File['kind'], string> = {
   html: 'M4 5h7v14H4z M13 5h7v14h-7z M6.5 9h2 M6.5 12h2 M15.5 9h2 M15.5 12h2',
   project: 'M9 8l-4 4 4 4 M15 8l4 4-4 4',
   edit: 'M12 7v10 M7 12h10',
+  image: 'M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M15.5 9.5h.01',
 };
 
 // Rich card for something Kairo made: a file, a code project (with live preview) or a change awaiting approval.
@@ -114,6 +116,9 @@ export function FileCard({
           src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(file.svg)}`}
           alt={file.name}
         />
+      )}
+      {file.image?.startsWith('data:image/') && (
+        <img className="chart-preview image-preview" src={file.image} alt={`Picture: ${file.name}`} />
       )}
       <div className="file-actions">
         {file.kind === 'edit' ? (

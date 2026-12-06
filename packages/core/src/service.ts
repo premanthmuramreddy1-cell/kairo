@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { transcribe } from './voice.js';
 import { seeImage } from './vision.js';
+import { drawImage } from './draw.js';
 import { createRadar } from './radar.js';
 import { createSkills } from './skills.js';
 import { createMemory, searchMessages } from './memory.js';
@@ -513,6 +514,8 @@ export function createKairo(opts: {
             radar,
             whatsapp,
             see: runSee,
+            draw: (prompt, shape) =>
+              drawImage(prompt, shape, { getKey: keystore.getKey, fetch: doFetch, signal: controller.signal }),
             skills,
             memory,
             searchChats: async (q) => {
