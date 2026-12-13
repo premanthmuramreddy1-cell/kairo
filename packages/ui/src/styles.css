@@ -451,3 +451,16 @@ button.danger, .thread-menu button.danger { color: var(--danger); }
 .edit-question { display: flex; flex-direction: column; gap: var(--s-1); width: min(560px, 85%); margin-left: auto; }
 .edit-question textarea { width: 100%; resize: vertical; }
 .edit-actions { display: flex; justify-content: flex-end; gap: var(--s-1); }
+
+/* U2: preview pane containment. The slide-in used to push the page 40px wider than the window, so the whole app
+   could scroll; file cards in the narrowed chat column squeezed their names to nothing and overlapped the buttons. */
+.app { overflow: clip; }
+.preview { min-width: 0; overflow: hidden; }
+.preview-head { min-width: 0; }
+.preview-head strong { flex: 0 1 auto; min-width: 0; }
+.preview-head .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-head button { flex: none; }
+.preview iframe { display: block; flex: 1 1 0; min-height: 0; }
+.file-card { flex-wrap: wrap; }
+.file-meta { flex: 1 1 12rem; }
+.file-actions { flex: 0 1 auto; }

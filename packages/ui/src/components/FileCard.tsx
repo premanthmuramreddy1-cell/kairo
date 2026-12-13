@@ -74,6 +74,7 @@ export function FileCard({
       (e) => (setError(e.message), onChanged?.()),
     );
   const desktop = api.platform === 'desktop';
+  const canPreview = Boolean(onPreview) && (Boolean(file.preview) || file.kind === 'pdf');
 
   return (
     <div
@@ -127,13 +128,13 @@ export function FileCard({
           )
         ) : (
           <>
-            {file.preview && onPreview && (
-              <button className="primary" onClick={() => onPreview(file)}>
+            {canPreview && (
+              <button className="primary" onClick={() => onPreview!(file)}>
                 Preview
               </button>
             )}
             <button
-              className={file.preview && onPreview ? undefined : 'primary'}
+              className={canPreview ? undefined : 'primary'}
               onClick={act(api.openFile)}
             >
               {!desktop
