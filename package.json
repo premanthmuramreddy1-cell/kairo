@@ -17,6 +17,7 @@
     "format": "prettier --write ."
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
     "@whiskeysockets/baileys": "^7.0.2",
     "docx": "^9.16.2",
     "exceljs": "^4.4.0",

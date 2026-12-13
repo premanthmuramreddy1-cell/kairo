@@ -2,7 +2,7 @@
 export const APP_NAME = 'Kairo';
 
 // Model providers Kairo can hold a key for.
-export const PROVIDERS = ['gemini', 'groq', 'openrouter', 'nvidia'] as const;
+export const PROVIDERS = ['anthropic', 'gemini', 'groq', 'openrouter', 'nvidia'] as const;
 export type Provider = (typeof PROVIDERS)[number];
 export type Tier = 'fast' | 'smart';
 // Who can answer: a cloud provider, or a model running on this machine (Ollama, no key, last resort).
@@ -14,6 +14,7 @@ export const OLLAMA_PROBE_MS = 800;
 export const OLLAMA_CACHE_MS = 30_000;
 
 export const ENDPOINTS: Record<Brain, string> = {
+  anthropic: 'https://api.anthropic.com/v1/messages', // native Messages API through the official SDK
   gemini: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
   groq: 'https://api.groq.com/openai/v1/chat/completions',
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
@@ -35,12 +36,14 @@ export interface Route {
 // (NVIDIA queue full), Mistral Large 4 (18s tool calls), GLM 5.3 Flash (hangs).
 export const ROUTES: Record<Tier, Route[]> = {
   fast: [
+    { provider: 'anthropic', model: 'claude-haiku-5-5', effort: 'low' }, // only with a Claude key; fast and cheap for chat
     { provider: 'groq', model: 'openai/gpt-oss-20b', effort: 'low' }, // ~0.4s
     { provider: 'gemini', model: 'gemini-flash-lite-latest' }, // ~1s, stays up when Flash is overloaded
     { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
     { provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free' },
   ],
   smart: [
+    { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'high' }, // only with a Claude key: reads intent best
     // Strong and fast first: the 550B model answers well but often takes 20-60s, which made every answer feel slow.
     { provider: 'groq', model: 'openai/gpt-oss-120b', effort: 'medium' }, // high risks the 60s budget
     { provider: 'gemini', model: 'gemini-flash-latest' },
@@ -54,6 +57,8 @@ export const ROUTES: Record<Tier, Route[]> = {
 export const AGENT_LIMITS = { maxSteps: 24, historyMessages: 30, toolResultChars: 12_000 };
 // Answer length cap sent with each request; provider defaults can be as low as 1,024 tokens and cut answers off.
 export const MAX_TOKENS: Record<Tier, number> = { fast: 4_096, smart: 8_192 };
+// Claude streams every request, so it gets room to finish long files and answers without truncation.
+export const CLAUDE_MAX_TOKENS: Record<Tier, number> = { fast: 8_192, smart: 32_000 };
 export const COOLDOWN_MS = 60_000;
 // A model that takes longer than this counts as failed; hard tasks write whole files, so they get longer.
 export const REQUEST_TIMEOUT_MS: Record<Tier, number> = { fast: 20_000, smart: 60_000 };

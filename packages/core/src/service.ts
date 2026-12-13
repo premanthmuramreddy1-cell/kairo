@@ -423,9 +423,12 @@ export function createKairo(opts: {
   if (opts.background !== false) {
     startBackground();
     // Pre-load: open provider connections and load the file makers now, so the first answer and the
-    // first deck or PDF skip that wait. Best effort; nothing depends on it finishing.
-    void router.warm();
-    void prewarm().catch(() => {});
+    // first deck or PDF skip that wait. Best effort; nothing depends on it finishing. Only on the real
+    // network: a caller that injects its own fetch (tests, previews) gets no extra requests.
+    if (!opts.fetch) {
+      void router.warm();
+      void prewarm().catch(() => {});
+    }
   }
 
   purgeTrash(); // chats deleted over 30 days ago are gone for good

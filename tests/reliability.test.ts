@@ -140,7 +140,7 @@ describe('cooldown rescue', () => {
       if (String(u).includes('11434')) throw new TypeError('no local server');
       return down ? new Response('{}', { status: 503 }) : ok('back');
     });
-    const router = createRouter({ getKey: async () => 'k', fetch });
+    const router = createRouter({ getKey: async (p: string) => (p === 'anthropic' ? undefined : 'k'), fetch });
     await expect(router.chat({ messages: msgs, tier: 'fast' })).rejects.toThrow(
       /Every model provider failed/,
     );

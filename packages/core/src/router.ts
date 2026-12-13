@@ -1,4 +1,6 @@
+import Anthropic from '@anthropic-ai/sdk';
 import {
+  CLAUDE_MAX_TOKENS,
   COOLDOWN_MS,
   ENDPOINTS,
   HANG_COOLDOWN_MS,
@@ -22,6 +24,8 @@ export interface ChatMessage {
   content: string | null;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
+  // Claude's own reply blocks (thinking included), replayed unchanged on Claude's next turn; never sent elsewhere.
+  native?: Anthropic.Beta.BetaContentBlockParam[];
 }
 export interface ToolCall {
   id: string;
@@ -219,6 +223,43 @@ export async function readStream(
     tokens,
   };
 }
+
+// Kairo's OpenAI-style history in Claude's Messages format. Tool results become tool_result blocks, and all
+// results of one step travel in a single user message (the API rule for parallel tool use).
+export function toClaude(messages: ChatMessage[], keepThinking = true) {
+  const system = messages.filter((m) => m.role === 'system').map((m) => m.content ?? '').join('\n\n');
+  const out: Anthropic.Beta.BetaMessageParam[] = [];
+  const push = (role: 'user' | 'assistant', blocks: Anthropic.Beta.BetaContentBlockParam[]) => {
+    const last = out.at(-1);
+    if (last && last.role === role && Array.isArray(last.content)) last.content.push(...blocks);
+    else out.push({ role, content: blocks });
+  };
+  for (const m of messages) {
+    if (m.role === 'system') continue;
+    if (m.role === 'tool') {
+      push('user', [{ type: 'tool_result', tool_use_id: m.tool_call_id ?? '', content: m.content ?? '' }]);
+    } else if (m.role === 'assistant') {
+      const native = m.native?.filter((b) => keepThinking || (b.type !== 'thinking' && b.type !== 'redacted_thinking'));
+      if (native?.length) push('assistant', native);
+      else {
+        const blocks: Anthropic.Beta.BetaContentBlockParam[] = [];
+        if (m.content) blocks.push({ type: 'text', text: m.content });
+        for (const c of m.tool_calls ?? []) {
+          let input: unknown = {};
+          try {
+            input = JSON.parse(c.function.arguments || '{}');
+          } catch {
+            input = {}; // the agent already told the model these arguments were not valid JSON
+          }
+          blocks.push({ type: 'tool_use', id: c.id, name: c.function.name, input });
+        }
+        if (blocks.length) push('assistant', blocks);
+      }
+    } else if (m.content) push('user', [{ type: 'text', text: m.content }]);
+  }
+  return { system, messages: out };
+}
+const THINKING_REJECTED = /thinking/i;
 const sleepFor = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     const t = setTimeout(resolve, ms);
@@ -319,6 +360,63 @@ export function createRouter(opts: {
     }
   };
 
+  // One Claude turn through the official SDK: streamed (so long answers never hit an HTTP timeout),
+  // adaptive thinking, effort per tier, prompt caching, and server-side refusal fallback on Opus.
+  const askClaude = async (
+    c: Candidate,
+    body: ChatMessage[],
+    alive: () => void,
+    idleSignal: AbortSignal,
+    req: { tools?: ToolSpec[]; signal?: AbortSignal; show?: (t: string) => void },
+  ): Promise<RouterReply> => {
+    const client = new Anthropic({ apiKey: c.key, fetch: doFetch, maxRetries: 0 });
+    const { system, messages: turns } = toClaude(body);
+    const tier: Tier = /haiku/.test(c.model) ? 'fast' : 'smart';
+    const stream = client.beta.messages.stream(
+      {
+        model: c.model,
+        max_tokens: CLAUDE_MAX_TOKENS[tier],
+        ...(system ? { system } : {}),
+        messages: turns,
+        ...(req.tools?.length
+          ? { tools: req.tools.map((t) => ({ name: t.function.name, description: t.function.description, input_schema: t.function.parameters as Anthropic.Beta.BetaTool.InputSchema })) }
+          : {}),
+        thinking: { type: 'adaptive' },
+        output_config: { effort: c.effort ?? 'medium' },
+        cache_control: { type: 'ephemeral' }, // later steps of the same task reuse the cached prefix
+        ...(/opus/.test(c.model) ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
+      },
+      { signal: AbortSignal.any([idleSignal, ...(req.signal ? [req.signal] : [])]) },
+    );
+    stream.on('streamEvent', alive);
+    if (req.show) stream.on('text', (_delta, soFar) => req.show!(soFar));
+    const final = await stream.finalMessage();
+    meter('anthropic').requests++;
+    meter('anthropic').tokens += (final.usage.input_tokens ?? 0) + (final.usage.output_tokens ?? 0);
+    if (final.stop_reason === 'refusal') throw new Skip(`${c.id} declined this request`);
+    const text = final.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
+    const cut = final.stop_reason === 'max_tokens';
+    // A tool call cut off by the length cap may carry half its input: never run it.
+    const tool_calls = cut
+      ? undefined
+      : final.content.flatMap((b) =>
+          b.type === 'tool_use'
+            ? [{ id: b.id, type: 'function' as const, function: { name: b.name, arguments: JSON.stringify(b.input ?? {}) } }]
+            : [],
+        );
+    if (!text && !tool_calls?.length) throw new Skip(`${c.id} sent an empty reply`);
+    return {
+      message: {
+        role: 'assistant',
+        content: text || null,
+        ...(tool_calls?.length ? { tool_calls, native: final.content as Anthropic.Beta.BetaContentBlockParam[] } : {}),
+      },
+      provider: 'anthropic',
+      model: c.model,
+      ...(cut ? { truncated: true } : {}),
+    };
+  };
+
   return {
     async warm() {
       const origins = new Set<string>();
@@ -398,6 +496,44 @@ export function createRouter(opts: {
             );
           };
           arm();
+          if (provider === 'anthropic') {
+            try {
+              return await askClaude(c, body, arm, idle.signal, { tools, signal, show });
+            } catch (e) {
+              if (signal?.aborted) throw e;
+              if (e instanceof Anthropic.APIError) {
+                const text = e.message;
+                if (e.status === 413 || (e.status === 400 && TOO_BIG.test(text))) {
+                  const smaller = round === 0 ? shrink(body) : undefined;
+                  if (smaller) {
+                    body = smaller;
+                    continue;
+                  }
+                  e = new Skip(`${id} could not take a request this long`);
+                } else if (e.status === 400 && THINKING_REJECTED.test(text) && round === 0) {
+                  // An edited history can fail the thinking check: replay once without the thinking blocks.
+                  body = body.map((m) => (m.native ? { ...m, native: m.native.filter((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking') } : m));
+                  continue;
+                } else {
+                  if (e.status === 429) {
+                    rateLimited.add(id);
+                    const wait = e.headers ? backoffMs(e.headers as Headers) : undefined;
+                    if (wait !== undefined) coolingUntil[id] = now() + clamp(wait);
+                  }
+                  e = new Error(`${id} answered ${e.status ?? 'with an error'}`);
+                }
+              }
+              const hung = (e as Error).name === 'TimeoutError' || e instanceof Anthropic.APIConnectionTimeoutError;
+              const message = hung ? `${id} did not answer in time` : (e as Error).message;
+              if (!(e instanceof Skip) && (coolingUntil[id] ?? 0) <= now())
+                coolingUntil[id] = now() + (hung ? HANG_COOLDOWN_MS : COOLDOWN_MS);
+              console.warn(`[kairo] ${message}; trying the next model`); // dev terminal only, never the key
+              problems.push(message);
+              return;
+            } finally {
+              clearTimeout(timer);
+            }
+          }
           try {
             const res = await doFetch(ENDPOINTS[provider], {
               method: 'POST',
@@ -408,7 +544,7 @@ export function createRouter(opts: {
               },
               body: JSON.stringify({
                 model,
-                messages: body,
+                messages: body.map(({ native: _, ...m }) => m),
                 ...(tools?.length ? { tools } : {}),
                 max_tokens: MAX_TOKENS[tier],
                 ...(effort && provider === 'groq' ? { reasoning_effort: effort } : {}),

@@ -7,7 +7,7 @@ const reply = (content: string, headers: Record<string, string> = {}) =>
     headers,
   });
 const msgs: ChatMessage[] = [{ role: 'user', content: 'hi' }];
-const allKeys = async () => 'k';
+const allKeys = async (p: string) => (p === 'anthropic' ? undefined : 'k'); // Claude has its own tests (claude.test.ts)
 
 describe('router', () => {
   it('sends chat to the quickest model and reports it', async () => {

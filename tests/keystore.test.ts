@@ -15,6 +15,7 @@ describe('keystore', () => {
     const { ks } = fresh();
     const status = await ks.setKey('gemini', '  AIza-secret-123  ');
     expect(status).toEqual([
+      { provider: 'anthropic', set: false },
       { provider: 'gemini', set: true },
       { provider: 'groq', set: false },
       { provider: 'openrouter', set: false },

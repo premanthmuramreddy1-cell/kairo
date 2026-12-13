@@ -44,6 +44,7 @@ import type { IdleSetting, LockPrefs } from '../lock';
 import { HoldButton } from './WaitCard';
 
 const LABELS: Record<Provider, { name: string; url: string }> = {
+  anthropic: { name: 'Claude', url: 'https://platform.claude.com/keys/api-keys' }, // paid; best at reading intent
   gemini: { name: 'Gemini', url: 'https://aistudio.google.com/apikey' },
   groq: { name: 'Groq', url: 'https://console.groq.com/keys' },
   openrouter: { name: 'OpenRouter', url: 'https://openrouter.ai/keys' },

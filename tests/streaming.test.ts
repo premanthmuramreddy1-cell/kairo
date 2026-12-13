@@ -128,7 +128,7 @@ describe('router streaming', () => {
       return streamed(sse(text('Hi '), text('there')));
     });
     const seen: string[] = [];
-    const r = await createRouter({ getKey: async () => 'k', fetch }).chat({
+    const r = await createRouter({ getKey: async (p: string) => (p === 'anthropic' ? undefined : 'k'), fetch }).chat({
       messages: msgs,
       tier: 'fast',
       onText: (t) => seen.push(t),
@@ -142,7 +142,7 @@ describe('router streaming', () => {
       expect(JSON.parse(String(init!.body)).stream).toBeUndefined();
       return Response.json({ choices: [{ message: { role: 'assistant', content: 'plain' } }] });
     });
-    const r = await createRouter({ getKey: async () => 'k', fetch }).chat({
+    const r = await createRouter({ getKey: async (p: string) => (p === 'anthropic' ? undefined : 'k'), fetch }).chat({
       messages: msgs,
       tier: 'fast',
     });
@@ -150,7 +150,7 @@ describe('router streaming', () => {
     const json = vi.fn(async () =>
       Response.json({ choices: [{ message: { role: 'assistant', content: 'ignored stream' } }] }),
     );
-    const r2 = await createRouter({ getKey: async () => 'k', fetch: json }).chat({
+    const r2 = await createRouter({ getKey: async (p: string) => (p === 'anthropic' ? undefined : 'k'), fetch: json }).chat({
       messages: msgs,
       tier: 'fast',
       onText: () => {},
@@ -166,7 +166,7 @@ describe('router streaming', () => {
         : streamed(sse(text('whole'))),
     );
     const seen: string[] = [];
-    const r = await createRouter({ getKey: async () => 'k', fetch }).chat({
+    const r = await createRouter({ getKey: async (p: string) => (p === 'anthropic' ? undefined : 'k'), fetch }).chat({
       messages: msgs,
       tier: 'fast',
       onText: (t) => seen.push(t),
@@ -191,7 +191,7 @@ describe('router streaming', () => {
       );
     // 6 chunks 30ms apart = 180ms in all, well past the 100ms limit, yet never 100ms of silence.
     const flowing = await createRouter({
-      getKey: async () => 'k',
+      getKey: async (p: string) => (p === 'anthropic' ? undefined : 'k'),
       fetch: vi.fn(async () => slow(30, 6)),
       timeoutMs: 100,
     }).chat({ messages: msgs, tier: 'fast', onText: () => {} });
@@ -211,7 +211,7 @@ describe('router streaming', () => {
       );
     });
     const r = await createRouter({
-      getKey: async () => 'k',
+      getKey: async (p: string) => (p === 'anthropic' ? undefined : 'k'),
       fetch: silentFirst,
       timeoutMs: 50,
     }).chat({ messages: msgs, tier: 'fast', onText: () => {} });

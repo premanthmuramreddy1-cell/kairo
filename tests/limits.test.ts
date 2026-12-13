@@ -3,7 +3,7 @@ import { AllProvidersFailed, createRouter, type ChatMessage } from '@kairo/core'
 
 const OLLAMA = 'http://127.0.0.1:11434';
 const msgs: ChatMessage[] = [{ role: 'user', content: 'hi' }];
-const allKeys = async () => 'k';
+const allKeys = async (p: string) => (p === 'anthropic' ? undefined : 'k'); // Claude has its own tests (claude.test.ts)
 const ok = (content: string, headers: Record<string, string> = {}, usage?: object) =>
   new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content } }], usage }), { status: 200, headers });
 
