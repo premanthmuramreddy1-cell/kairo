@@ -169,23 +169,65 @@ export function checkSections(raw: unknown): SectionIn[] {
   return sections;
 }
 
+// Image download limits shared by every file tool: a slow picture is dropped after timeoutMs, never waited on.
+export const imageLimits = { concurrency: 10, timeoutMs: 8000 };
+
+type Pic = Awaited<ReturnType<typeof fetchImage>>;
+
+// Downloads each distinct URL once, `concurrency` at a time, each capped at `timeoutMs`.
+// Never throws: a failed or slow image lands in `failed` (url -> reason).
+export async function loadImages(
+  urls: string[],
+  ctx: Pick<ToolContext, 'fetch' | 'signal'>,
+): Promise<{ pics: Map<string, Pic>; failed: Map<string, string> }> {
+  const pics = new Map<string, Pic>();
+  const failed = new Map<string, string>();
+  const todo = [...new Set(urls)];
+  const { concurrency, timeoutMs } = imageLimits;
+  let next = 0;
+  const worker = async () => {
+    while (next < todo.length) {
+      const url = todo[next++];
+      const ctl = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const slow = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          ctl.abort();
+          reject(new Error(`took longer than ${Math.round(timeoutMs / 1000)}s`));
+        }, timeoutMs);
+      });
+      const signal = ctx.signal ? AbortSignal.any([ctl.signal, ctx.signal]) : ctl.signal;
+      try {
+        const work = fetchImage({ fetch: ctx.fetch, signal }, url);
+        work.catch(() => {}); // the race below owns the outcome; a late failure must not go unhandled
+        pics.set(url, await Promise.race([work, slow]));
+      } catch (e) {
+        failed.set(url, e instanceof Error ? e.message : 'could not load');
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, todo.length) }, worker));
+  return { pics, failed };
+}
+
 // Downloads section images in parallel. A failed image is skipped and its reason reported, never thrown.
 export async function loadSectionImages(
   sections: SectionIn[],
   ctx: Pick<ToolContext, 'fetch' | 'signal'>,
 ) {
-  const images = new Map<SectionIn, Awaited<ReturnType<typeof fetchImage>>>();
+  const urls = sections.filter((s) => isText(s.image?.url)).map((s) => s.image!.url.trim());
+  const { pics, failed } = await loadImages(urls, ctx);
+  const images = new Map<SectionIn, Pic>();
   const skipped: string[] = [];
-  await Promise.all(
-    sections.map(async (s) => {
-      if (!isText(s.image?.url)) return;
-      try {
-        images.set(s, await fetchImage(ctx, s.image!.url.trim()));
-      } catch (e) {
-        skipped.push(`${s.image!.url}: ${e instanceof Error ? e.message : 'could not load'}`);
-      }
-    }),
-  );
+  for (const s of sections) {
+    if (!isText(s.image?.url)) continue;
+    const url = s.image!.url.trim();
+    const pic = pics.get(url);
+    if (pic) images.set(s, pic);
+    else skipped.push(`${s.image!.url}: ${failed.get(url) ?? 'could not load'}`);
+  }
   return { images, skipped };
 }
 

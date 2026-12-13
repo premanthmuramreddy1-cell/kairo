@@ -168,7 +168,7 @@ describe('picture fallback limits (r3)', () => {
     expect(text).toMatch(/word\d+…$/);
   });
 
-  it('never runs more than 4 picture fetches at once and keeps results in order', async () => {
+  it('never runs more than 10 picture fetches at once and keeps results in order', async () => {
     let inFlight = 0;
     let peak = 0;
     const fetch = vi.fn(async () => {
@@ -187,7 +187,7 @@ describe('picture fallback limits (r3)', () => {
     }));
     const r = await tool('make_presentation').run({ title: 'Pool', slides }, ctx);
     expect(fetch).toHaveBeenCalledTimes(12);
-    expect(peak).toBeLessThanOrEqual(4);
+    expect(peak).toBeLessThanOrEqual(10);
     expect(peak).toBeGreaterThan(1);
     expect(await slideCount(r.file!.path)).toBe(12);
   });
