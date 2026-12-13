@@ -136,6 +136,7 @@ export interface Application {
 }
 
 export function createKairo(opts: {
+  testPage?: (indexFile: string) => Promise<string[]>; // desktop: run a built page, return its errors
   printPdf?: (html: string) => Promise<Buffer>; // desktop: render PDFs with the app's own browser engine
   dataDir: string;
   outRoot: string;
@@ -571,6 +572,7 @@ export function createKairo(opts: {
             whatsapp,
             see: runSee,
             printPdf: opts.printPdf,
+            testPage: opts.testPage,
             draw: (prompt, ratio) =>
               drawImage(prompt, ratio, {
                 getKey: keystore.getKey,

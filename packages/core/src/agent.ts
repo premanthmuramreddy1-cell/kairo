@@ -1,3 +1,4 @@
+import { buildWeb, webKind } from './web/build.js';
 import { compose, type StudioKind } from './studio.js';
 import {
   AGENT_LIMITS,
@@ -640,6 +641,17 @@ export async function runAgent(opts: {
     emit({ type: 'tool:end', id: 'facts', ok: Boolean(found), summary: found ? 'Facts and sources gathered' : 'No research available' });
     return found;
   };
+  // A new game, website or small app: Kairo's engine and design do the frame, the model writes the rest.
+  const web = opts.studio && writesBig ? webKind(opts.request) : undefined;
+  if (web) {
+    const built = await buildWeb({ kind: web, request: opts.request, router, ctx, emit, signal });
+    if (built?.result.file) {
+      files.push(built.result.file);
+      emit({ type: 'file', file: built.result.file });
+      emit({ type: 'final', text: built.note });
+      return { text: built.note, files };
+    }
+  }
   const facts = lookUp();
   // A new deck or document is composed by parallel writers; anything that fails there takes the usual path.
   const kind = opts.studio && writesBig ? studioKind(opts.request) : undefined;

@@ -39,6 +39,7 @@ export interface ToolCall {
   id: string;
   type: 'function';
   function: { name: string; arguments: string };
+  extra_content?: { google?: { thought_signature?: string } }; // Gemini's, returned to Gemini only
 }
 export interface ToolSpec {
   type: 'function';
@@ -227,6 +228,7 @@ export async function readStream(
       if (tc.id) c.id = tc.id;
       if (tc.function?.name) c.function.name += tc.function.name;
       if (tc.function?.arguments) c.function.arguments += tc.function.arguments;
+      if (tc.extra_content) c.extra_content = tc.extra_content;
     }
   };
   for (;;) {
@@ -288,6 +290,17 @@ export function toClaude(messages: ChatMessage[], keepThinking = true) {
     } else if (m.content) push('user', [{ type: 'text', text: m.content }]);
   }
   return { system, messages: out };
+}
+// Calls made by another model carry no Gemini signature; Google documents this stand-in for them.
+const NO_SIGNATURE = 'skip_thought_signature_validator';
+function forProvider(m: Omit<ChatMessage, 'native'>, provider: Brain): Omit<ChatMessage, 'native'> {
+  if (!m.tool_calls?.length) return m;
+  return {
+    ...m,
+    tool_calls: m.tool_calls.map(({ extra_content, ...call }) =>
+      provider === 'gemini' ? { ...call, extra_content: extra_content ?? { google: { thought_signature: NO_SIGNATURE } } } : call,
+    ),
+  };
 }
 const THINKING_REJECTED = /thinking/i;
 const BAD_KEY = /api[ _-]?key (not valid|expired|invalid)|invalid[ _]api[ _]?key/i;
@@ -648,7 +661,7 @@ export function createRouter(opts: {
               },
               body: JSON.stringify({
                 model,
-                messages: body.map(({ native: _, ...m }) => m),
+                messages: body.map(({ native: _, ...m }) => forProvider(m, provider)),
                 ...(tools?.length ? { tools } : {}),
                 // Gemini takes much longer replies, so detailed files are not cut off at the cap.
                 max_tokens: provider === 'gemini' && tier !== 'fast' && !maxTokens ? GEMINI_MAX_TOKENS : allowance,
@@ -682,7 +695,8 @@ export function createRouter(opts: {
               const wait = res.status === 429 ? backoffMs(res.headers) : undefined;
               if (res.status === 429) rateLimited.add(id);
               if (wait !== undefined) coolingUntil[id] = now() + clamp(wait);
-              throw new Error(`${id} answered ${res.status}`);
+              // A 400 is our request's fault: keep the reason for the timing log.
+              throw new Error(`${id} answered ${res.status}${res.status === 400 ? `: ${text.replace(/\s+/g, ' ').slice(0, 140)}` : ''}`);
             }
             let message: Reply | undefined;
             let finish: string | undefined;

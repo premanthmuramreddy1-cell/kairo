@@ -51,7 +51,7 @@ interface Live {
   startedAt: number;
   draft?: string; // the answer as it streams in
   thought?: string; // the model's reasoning, shown until the answer starts
-  board?: { title: string; items: LiveItem[] }; // a file being written, slide by slide
+  board?: { title: string; items: LiveItem[]; code?: string }; // a file being written, piece by piece
 }
 
 export function App() {
@@ -299,7 +299,7 @@ export function App() {
           // export_file asked for a save dialog (desktop) or download (web); the dialog is the approval.
           // The answer shows the moment it streams in (draft) or lands whole (final); drafts are never kept as steps.
           if (e.type === 'live') {
-            const board = { title: e.title, items: e.items };
+            const board = { title: e.title, items: e.items, code: e.code };
             setLive((l) => (l[e.runId] ? { ...l, [e.runId]: { ...l[e.runId], board } } : l));
             return;
           }

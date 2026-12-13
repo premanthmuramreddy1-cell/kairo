@@ -47,3 +47,6 @@ export { pdfHtml } from './tools/pdf-html.js';
 export { checkWeb } from './tools/webcheck.js';
 export { THEMES } from './tools/document.js';
 export { compose, parseJson, tidy, relevant, grounded } from './studio.js';
+export { webKind, fenced, buildWeb } from './web/build.js';
+export { siteFiles } from './web/sitekit.js';
+export { GAME_KIT } from './web/gamekit.js';

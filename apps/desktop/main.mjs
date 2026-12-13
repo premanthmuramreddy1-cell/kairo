@@ -20,6 +20,41 @@ import { APP_NAME, createKairo } from '@kairo/core';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 
+// Runs a freshly built page in a hidden, sandboxed window with the network off, presses the start keys and
+// returns whatever errors it raised.
+async function testPage(indexFile) {
+  const win = new BrowserWindow({
+    show: false,
+    width: 960,
+    height: 540,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, partition: 'kairo-test' },
+  });
+  const errors = [];
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    win.webContents.session.webRequest.onBeforeRequest((d, done) => done({ cancel: /^(https?|wss?):/.test(d.url) }));
+    win.webContents.on('console-message', (event, level, message) => {
+      const text = String(event.message ?? message);
+      // Pictures from the web are blocked here on purpose.
+      if ((event.level ?? level) === 'error' || level === 3) if (!/Failed to load resource|ERR_BLOCKED/.test(text)) errors.push(text.slice(0, 300));
+    });
+    await Promise.race([win.loadFile(indexFile), pause(5000)]);
+    await pause(400);
+    // A game is played by its engine's own check; any other page has its buttons pressed once.
+    const fault = await Promise.race([
+      win.webContents.executeJavaScript(
+        "window.__kairoTest ? window.__kairoTest() : (document.querySelectorAll('button').forEach((b) => b.click()), '')",
+        true,
+      ),
+      pause(5000).then(() => 'the page froze (an endless loop?)'),
+    ]).catch((e) => String(e.message).slice(0, 300));
+    await pause(500);
+    return [...new Set([...(fault ? [fault] : []), ...errors])];
+  } finally {
+    win.destroy();
+  }
+}
+
 // PDFs are laid out as HTML and printed by the app's own engine, in a hidden window that runs no scripts.
 async function printPdf(html) {
   const dir = await mkdtemp(join(os.tmpdir(), 'kairo-pdf-'));
@@ -50,6 +85,7 @@ async function setupKairo(win) {
     dataDir: app.getPath('userData'),
     outRoot: join(app.getPath('documents'), APP_NAME),
     printPdf,
+    testPage,
     systemAccess: true, // open apps, files and links on this Mac or PC when asked
     // The owner's control server (allow, restrict, ban), only when an address is set.
     control: { url: process.env.KAIRO_CONTROL_URL || undefined, name: os.hostname().split('.')[0] },

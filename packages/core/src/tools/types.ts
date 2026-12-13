@@ -61,6 +61,7 @@ export interface ToolContext {
   radar?: Pick<Radar, 'addReminder' | 'addWatch'>;
   whatsapp?: Pick<WhatsApp, 'inbox' | 'status'>;
   see?: (data: Buffer, mime: string) => Promise<string>; // reads an image attachment with a vision model
+  testPage?: (indexFile: string) => Promise<string[]>; // runs a built page and returns the errors it raised
   printPdf?: (html: string) => Promise<Buffer>; // renders print HTML; without it PDFs are drawn with pdf-lib
   strict?: boolean; // hold a new deck to the quality bar once before accepting it
   gated?: boolean; // that one refusal has been used
