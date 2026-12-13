@@ -197,6 +197,13 @@ export function buildServer(token: string, kairo: Kairo) {
       (e) => fail(reply, e),
     ),
   );
+  app.get('/api/activity', () => kairo.listActivity());
+  app.get('/api/activity/paused', () => kairo.activityPaused().then((paused) => ({ paused })));
+  app.post<{ Body: { id?: unknown } }>('/api/activity/stop', (req, reply) =>
+    done(kairo.stopActivity(req.body?.id), reply),
+  );
+  app.post('/api/activity/stop-all', (_req, reply) => done(kairo.stopAll(), reply));
+  app.post('/api/activity/resume', (_req, reply) => done(kairo.resumeBackground(), reply));
   app.get('/api/data', (_req, reply) => kairo.dataSummary().catch((e) => fail(reply, e)));
   app.get('/api/data/export', (_req, reply) =>
     kairo.exportEverything().then(

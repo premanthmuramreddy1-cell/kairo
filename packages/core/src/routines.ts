@@ -174,8 +174,10 @@ export function createRoutines(opts: {
     d.find((r) => r.id === ref) ?? d.find((r) => norm(r.task) === norm(ref));
 
   let running: Promise<void> | undefined;
+  let suspended = false; // the Activity panel's "stop everything": no run starts until resume()
   // Runs every routine that is due. A run missed while Kairo was closed runs once, then the next slot is set from now.
   async function tick() {
+    if (suspended) return;
     const t = now();
     for (const r of (await load()).filter((x) => !x.paused && x.nextAt <= t)) {
       if (!(await load()).some((x) => x.id === r.id)) continue; // erased earlier in this tick
@@ -231,6 +233,14 @@ export function createRoutines(opts: {
     stop() {
       clearInterval(timer);
       timer = undefined;
+    },
+    isRunning: () => timer !== undefined && !suspended,
+    suspend() {
+      suspended = true;
+      this.stop();
+    },
+    resume() {
+      suspended = false;
     },
     async list() {
       return [...(await load())].sort((a, b) => a.nextAt - b.nextAt);

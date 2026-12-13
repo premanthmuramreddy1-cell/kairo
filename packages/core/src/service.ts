@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import JSZip from 'jszip';
 import { runAgent } from './agent.js';
+import type { Activity } from './api.js';
 import type { KairoEvent, WaitKind } from './events.js';
 import { createBrowser } from './forms/browser.js';
 import { createProfileStore } from './forms/profile.js';
@@ -29,6 +30,7 @@ import { startPortal } from './forms/portal.js';
 import type { Page } from 'playwright-core';
 import { createKeystore, type Cipher } from './keystore.js';
 import { createPreviewServer } from './preview.js';
+import { killChildren, listChildren } from './sandbox.js';
 import { createRouter, type ChatMessage } from './router.js';
 import { createThreadStore, type Thread, type ThreadMessage } from './store.js';
 import { buildReport, type ReportEvent } from './feedback.js';
@@ -151,6 +153,13 @@ export function createKairo(opts: {
   });
   const listeners = new Set<(e: KairoEvent) => boolean | void>();
   const runs = new Map<string, AbortController>();
+  // A killed program leaves the list when its process has really ended, so the panel never shows a stopped one.
+  const childrenGone = async (id?: string) => {
+    for (let i = 0; i < 80 && listChildren().some((c) => !id || c.id === id); i++)
+      await new Promise((r) => setTimeout(r, 25));
+  };
+  const runStarted = new Map<string, number>(); // for the Activity list
+  const firstSeen = new Map<string, number>();
   const busy = new Map<string, AbortController>(); // threads with a run in progress, and how to stop it
   const active = new Map<string, { threadId: string; steps: KairoEvent[] }>(); // for clients that reconnect mid-run
   const outRoot = resolve(opts.outRoot);
@@ -338,10 +347,20 @@ export function createKairo(opts: {
     return received;
   };
 
-  if (opts.background !== false) {
-    radar.start(); // reminders and watchers run while Kairo is open
-    routines.start();
-  }
+  // "Stop everything" pauses reminders, watches and routines until the user resumes; the flag survives a restart.
+  const pausedFile = join(opts.dataDir, 'background-paused');
+  const startBackground = () => {
+    if (existsSync(pausedFile)) {
+      radar.suspend();
+      routines.suspend();
+    } else {
+      radar.resume();
+      routines.resume();
+      radar.start(); // reminders and watchers run while Kairo is open
+      routines.start();
+    }
+  };
+  if (opts.background !== false) startBackground();
 
   purgeTrash(); // chats deleted over 30 days ago are gone for good
   // One run per chat, and at most MAX_PARALLEL_RUNS at once. Synchronous: two quick sends cannot both pass.
@@ -352,11 +371,13 @@ export function createKairo(opts: {
     const runId = randomUUID();
     const controller = new AbortController();
     runs.set(runId, controller);
+    runStarted.set(runId, Date.now());
     busy.set(threadId, controller);
     return { runId, controller };
   };
   const unreserve = (threadId: string, runId: string) => {
     runs.delete(runId);
+    runStarted.delete(runId);
     busy.delete(threadId);
   };
   const loadChat = async (threadId: unknown): Promise<Thread> => {
@@ -912,7 +933,85 @@ export function createKairo(opts: {
     setProfile: profile.set,
     listApplications: async () => readApps().reverse(),
 
+    // Activity: everything Kairo has going in the background, each with a way to stop it.
+    async listActivity(): Promise<Activity[]> {
+      const out: Activity[] = [];
+      // Servers, the browser and schedulers have no start time of their own: count from when first seen.
+      const seen = (id: string) => firstSeen.get(id) ?? (firstSeen.set(id, Date.now()), Date.now());
+      for (const runId of runs.keys()) {
+        const tid = active.get(runId)?.threadId;
+        const title = tid ? (await threads.get(tid).catch(() => undefined))?.title : undefined;
+        out.push({
+          id: `run:${runId}`,
+          kind: 'run',
+          label: title ? `Working on "${title.slice(0, 60)}"` : 'Working on a task',
+          since: runStarted.get(runId) ?? Date.now(),
+          stoppable: true,
+        });
+      }
+      for (const c of listChildren())
+        out.push({ ...c, kind: 'process', stoppable: true });
+      if (browser.isOpen())
+        out.push({ id: 'browser', kind: 'browser', label: 'Form browser window', since: seen('browser'), stoppable: true });
+      if (preview.isRunning())
+        out.push({ id: 'preview', kind: 'preview', label: 'Live preview server', since: seen('preview'), stoppable: true });
+      if (portal)
+        out.push({ id: 'portal', kind: 'preview', label: 'Demo form portal', since: seen('portal'), stoppable: true });
+      const [rad, rou] = await Promise.all([radar.list(), routines.list()]);
+      const watching = rad.reminders.length + rad.watches.length;
+      if (radar.isRunning() && watching)
+        out.push({ id: 'radar', kind: 'radar', label: `Reminders and page watches (${watching})`, since: seen('radar'), stoppable: true });
+      const scheduled = rou.filter((r) => !r.paused).length;
+      if (routines.isRunning() && scheduled)
+        out.push({ id: 'routines', kind: 'routine', label: `Routine scheduler (${scheduled} active)`, since: seen('routines'), stoppable: true });
+      for (const k of firstSeen.keys()) if (!out.some((a) => a.id === k)) firstSeen.delete(k);
+      return out;
+    },
+    async stopActivity(id: unknown) {
+      const key = String(id);
+      if (key.startsWith('run:')) runs.get(key.slice(4))?.abort();
+      else if (key.startsWith('proc:')) (killChildren(key), await childrenGone(key));
+      else if (key === 'browser') await browser.close();
+      else if (key === 'preview') await preview.close();
+      else if (key === 'portal') {
+        const p = portal;
+        portal = undefined;
+        (await p)?.close();
+      } else if (key === 'radar') radar.suspend();
+      else if (key === 'routines') routines.suspend();
+      else throw new Error('That activity already finished.');
+    },
+    // Stops every run, program, server and the browser, and pauses reminders, watches and routines until resumeBackground().
+    async stopAll() {
+      writeFileSync(pausedFile, '');
+      radar.suspend();
+      routines.suspend();
+      for (const c of runs.values()) c.abort();
+      killChildren();
+      await Promise.all([
+        childrenGone(),
+        preview.close(),
+        browser.close(),
+        (async () => {
+          const p = portal;
+          portal = undefined;
+          (await p)?.close();
+        })(),
+      ]);
+    },
+    async resumeBackground() {
+      rmSync(pausedFile, { force: true });
+      radar.resume();
+      routines.resume();
+      if (opts.background !== false) (radar.start(), routines.start());
+    },
+    async activityPaused() {
+      return opts.background !== false && (!radar.isRunning() || !routines.isRunning());
+    },
+
     async close() {
+      for (const c of runs.values()) c.abort();
+      killChildren();
       radar.stop();
       routines.stop();
       integrations.close();

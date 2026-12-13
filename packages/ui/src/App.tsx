@@ -10,6 +10,7 @@ import type {
 } from '@kairo/core';
 import type { Shot } from './timeline';
 import { api } from './api';
+import { ActivityPanel, useActivity } from './components/ActivityPanel';
 import { AskCard } from './components/AskCard';
 import { CommandPalette, type Command } from './components/CommandPalette';
 import { Composer } from './components/Composer';
@@ -44,7 +45,8 @@ export function App() {
   const [live, setLive] = useState<Record<string, Live>>({});
   const [error, setError] = useState('');
   const [previewing, setPreviewing] = useState<File | null>(null);
-  const [overlay, setOverlay] = useState<'none' | 'palette' | 'settings'>('none');
+  const [overlay, setOverlay] = useState<'none' | 'palette' | 'settings' | 'activity'>('none');
+  const activity = useActivity();
   const [settingsFocus, setSettingsFocus] = useState<string | undefined>();
   const [theme, setTheme] = useState(() => localStorage.getItem('kairo-theme') ?? 'dark');
   const [motion, setMotion] = useState(() => localStorage.getItem('kairo-motion') !== 'off');
@@ -394,6 +396,18 @@ export function App() {
         run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
       },
       {
+        id: 'activity',
+        label: 'Show activity',
+        hint: 'background tasks',
+        run: () => setOverlay('activity'),
+      },
+      {
+        id: 'stop-all',
+        label: 'Stop all activity',
+        hint: 'runs, programs, servers',
+        run: () => void api.stopAll().then(activity.refresh, (e) => fail(e.message)),
+      },
+      {
         id: 'settings',
         label: 'Open settings',
         hint: 'API keys',
@@ -650,6 +664,14 @@ export function App() {
             {empty ? '' : (thread?.title ?? pending?.slice(0, 48))}
           </span>
           <button
+            className="ghost activity-btn"
+            onClick={() => setOverlay('activity')}
+            aria-label={`Activity, ${activity.items?.length ?? 0} running`}
+          >
+            Activity
+            {!!activity.items?.length && <span className="activity-badge">{activity.items.length}</span>}
+          </button>
+          <button
             className="ghost"
             onClick={() => setOverlay('palette')}
             aria-label="Command palette"
@@ -823,6 +845,9 @@ export function App() {
       )}
       {overlay === 'palette' && (
         <CommandPalette commands={commands} onClose={() => setOverlay('none')} />
+      )}
+      {overlay === 'activity' && (
+        <ActivityPanel state={activity} onClose={() => setOverlay('none')} />
       )}
       {overlay === 'settings' && (
         <Settings

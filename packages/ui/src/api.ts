@@ -87,6 +87,11 @@ const httpApi: KairoAPI = {
   githubConnect: (token) => call<{ login: string }>('/api/integrations/github', { token }).then((r) => r.login),
   githubDeviceStart: () => call('/api/integrations/github/device', {}),
   githubDisconnect: () => call('/api/integrations/github/disconnect', {}),
+  listActivity: () => call('/api/activity'),
+  stopActivity: (id) => call('/api/activity/stop', { id }).then(() => undefined),
+  stopAll: () => call('/api/activity/stop-all', {}).then(() => undefined),
+  resumeBackground: () => call('/api/activity/resume', {}).then(() => undefined),
+  activityPaused: () => call<{ paused: boolean }>('/api/activity/paused').then((r) => r.paused),
   async transcribe(audio, mime) {
     const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'content-type': mime, 'x-kairo-token': webToken() }, body: audio });
     const data = await res.json();

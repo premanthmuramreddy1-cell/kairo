@@ -66,6 +66,15 @@ export function createPreviewServer(root: string) {
       const path = relative(base, full).split(sep).map(encodeURIComponent).join('/');
       return `http://127.0.0.1:${port}/${token}/${path}`;
     },
-    close: () => new Promise<void>((ok) => (server ? server.close(() => ok()) : ok())),
+    isRunning: () => server !== undefined,
+    // Closes the server (and its open connections); a later urlFor starts a fresh one.
+    close: () =>
+      new Promise<void>((ok) => {
+        const s = server;
+        server = starting = undefined;
+        if (!s) return ok();
+        s.close(() => ok());
+        s.closeAllConnections();
+      }),
   };
 }

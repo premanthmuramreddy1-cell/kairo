@@ -28,6 +28,14 @@ export interface DataSummary {
   watches: number;
 }
 
+export interface Activity {
+  id: string; // pass to stopActivity
+  kind: 'run' | 'process' | 'browser' | 'preview' | 'radar' | 'routine';
+  label: string;
+  since: number; // ms
+  stoppable: boolean;
+}
+
 // The one interface the UI talks to. Electron implements it over IPC, the web shell over HTTP + SSE.
 export interface KairoAPI {
   platform: 'desktop' | 'web';
@@ -53,6 +61,11 @@ export interface KairoAPI {
   ): Promise<{ threadId: string; runId: string }>;
   addAttachment(name: string, base64: string): Promise<Attachment & { id: string }>; // held until send; ids go to send
   stop(runId: string): Promise<void>;
+  listActivity(): Promise<Activity[]>; // everything running in the background, for the Activity panel
+  stopActivity(id: string): Promise<void>;
+  stopAll(): Promise<void>; // stops all of it and pauses reminders, watches and routines until resumeBackground
+  resumeBackground(): Promise<void>;
+  activityPaused(): Promise<boolean>; // true while reminders, watches or routines are paused
   onEvent(listener: (e: KairoEvent) => void): () => void;
   openFile(path: string): Promise<void>; // web: downloads it
   showInFolder(path: string): Promise<void>; // desktop only

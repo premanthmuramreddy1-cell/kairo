@@ -43,6 +43,7 @@ export function createBrowser(opts: {
       taken.add(page);
       return page;
     },
+    isOpen: () => context !== undefined,
     async close() {
       if (context) await (await context.catch(() => undefined))?.close();
       context = undefined;
