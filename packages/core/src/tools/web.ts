@@ -218,6 +218,53 @@ const FORM_HEADERS = { ...SEARCH_HEADERS, 'content-type': 'application/x-www-for
 const sig = (ctx: ToolContext) =>
   AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...(ctx.signal ? [ctx.signal] : [])]);
 
+// Small in-memory TTL + LRU cache with in-flight sharing: identical concurrent requests run once, and
+// failures are never cached. The first caller's abort signal governs a shared request.
+const CACHE_TTL_MS = 15 * 60_000;
+const CACHE_MAX = 100;
+const cache = new Map<string, { at: number; value: unknown }>();
+const inflight = new Map<string, Promise<unknown>>();
+export const clearWebCache = () => (cache.clear(), inflight.clear(), researchCache.clear());
+// Entries belong to the fetch function that made them, so a different network layer never sees them.
+const fetchIds = new WeakMap<object, number>();
+let fetchCount = 0;
+const scope = (ctx: ToolContext, key: string) => {
+  if (!fetchIds.has(ctx.fetch)) fetchIds.set(ctx.fetch, ++fetchCount);
+  return `${fetchIds.get(ctx.fetch)}|${key}`;
+};
+async function cached<T>(
+  key: string,
+  load: () => Promise<T>,
+  keep: (v: T) => boolean = () => true,
+): Promise<T> {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
+    cache.delete(key); // re-insert: Map order is the LRU order
+    cache.set(key, hit);
+    return hit.value as T;
+  }
+  cache.delete(key);
+  const running = inflight.get(key);
+  if (running) return running as Promise<T>;
+  const p = load()
+    .then((value) => {
+      if (keep(value)) {
+        cache.set(key, { at: Date.now(), value });
+        if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
+      }
+      return value;
+    })
+    .finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+const normQuery = (q: string) => q.trim().toLowerCase().replace(/\s+/g, ' ');
+const normUrl = (u: string) => {
+  const x = new URL(u);
+  x.hash = '';
+  return x.toString();
+};
+
 type Hit = { title: string; href: string; snippet: string };
 
 // Search links are wrapped: DuckDuckGo uses uddg=<url>, Bing uses /ck/a?...&u=a1<base64url>.
@@ -303,7 +350,13 @@ const ENGINES: {
 
 // Tries each engine in turn. A 2xx page with zero parsed results counts as a failure and moves on.
 // Throws only when every engine failed outright; all-empty means "no results".
-async function webSearch(ctx: ToolContext, query: string, max = 6): Promise<Hit[]> {
+const webSearch = (ctx: ToolContext, query: string, max = 6) =>
+  cached(
+    scope(ctx, `search:${max}:${normQuery(query)}`),
+    () => searchEngines(ctx, query, max),
+    (h) => h.length > 0,
+  );
+async function searchEngines(ctx: ToolContext, query: string, max: number): Promise<Hit[]> {
   let threw = 0;
   for (const engine of ENGINES) {
     try {
@@ -375,7 +428,9 @@ const STOP = new Set([
 const CACHE_MS = 30 * 60_000;
 const researchCache = new Map<string, { at: number; content: string }>();
 
-const getJson = async (ctx: ToolContext, url: string) => {
+const getJson = (ctx: ToolContext, url: string) =>
+  cached(scope(ctx, `json:${url}`), () => fetchJson(ctx, url));
+const fetchJson = async (ctx: ToolContext, url: string) => {
   let res = await ctx.fetch(url, { headers: WIKI_UA, signal: sig(ctx) });
   if (res.status === 429) {
     await new Promise((r) => setTimeout(r, 1500)); // one polite retry after Wikimedia's rate limit
@@ -429,17 +484,18 @@ async function wikipedia(ctx: ToolContext, topic: string) {
     ...new Set([topic, ...(search.query?.search ?? []).map((s: any) => String(s.title))]),
   ].slice(0, 3);
   // Full-text extracts only allow one title per request, so each article is its own call.
-  // Sequential: Wikimedia answers parallel bursts with 429.
-  const found: any[] = [];
-  for (const t of titles) {
-    const data = await getJson(
-      ctx,
-      `${WIKI_API}?action=query&prop=extracts|pageimages|images|info&explaintext=1&redirects=1&piprop=name&imlimit=30&inprop=url&format=json&titles=${encodeURIComponent(t)}`,
-    );
-    found.push(
-      Object.values(data.query?.pages ?? {}).find((x: any) => x.extract && x.missing === undefined),
-    );
-  }
+  // At most 3 requests in parallel; a 429 gets one polite retry in getJson.
+  const found: any[] = await Promise.all(
+    titles.map(async (t) => {
+      const data = await getJson(
+        ctx,
+        `${WIKI_API}?action=query&prop=extracts|pageimages|images|info&explaintext=1&redirects=1&piprop=name&imlimit=30&inprop=url&format=json&titles=${encodeURIComponent(t)}`,
+      );
+      return Object.values(data.query?.pages ?? {}).find(
+        (x: any) => x.extract && x.missing === undefined,
+      );
+    }),
+  );
   return found
     .flatMap((p) => {
       if (!p) return [];
@@ -586,6 +642,26 @@ export const researchTool: Tool = {
       for (const e of excerpts(a.text.replace(a.lead, ''), words, 3)) addFact(e);
     }
 
+    // Images: the article lead images first, then article images; only licensed Commons files that match the topic survive.
+    const leadTitles = new Set(articles.map((a) => a.pageImage).filter(Boolean));
+    const imageTitles = [...new Set([...leadTitles, ...articles.flatMap((a) => a.images)])];
+    const topicWords = terms([topic, ...articles.map((a) => a.title)].join(' '));
+    // A multi-word topic needs two of its words (or the whole phrase) so "Rock cycle" never passes for "Water cycle".
+    const minWords = terms(topic).length >= 2 ? 2 : 1;
+    // Started now so the Commons lookup overlaps the page downloads below.
+    const imagesDone = commonsImages(
+      ctx,
+      imageTitles,
+      leadTitles,
+      topicWords,
+      [topic, ...articles.map((a) => a.title)],
+      minWords,
+      want,
+    ).catch((e: Error) => {
+      notes.push(`Images unavailable (${e.message}).`);
+      return [] as ImageRow[];
+    });
+
     // Web: top results for the topic and each question, first 3 unique pages, skipping Wikipedia when it is already used.
     const lists = webRes.map((r) => (r.status === 'fulfilled' ? r.value : []));
     if (webRes.some((r) => r.status === 'rejected')) notes.push('Some web searches failed.');
@@ -608,13 +684,7 @@ export const researchTool: Tool = {
     const pages = await Promise.all(
       picks.map(async (p) => {
         try {
-          const res = await fetchPublic(ctx, p.href, UA);
-          if (!res.ok) return '';
-          const doc = await readLinkedFile(res, p.href).catch(() => null); // a result that is a PDF
-          if (doc) return doc.slice(0, PAGE_CHARS);
-          if (!/text|html/.test(res.headers.get('content-type') ?? '')) return '';
-          const { text, truncated } = await readBodyCapped(res);
-          return htmlToText(text).slice(0, PAGE_CHARS) + (truncated ? '\n[page cut at 2 MB]' : '');
+          return (await readPage(ctx, p.href)).slice(0, PAGE_CHARS);
         } catch {
           return '';
         }
@@ -635,26 +705,7 @@ export const researchTool: Tool = {
     // A degraded result is not cached (see the cache check below), so the next ask retries the pages.
     if (snippetUsed) notes.push('Some pages could not be read, so their search summary was used.');
 
-    // Images: the article lead images first, then article images; only licensed Commons files that match the topic survive.
-    const leadTitles = new Set(articles.map((a) => a.pageImage).filter(Boolean));
-    const imageTitles = [...new Set([...leadTitles, ...articles.flatMap((a) => a.images)])];
-    const topicWords = terms([topic, ...articles.map((a) => a.title)].join(' '));
-    // A multi-word topic needs two of its words (or the whole phrase) so "Rock cycle" never passes for "Water cycle".
-    const minWords = terms(topic).length >= 2 ? 2 : 1;
-    let images: ImageRow[] = [];
-    try {
-      images = await commonsImages(
-        ctx,
-        imageTitles,
-        leadTitles,
-        topicWords,
-        [topic, ...articles.map((a) => a.title)],
-        minWords,
-        want,
-      );
-    } catch (e: any) {
-      notes.push(`Images unavailable (${e.message}).`);
-    }
+    const images = await imagesDone;
 
     if (!facts.length && !images.length) {
       throw new Error(
@@ -678,6 +729,19 @@ export const researchTool: Tool = {
   },
 };
 
+// Readable text of a public page, shared through the cache; throws a message the model can act on.
+const readPage = (ctx: ToolContext, url: string) =>
+  cached(scope(ctx, `page:${normUrl(url)}`), async () => {
+    const res = await fetchPublic(ctx, url, UA);
+    need(res.ok, `page answered ${res.status}`);
+    const doc = await readLinkedFile(res, url); // a linked PDF, Word, Excel, PowerPoint or image file
+    if (doc !== null) return doc;
+    const type = res.headers.get('content-type') ?? '';
+    need(/text|html|json|xml/.test(type), `cannot read ${type || 'this file type'} yet`);
+    const { text, truncated } = await readBodyCapped(res);
+    return htmlToText(text).slice(0, PAGE_CHARS) + (truncated ? '\n[page cut at 2 MB]' : '');
+  });
+
 export const fetchPageTool: Tool = {
   name: 'fetch_page',
   description:
@@ -689,15 +753,7 @@ export const fetchPageTool: Tool = {
       .slice(0, 60)}`,
   async run(args, ctx) {
     need(isText(args.url) && isPublicHttpUrl(args.url), 'url must be a public http(s) address');
-    const res = await fetchPublic(ctx, args.url, UA);
-    need(res.ok, `page answered ${res.status}`);
-    const doc = await readLinkedFile(res, args.url);
-    if (doc !== null) return { content: untrusted(args.url, doc) };
-    const type = res.headers.get('content-type') ?? '';
-    need(/text|html|json|xml/.test(type), `cannot read ${type || 'this file type'} yet`);
-    const { text: raw, truncated } = await readBodyCapped(res);
-    const text = htmlToText(raw).slice(0, PAGE_CHARS);
-    const note = truncated ? '\n[page cut at 2 MB]' : '';
-    return { content: untrusted(args.url, (text || '(page had no readable text)') + note) };
+    const text = await readPage(ctx, args.url);
+    return { content: untrusted(args.url, text || '(page had no readable text)') };
   },
 };

@@ -414,19 +414,21 @@ describe('research relevance, encoding and page fallbacks', () => {
   });
 
   it('says so when a page failed and its search summary stands in, and does not cache that result', async () => {
-    let webHits = 0;
+    let pageHits = 0;
     const fetch = router((url) => {
       if (url.includes('duckduckgo')) {
-        webHits++;
         return ddgResults([['https://example.org/down', 'Photosynthesis turns light into sugar.']]);
       }
-      if (url.includes('example.org/down')) return new Response('nope', { status: 500 });
+      if (url.includes('example.org/down')) {
+        pageHits++; // the web search itself is cached now, so the failed page is what proves nothing was cached
+        return new Response('nope', { status: 500 });
+      }
       return emptyWiki(url);
     });
     const { ctx } = toolCtx({ fetch });
     const first = (await researchTool.run({ topic: 'Photosynthesis' }, ctx)).content;
     expect(first).toContain('Some pages could not be read, so their search summary was used.');
     await researchTool.run({ topic: 'Photosynthesis' }, ctx);
-    expect(webHits).toBe(2);
+    expect(pageHits).toBe(2);
   });
 });

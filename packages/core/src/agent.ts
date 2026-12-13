@@ -63,6 +63,9 @@ const READ_ONLY = new Set([
   'read_code',
   'whatsapp_inbox',
   'routine_list',
+  'analyze_data',
+  'list_files',
+  'search_code',
 ]);
 
 // Second Opinion runs only for maths answers, form answers, or when the user asks for a double check.
@@ -142,8 +145,9 @@ const CORE = new Set([
   'routine_pause',
   'export_file',
   'calculate',
+  'analyze_data',
 ]);
-const CODE = new Set(['write_project', 'run_code', 'read_code', 'edit_code']);
+const CODE = new Set(['write_project', 'run_code', 'read_code', 'edit_code', 'list_files', 'search_code']);
 const GOOGLE = new Set(['email_draft', 'calendar_add', 'drive_upload']);
 const GITHUB = new Set(['github_push']);
 const CHART = new Set(['make_chart']);
@@ -266,6 +270,7 @@ Research:
 Tools:
 - Maths: solve step by step. Use the calculate tool for every arithmetic step (one call with expressions[]), never mental arithmetic on big numbers. Show the working as short numbered steps. Write every fraction, power, root, percent and equation in TeX so it renders as real notation, e.g. $\\frac{3}{8} + \\frac{5}{12} = \\frac{19}{24}$, $36 \\times 45 = 1,620$, $x^2$, $\\sqrt{2} \\approx 1.414$; $$...$$ for a displayed equation. Never plain 3/8, x^2 or *. Use thousands separators (10,000) and units (₹, cm, kg). Put the final answer in bold.
 - Batch: in your first reply, call plan (for 3+ steps) together with every tool call that does not need another result. Never one tool per reply when they could go together. Then plan_update as you go.
+- The user's data and code: analyze_data for any CSV, Excel or PowerPoint numbers (never estimate them yourself); list_files and search_code to find your way around their folders before reading or editing.
 - Round trips: a deck or document = research, then make_presentation or make_document (2-3 requests). Code = write_project, then run_code lint and test (and browser), then fix.
 - If information is missing, ask for ALL of it at once with ask_user. For documents and decks, do not ask what to include: choose a clear structure, make it, then offer changes. If they say "my notes" but none are in this chat, write solid notes yourself and say so in one line.
 Files (decks, documents, PDFs, spreadsheets):

@@ -8,6 +8,8 @@ import {
   writeProjectTool,
 } from './code.js';
 import { calculateTool } from './calc.js';
+import { listFilesTool, searchCodeTool } from './codebase.js';
+import { analyzeDataTool } from './data.js';
 import { chartTool } from './chart.js';
 import { imageTool } from './image.js';
 import { documentTool } from './document.js';
@@ -47,6 +49,9 @@ export const TOOLS: Tool[] = [
   writeProjectTool,
   runCodeTool,
   readCodeTool,
+  listFilesTool,
+  searchCodeTool,
+  analyzeDataTool,
   editCodeTool,
   exportFileTool,
   ...FORM_TOOLS,
