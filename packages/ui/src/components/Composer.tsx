@@ -224,7 +224,7 @@ export function Composer({
       />
       <div className="ghost-wrap">
       {ghost && (
-        <div className="ghost" aria-hidden>
+        <div className="ghost-text" aria-hidden>
           <span className="ghost-typed">{text}</span>
           <span className="ghost-hint">{ghost}</span>
         </div>
