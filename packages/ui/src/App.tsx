@@ -49,6 +49,7 @@ interface Live {
   steps: KairoEvent[];
   startedAt: number;
   draft?: string; // the answer as it streams in
+  thought?: string; // the model's reasoning, shown until the answer starts
 }
 
 export function App() {
@@ -295,6 +296,11 @@ export function App() {
         } else {
           // export_file asked for a save dialog (desktop) or download (web); the dialog is the approval.
           // The answer shows the moment it streams in (draft) or lands whole (final); drafts are never kept as steps.
+          if (e.type === 'thought') {
+            const thought = e.text;
+            setLive((l) => (l[e.runId] ? { ...l, [e.runId]: { ...l[e.runId], thought } } : l));
+            return;
+          }
           if (e.type === 'draft' || e.type === 'final') {
             const text = e.text;
             setLive((l) => (l[e.runId] ? { ...l, [e.runId]: { ...l[e.runId], draft: text } } : l));
@@ -926,6 +932,11 @@ export function App() {
                   startedAt={activeLive.startedAt}
                   shots={shots.current.get(activeLive.runId)}
                 />
+                {activeLive.thought && !activeLive.draft && (
+                  <p className="live-thought">
+                    <span>Thinking</span> {activeLive.thought}
+                  </p>
+                )}
                 {activeLive.draft && (
                   <div className="streaming" aria-live="polite" aria-busy="true">
                     <Markdown text={activeLive.draft} />

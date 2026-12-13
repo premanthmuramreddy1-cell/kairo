@@ -524,6 +524,35 @@ async function wikipedia(ctx: ToolContext, topic: string) {
 }
 
 type ImageRow = { url: string; caption: string; credit: string; page: string };
+// One licensed photo of a subject, from Commons' own search, so a file gets pictures without a research
+// round. Undefined when nothing suitable turns up quickly: the file is made without it.
+export async function findImage(
+  ctx: Pick<ToolContext, 'fetch' | 'signal'>,
+  query: string,
+): Promise<{ url: string; credit: string } | undefined> {
+  try {
+    const signal = AbortSignal.any([AbortSignal.timeout(4_000), ...(ctx.signal ? [ctx.signal] : [])]);
+    const res = await ctx.fetch(
+      `${COMMONS_API}?action=query&generator=search&gsrnamespace=6&gsrlimit=8&gsrsearch=${encodeURIComponent(`${query} filetype:bitmap`)}&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=1280&format=json`,
+      { headers: WIKI_UA, signal },
+    );
+    if (!res.ok) return undefined;
+    const data = (await res.json()) as any;
+    const pages: any[] = Object.values(data.query?.pages ?? {});
+    for (const page of pages.sort((a, b) => a.index - b.index)) {
+      const info = page.imageinfo?.[0];
+      const url: string = info?.thumburl ?? '';
+      const license = plain(info?.extmetadata?.LicenseShortName?.value);
+      if (!/\.(jpe?g|png)$/i.test(url.split('?')[0]) || !license || BAD_IMAGE.test(page.title)) continue;
+      const artist = plain(info.extmetadata.Artist?.value).slice(0, 60) || 'unknown author';
+      return { url, credit: `${artist}, ${license}` };
+    }
+  } catch {
+    // a picture is never worth failing the file for
+  }
+  return undefined;
+}
+
 // Only Commons files with a license survive. The article's lead image always stays; any other file must contain
 // a topic phrase (e.g. "water cycle"), or `need` topic words, and must not be a portrait.
 async function commonsImages(

@@ -79,15 +79,17 @@ describe('local model choice', () => {
 });
 
 describe('limits meter', () => {
-  it('counts requests and tokens per provider and parses the rate-limit headers', async () => {
+  it('spreads requests over the free providers, counting each and parsing its rate-limit headers', async () => {
     const fetch = vi.fn(async () =>
       ok('x', { 'x-ratelimit-remaining-requests': '42', 'x-ratelimit-limit-requests': '60' }, { total_tokens: 120 }),
     );
     const router = createRouter({ getKey: allKeys, fetch });
     await router.chat({ messages: msgs, tier: 'fast' });
     await router.chat({ messages: msgs, tier: 'fast' });
+    const row = { requests: 1, tokens: 120, remaining: 42, limit: 60 };
     expect(router.getUsage()).toEqual([
-      expect.objectContaining({ provider: 'groq', requests: 2, tokens: 240, remaining: 42, limit: 60 }),
+      expect.objectContaining({ provider: 'gemini', ...row }),
+      expect.objectContaining({ provider: 'groq', ...row }),
     ]);
   });
 

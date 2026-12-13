@@ -53,6 +53,7 @@ export interface ToolContext {
   emit: Emit;
   fetch: typeof fetch;
   signal?: AbortSignal;
+  hurry?: boolean; // the task is against the clock: repair small mistakes rather than asking the model again
   plan: PlanStep[]; // live checklist shared by plan / plan_update
   // Holds a change to one of the user's own files until they approve it; returns its id.
   proposeEdit?(edit: { path: string; before: string; after: string }): string;

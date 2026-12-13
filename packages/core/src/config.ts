@@ -66,9 +66,15 @@ export const FALLBACK_TIERS: Record<Tier, Tier[]> = {
   smart: ['deep', 'fast'],
   deep: ['smart', 'fast'],
 };
+// Free providers quick and strong enough to share new requests between.
+export const SPREAD: string[] = ['groq', 'gemini'];
+// Groq's free plan allows 8,000 tokens a minute, reply allowance included, until its headers say more.
+export const GROQ_FREE_TPM = 8_000;
+// A request leaving less room than this for the reply goes to another provider instead.
+export const GROQ_MIN_REPLY = 2_500;
 // A streamed answer that has not started after this long also asks another provider; the first to
 // start wins. The one that lost that race is moved to the back of the line for SLOW_MS.
-export const HEDGE_MS: Record<Tier, number> = { fast: 1_500, smart: 4_000, deep: 10_000 };
+export const HEDGE_MS: Record<Tier, number> = { fast: 1_200, smart: 2_500, deep: 4_000 };
 export const SLOW_MS = 5 * 60_000;
 
 // historyMessages matches HISTORY_LIMITS.maxMessages: below that, nothing is summarized, so nothing may be dropped.
@@ -79,9 +85,12 @@ export const MAX_TOKENS: Record<Tier, number> = { fast: 4_096, smart: 8_192, dee
 export const CLAUDE_MAX_TOKENS: Record<Tier, number> = { fast: 8_192, smart: 32_000, deep: 32_000 };
 export const COOLDOWN_MS = 60_000;
 // A model that takes longer than this counts as failed; hard tasks write whole files, so they get longer.
-export const REQUEST_TIMEOUT_MS: Record<Tier, number> = { fast: 20_000, smart: 60_000, deep: 90_000 };
+export const REQUEST_TIMEOUT_MS: Record<Tier, number> = { fast: 8_000, smart: 20_000, deep: 25_000 };
 export const HANG_COOLDOWN_MS = 300_000; // a hung provider tends to hang again, so bench it longer
-export const MAX_BUSY_WAIT_MS = 90_000; // all models rate-limited: wait up to this long instead of failing the task
+export const MAX_BUSY_WAIT_MS = 10_000; // all models rate-limited: wait up to this long instead of failing the task
+// A whole task is over by budget. From wrapUp on, nothing more is looked up or tested: the result is delivered.
+// Time spent waiting for the user's approval does not count.
+export const TASK_TIME = { budgetMs: 30_000, wrapUpMs: 15_000 };
 // Older tool results and file contents are trimmed before each request: heavy tasks otherwise resend
 // every file they wrote on every step and hit the free tiers' token-per-minute limits.
 export const CONTEXT_LIMITS = { keepRecent: 6, trimTo: 600 };

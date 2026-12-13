@@ -250,7 +250,10 @@ describe('router: thinking and answer length', () => {
     await router.chat({ messages: msgs, tier: 'smart' });
     const [fast, smart] = bodies(fetch).filter((b) => b.url.includes('groq'));
     expect(fast).toMatchObject({ model: 'openai/gpt-oss-20b', reasoning_effort: 'low', max_tokens: 4096 });
-    expect(smart).toMatchObject({ model: 'openai/gpt-oss-120b', reasoning_effort: 'medium', max_tokens: 8192 });
+    expect(smart).toMatchObject({ model: 'openai/gpt-oss-120b', reasoning_effort: 'medium' });
+    // Groq's free plan counts the reply allowance against 8,000 tokens a minute, so the cap stays inside it.
+    expect(smart.max_tokens).toBeGreaterThan(7_000);
+    expect(smart.max_tokens).toBeLessThan(8_000);
   });
 
   it('sends no reasoning field to providers that do not document one', async () => {

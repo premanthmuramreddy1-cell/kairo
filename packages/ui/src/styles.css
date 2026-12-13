@@ -492,6 +492,21 @@ a {
 }
 
 /* Thought Stream */
+.live-thought {
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  margin: 4px 0 8px;
+  max-height: 4.5em;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end; /* the newest lines stay in view */
+  overflow-wrap: anywhere;
+}
+.live-thought span {
+  font-weight: 600;
+}
 .thought {
   border: 1px solid var(--border);
   border-radius: var(--r-card);

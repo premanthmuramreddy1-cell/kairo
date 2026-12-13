@@ -14,7 +14,7 @@ export { calculateTool } from './tools/calc.js';
 export type { Tool, ToolContext, ToolResult } from './tools/index.js';
 export { checkedLookup, isPublicHttpUrl, htmlToText, publicDispatcher, researchTool } from './tools/web.js';
 export { fetchImage, type FetchedImage } from './tools/media.js';
-export { checkSlides } from './tools/presentation.js';
+export { checkSlides, repairSlide } from './tools/presentation.js';
 export { lineDiff } from './diff.js';
 export { createPreviewServer } from './preview.js';
 export type { FormsHost } from './tools/index.js';

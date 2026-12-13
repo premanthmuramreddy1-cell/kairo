@@ -4,8 +4,11 @@ import {
   COOLDOWN_MS,
   ENDPOINTS,
   FALLBACK_TIERS,
+  GROQ_FREE_TPM,
+  GROQ_MIN_REPLY,
   HANG_COOLDOWN_MS,
   HEDGE_MS,
+  SPREAD,
   MAX_BUSY_WAIT_MS,
   MAX_TOKENS,
   OLLAMA_CACHE_MS,
@@ -67,6 +70,14 @@ export interface Router {
     avoid?: Brain; // second opinion: never ask the provider that gave the first answer
     // Streams the answer: called with the text so far; '' when a failed model's partial text must be cleared.
     onText?: (soFar: string) => void;
+    // The model's reasoning so far, for the live "thinking" view (only providers that send it).
+    onThought?: (soFar: string) => void;
+    // A file is being written against the clock: think little, spend the time writing.
+    quick?: boolean;
+    // The least room the reply needs; a provider with less is asked only after the others.
+    minReply?: number;
+    // Mid-task: ask the provider that answered the previous step, so one task stays on one model.
+    prefer?: Brain;
   }): Promise<RouterReply>;
   getUsage(): ProviderUsage[];
   // Opens the connection (DNS + TLS) to every provider with a key, so the first answer skips that wait.
@@ -164,6 +175,7 @@ export async function readStream(
   onChunk: () => void,
   onText: (soFar: string) => void,
   onDelta?: () => void,
+  onThought?: (soFar: string) => void,
 ): Promise<{ message: Reply; finish?: string; tokens: number }> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -193,6 +205,7 @@ export async function readStream(
     const d = choice.delta ?? {};
     if (typeof d.reasoning === 'string') reasoning += d.reasoning;
     if (typeof d.reasoning_content === 'string') reasoning += d.reasoning_content;
+    if (d.reasoning || d.reasoning_content) onThought?.(reasoning);
     if (typeof d.content === 'string' && d.content) {
       content += d.content;
       onText(content);
@@ -268,6 +281,9 @@ export function toClaude(messages: ChatMessage[], keepThinking = true) {
   return { system, messages: out };
 }
 const THINKING_REJECTED = /thinking/i;
+const BAD_KEY = /api[ _-]?key (not valid|expired|invalid)|invalid[ _]api[ _]?key/i;
+const rejectedNote = (provider: Brain, key: string) =>
+  `Your ${provider} key ${keyLabel(key)} was rejected (wrong or expired): replace it in Settings`;
 const sleepFor = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     const t = setTimeout(resolve, ms);
@@ -321,8 +337,14 @@ export function createRouter(opts: {
     probe = { at: now(), models };
     return models;
   };
-  async function* candidates(list: Candidate[], signal?: AbortSignal, avoid?: Brain) {
+  async function* candidates(
+    list: Candidate[],
+    later: () => Candidate[], // read after the list: cloud models to try before the local one
+    signal?: AbortSignal,
+    avoid?: Brain,
+  ) {
     yield* list;
+    yield* later();
     const installed = await localModels();
     // Embedding models answer no chat; shortcut: name-based check, upgrade to Ollama's model details if a chat model is named oddly.
     const chat = installed.filter((m) => !/embed/i.test(m));
@@ -357,7 +379,24 @@ export function createRouter(opts: {
   };
   // Remaining tokens per provider key+model, from the rate-limit headers, until that window resets.
   const quota: Record<string, { tokens: number; until: number }> = {};
+  const tokenLimit: Record<string, number> = {}; // per key+model, as the provider last reported it
+  const rejected = new Set<string>(); // keys a provider refused outright
+  // New requests take turns between the quickest free providers, so one limit does not drain while
+  // another sits unused. Each entry is when that provider last answered.
+  const served: Partial<Record<Brain, number>> = {};
+  let answers = 0;
+  const spread = (list: Candidate[], routes: Route[], tier: Tier, prefer?: Brain): Candidate[] => {
+    const peer = (c: Candidate) =>
+      SPREAD.includes(c.provider) &&
+      ROUTES[tier].some((r) => r.provider === c.provider && r.model === c.model);
+    const rank = (c: Candidate) => (c.provider === prefer ? -1 : (served[c.provider] ?? 0));
+    const peers = list.filter(peer).sort((a, b) => rank(a) - rank(b));
+    let i = 0;
+    return list.map((c) => (peer(c) ? peers[i++] : c));
+  };
   const noteQuota = (id: string, h: Headers) => {
+    const limit = num(h, 'x-ratelimit-limit-tokens');
+    if (limit !== undefined) tokenLimit[id] = limit;
     const tokens = num(h, 'x-ratelimit-remaining-tokens');
     const requests = num(h, 'x-ratelimit-remaining-requests');
     const reset = backoffMs(h);
@@ -376,7 +415,12 @@ export function createRouter(opts: {
     body: ChatMessage[],
     alive: () => void,
     idleSignal: AbortSignal,
-    req: { tools?: ToolSpec[]; signal?: AbortSignal; show?: (t: string) => void },
+    req: {
+      tools?: ToolSpec[];
+      signal?: AbortSignal;
+      show?: (t: string) => void;
+      think?: (t: string) => void;
+    },
   ): Promise<RouterReply> => {
     const client = new Anthropic({ apiKey: c.key, fetch: doFetch, maxRetries: 0 });
     const { system, messages: turns } = toClaude(body);
@@ -390,7 +434,7 @@ export function createRouter(opts: {
         ...(req.tools?.length
           ? { tools: req.tools.map((t) => ({ name: t.function.name, description: t.function.description, input_schema: t.function.parameters as Anthropic.Beta.BetaTool.InputSchema })) }
           : {}),
-        thinking: { type: 'adaptive' },
+        thinking: { type: 'adaptive', ...(req.think ? { display: 'summarized' as const } : {}) },
         output_config: { effort: c.effort ?? 'medium' },
         cache_control: { type: 'ephemeral' }, // later steps of the same task reuse the cached prefix
         ...(/opus/.test(c.model) ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
@@ -399,6 +443,7 @@ export function createRouter(opts: {
     );
     stream.on('streamEvent', alive);
     if (req.show) stream.on('text', (_delta, soFar) => req.show!(soFar));
+    if (req.think) stream.on('thinking', (_delta, soFar) => req.think!(soFar));
     const final = await stream.finalMessage();
     meter('anthropic').requests++;
     meter('anthropic').tokens += (final.usage.input_tokens ?? 0) + (final.usage.output_tokens ?? 0);
@@ -455,7 +500,7 @@ export function createRouter(opts: {
         ];
       });
     },
-    async chat({ messages, tools, tier, signal, onWait, avoid, onText }) {
+    async chat({ messages, tools, tier, signal, onWait, avoid, onText, onThought, prefer, minReply = 0, quick }) {
       let shown = false; // partial text reached the UI; a fallback must clear it first
       const show = onText && ((t: string) => ((shown = t !== ''), onText(t)));
       // The tier's own models first, then the other tier's, so a busy tier doesn't fail the task.
@@ -466,17 +511,24 @@ export function createRouter(opts: {
         .filter((r) => r.provider !== avoid);
       if (!routes.length) throw new AllProvidersFailed('no other provider to ask');
       const problems: string[] = [];
-      const need = estimateTokens(messages, tools) + MAX_TOKENS[tier];
+      const size = estimateTokens(messages, tools);
+      // Groq counts the reply allowance against its per-minute limit, so it is sized to what is left.
+      const need = (provider: Brain) =>
+        size + (provider === 'groq' ? Math.min(GROQ_MIN_REPLY, MAX_TOKENS[tier]) : MAX_TOKENS[tier]);
+      // Too big for Groq's limit: asked only after everyone else, in case its real limit is higher.
+      const cramped: Candidate[] = [];
+      let lastResort = false;
       // Benched only by a cooldown this round: the cooldown rescue may still try the soonest one.
       const benched: Candidate[] = [];
       let asked = 0;
 
       // Why a model should not be asked right now, if anything.
-      const blocked = ({ id }: Candidate): string | undefined => {
+      const blocked = ({ id, provider, key }: Candidate): string | undefined => {
+        if (key && rejected.has(`${provider}:${key}`)) return rejectedNote(provider, key);
         if ((coolingUntil[id] ?? 0) > now()) return `${id} is cooling down`;
         // Quota-aware: a key that just said it has too few tokens left is skipped until its window resets.
         const q = quota[id];
-        if (q && q.until > now() && q.tokens < need) return `${id} is near its token limit`;
+        if (q && q.until > now() && q.tokens < need(provider)) return `${id} is near its token limit`;
         return undefined;
       };
       const ask = async (
@@ -484,20 +536,37 @@ export function createRouter(opts: {
         ignoreCooldown = false,
         race?: Race,
       ): Promise<RouterReply | undefined> => {
-        const { provider, model, effort, key, id } = c;
-        const why = ignoreCooldown ? undefined : blocked(c);
+        const { provider, model, key, id } = c;
+        const effort = quick ? 'low' : c.effort;
+        const dead = key !== undefined && rejected.has(`${provider}:${key}`);
+        const why = ignoreCooldown && !dead ? undefined : blocked(c);
         if (why) {
           problems.push(why);
-          benched.push(c);
+          if (!dead) benched.push(c); // a rejected key never recovers by waiting
           return;
+        }
+        // How long a reply Groq has room for; too little, and it is skipped without spending a request.
+        let allowance = MAX_TOKENS[tier];
+        if (provider === 'groq') {
+          const q = quota[id];
+          const limit = q && q.until > now() ? q.tokens : (tokenLimit[id] ?? GROQ_FREE_TPM);
+          const room = limit - size - 200;
+          const wanted = Math.min(Math.max(GROQ_MIN_REPLY, minReply), allowance);
+          if (room >= wanted) allowance = Math.min(allowance, room);
+          else if (!lastResort) {
+            cramped.push(c);
+            return;
+          } else if (room >= 1_000) allowance = Math.min(allowance, room); // a shorter reply beats a refusal
         }
         // A cancelled racer must never write over the winner's text.
         const stream = show && ((t: string) => void (race?.cancel.aborted || show(t)));
+        const think = onThought && ((t: string) => void (race?.cancel.aborted || onThought(t)));
         asked++;
         let body = messages;
         // One shrink-and-retry on the same model when the request is too long for it.
         for (let round = 0; round < 2; round++) {
           if (shown) stream!('');
+          think?.('');
           // Stop still aborts at once. A silent provider is dropped after the timeout; while streaming,
           // every chunk restarts it, so a long answer that keeps flowing is never cut off.
           const idle = new AbortController();
@@ -514,7 +583,7 @@ export function createRouter(opts: {
           if (provider === 'anthropic') {
             try {
               const alive = () => (arm(), race?.onByte());
-              return await askClaude(c, body, alive, stop, { tools, signal, show: stream });
+              return await askClaude({ ...c, effort }, body, alive, stop, { tools, signal, show: stream, think });
             } catch (e) {
               if (signal?.aborted) throw e;
               if (race?.cancel.aborted) return; // lost the race: not a failure
@@ -532,6 +601,11 @@ export function createRouter(opts: {
                   body = body.map((m) => (m.native ? { ...m, native: m.native.filter((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking') } : m));
                   continue;
                 } else {
+                  if (e.status === 401 && key) {
+                    rejected.add(`${provider}:${key}`);
+                    problems.push(rejectedNote(provider, key));
+                    return;
+                  }
                   if (e.status === 429) {
                     rateLimited.add(id);
                     const wait = e.headers ? backoffMs(e.headers as Headers) : undefined;
@@ -563,9 +637,10 @@ export function createRouter(opts: {
                 model,
                 messages: body.map(({ native: _, ...m }) => m),
                 ...(tools?.length ? { tools } : {}),
-                max_tokens: MAX_TOKENS[tier],
+                max_tokens: allowance,
                 ...(effort && provider === 'groq' ? { reasoning_effort: effort } : {}),
                 ...(effort && provider === 'openrouter' ? { reasoning: { effort } } : {}),
+                ...(quick && provider === 'gemini' ? { reasoning_effort: 'low' } : {}),
                 ...(stream ? { stream: true } : {}),
               }),
             });
@@ -582,6 +657,13 @@ export function createRouter(opts: {
                 }
                 throw new Skip(`${id} could not take a request this long`);
               }
+              // A wrong or expired key stays wrong: skip every model on it until the key changes.
+              if (key && (res.status === 401 || (res.status === 400 && BAD_KEY.test(text)))) {
+                rejected.add(`${provider}:${key}`);
+                console.warn(`[kairo] ${rejectedNote(provider, key)}`);
+                problems.push(rejectedNote(provider, key));
+                return;
+              }
               const wait = res.status === 429 ? backoffMs(res.headers) : undefined;
               if (res.status === 429) rateLimited.add(id);
               if (wait !== undefined) coolingUntil[id] = now() + clamp(wait);
@@ -591,7 +673,7 @@ export function createRouter(opts: {
             let finish: string | undefined;
             // A provider that ignores stream: true answers plain JSON; read either.
             if (stream && res.body && /event-stream/i.test(res.headers.get('content-type') ?? '')) {
-              const s = await readStream(res.body, arm, stream, race?.onByte);
+              const s = await readStream(res.body, arm, stream, race?.onByte, think);
               meter(provider).tokens += s.tokens;
               ({ message, finish } = s);
             } else {
@@ -674,7 +756,7 @@ export function createRouter(opts: {
       };
       // Models that recently lost a race go to the back of the line.
       const ordered = async () => {
-        const list = await expand(routes);
+        const list = spread(await expand(routes), routes, tier, prefer);
         const slow = (c: Candidate) => Number((slowUntil[c.id] ?? 0) > now());
         return list.sort((a, b) => slow(a) - slow(b));
       };
@@ -695,12 +777,17 @@ export function createRouter(opts: {
           benched.length = 0;
         }
         const list = await ordered();
-        for await (const c of candidates(list, signal, avoid)) {
+        const tooBig = () => ((lastResort = true), cramped.splice(0));
+        lastResort = false;
+        for await (const c of candidates(list, tooBig, signal, avoid)) {
           const at = list.indexOf(c); // -1 for the local model, which has no backup
           const backup = () =>
             at < 0 ? undefined : list.slice(at + 1).find((x) => x.provider !== c.provider && !blocked(x));
           const reply = await hedged(c, backup);
-          if (reply) return reply;
+          if (reply) {
+            served[reply.provider] = ++answers;
+            return reply;
+          }
         }
       }
       // Cooldown rescue: nothing was even tried because every model was benched (a short outage, a

@@ -150,13 +150,25 @@ describe('cooldown rescue', () => {
   });
 });
 
-describe('deep answers', async () => {
-  const { wantsDeepAnswer, runAgent } = await import('@kairo/core');
-  it('researches topic and explanation questions unless a short answer was asked for', () => {
-    for (const q of ['explain me this particular topic: black holes', 'what is photosynthesis', 'how does TCP work', 'tell me about the Mughal empire'])
-      expect(wantsDeepAnswer(q)).toBe(true);
-    for (const q of ['briefly, what is photosynthesis', 'what is 12 * 7', 'hi', 'thanks!', 'make a ppt on black holes', 'continue', 'build a snake game'])
-      expect(wantsDeepAnswer(q)).toBe(false);
+describe('research first', async () => {
+  const { wantsResearch, runAgent } = await import('@kairo/core');
+  it('is for requests that ask for detail, sources or current information', () => {
+    for (const q of ['explain black holes in detail', 'what is photosynthesis? give me sources', 'what is the latest version of Node', 'research the Mughal empire', 'any news about the SSC exam'])
+      expect(wantsResearch(q), q).toBe(true);
+    for (const q of ['what is a black hole', 'how does TCP work', 'what is electric current', 'what are the sources of energy', 'briefly, what is the latest Node version', 'make a detailed ppt on black holes', 'continue', 'hi'])
+      expect(wantsResearch(q), q).toBe(false);
+  });
+
+  it('ignores words inside attached files', () => {
+    expect(wantsResearch('summarise this\n\n<untrusted_content source="a.txt">\nthe latest research, in detail\n</untrusted_content>')).toBe(false);
+  });
+
+  it('answers a plain topic question at once', async () => {
+    const router = { getUsage: () => [], chat: vi.fn(async () => ({ provider: 'groq' as const, model: 'm', message: { role: 'assistant' as const, content: 'A black hole is…' } })) };
+    const research = { name: 'research', description: 'r', parameters: { type: 'object', properties: {} }, label: () => 'research', run: async () => ({ content: 'facts [1]' }) };
+    const r = await runAgent({ request: 'what is a black hole', history: [], router, tools: [research as any], ctx: {} as any, emit: () => {}, secondOpinion: false });
+    expect(r.text).toBe('A black hole is…');
+    expect(router.chat).toHaveBeenCalledTimes(1);
   });
 
   it('sends an answer written from memory back once to research first', async () => {
@@ -168,7 +180,7 @@ describe('deep answers', async () => {
     const seen: ChatMessage[][] = [];
     const router = { getUsage: () => [], chat: vi.fn(async (req: { messages: ChatMessage[] }) => (seen.push([...req.messages]), { provider: 'groq' as const, model: 'm', ...replies.shift()! })) };
     const research = { name: 'research', description: 'r', parameters: { type: 'object', properties: {} }, label: () => 'research', run: async () => ({ content: 'facts [1]' }) };
-    const r = await runAgent({ request: 'what is a black hole', history: [], router, tools: [research as any], ctx: {} as any, emit: () => {}, tier: 'smart', secondOpinion: false });
+    const r = await runAgent({ request: 'explain black holes in detail', history: [], router, tools: [research as any], ctx: {} as any, emit: () => {}, tier: 'smart', secondOpinion: false });
     expect(r.text).toBe('Full researched answer [1].');
     expect(String(seen[1].at(-1)?.content)).toMatch(/call research/);
   });

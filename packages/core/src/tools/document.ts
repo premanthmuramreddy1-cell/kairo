@@ -1,3 +1,4 @@
+import { findImage } from './web.js';
 import {
   AlignmentType,
   BorderStyle,
@@ -27,7 +28,7 @@ export interface SectionIn {
   heading?: string;
   subheading?: string;
   callout?: string;
-  image?: { url: string; caption?: string; credit?: string };
+  image?: { url: string; query?: string; caption?: string; credit?: string };
   paragraphs?: string[];
   bullets?: string[];
   table?: string[][]; // first row = header
@@ -46,13 +47,13 @@ export const sectionSchema = {
       image: {
         type: 'object',
         description:
-          'A public image URL (Wikimedia Commons works best). Skipped with a note if it cannot be loaded.',
+          'A picture: give query (what to show) and one is found for you, or a public image url. Skipped if it cannot be loaded.',
         properties: {
+          query: { type: 'string' },
           url: { type: 'string' },
           caption: { type: 'string' },
           credit: { type: 'string' },
         },
-        required: ['url'],
       },
       paragraphs: { type: 'array', items: { type: 'string' } },
       bullets: { type: 'array', items: { type: 'string' } },
@@ -170,7 +171,7 @@ export function checkSections(raw: unknown): SectionIn[] {
 }
 
 // Image download limits shared by every file tool: a slow picture is dropped after timeoutMs, never waited on.
-export const imageLimits = { concurrency: 10, timeoutMs: 8000 };
+export const imageLimits = { concurrency: 10, timeoutMs: 4000 };
 
 type Pic = Awaited<ReturnType<typeof fetchImage>>;
 
@@ -217,6 +218,13 @@ export async function loadSectionImages(
   sections: SectionIn[],
   ctx: Pick<ToolContext, 'fetch' | 'signal'>,
 ) {
+  await Promise.all(
+    sections.map(async (s) => {
+      if (!s.image || isText(s.image.url) || !isText(s.image.query)) return;
+      const found = await findImage(ctx, s.image.query);
+      if (found) s.image = { ...s.image, url: found.url, credit: found.credit };
+    }),
+  );
   const urls = sections.filter((s) => isText(s.image?.url)).map((s) => s.image!.url.trim());
   const { pics, failed } = await loadImages(urls, ctx);
   const images = new Map<SectionIn, Pic>();
