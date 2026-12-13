@@ -22,6 +22,7 @@ import { Home } from './components/Home';
 import { Markdown } from './components/Markdown';
 import { LiveBoard } from './components/LiveBoard';
 import { Confetti } from './components/Confetti';
+import { savedAccent } from './components/Swatches';
 import { REMIXES } from './remix';
 import { Mark, Orb } from './components/Orb';
 import { PreviewPane } from './components/PreviewPane';
@@ -209,6 +210,7 @@ export function App() {
   useEffect(() => void refreshThreads(), [refreshThreads]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.accent = savedAccent();
     localStorage.setItem(THEME_KEY, theme);
   }, [theme]);
   useEffect(() => {
@@ -811,6 +813,7 @@ export function App() {
     <div
       className={`app ${sidebarOpen ? '' : 'no-sidebar'} ${previewing || showTask ? 'with-preview' : ''}`}
     >
+      <div className="ambient" aria-hidden />
       {sidebarOpen && (
         <nav className="sidebar" aria-label="Chats" inert={confirmDelete ? true : undefined}>
           <div className="side-head">

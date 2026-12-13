@@ -74,7 +74,7 @@ Requirements: a modern dark design with CSS variables, gradients, rounded cards,
 Reply with exactly: one line "NAME: <app name>", then three code blocks: \`\`\`html (only what goes inside <body>, no script tags), \`\`\`css, \`\`\`js. Use only ids that exist in your html. No external files or libraries.`;
 
 const SITE_SYSTEM = `You are a world-class web designer and copywriter. Write the content of a stunning one-page website.
-JSON only: {"brand","theme": one of midnight|ocean|forest|sunset|royal|candy|paper|mono|coffee|light,
+JSON only: {"brand","theme" (the one that best fits the mood of the business or subject): one of midnight|ocean|forest|sunset|royal|candy|paper|mono|coffee|light|aurora|sakura|neon|noir|lavender|emerald|sandstone|arctic,
 "hero":{"kicker","headline" (3-8 words),"sub" (1-2 sentences),"cta","image":{"query":"2-4 words naming a striking photo"}},
 "features":{"title","items":[6 of {"icon": one emoji,"title","text" (18-30 words)}]},
 "showcase":[2 or 3 of {"title","text" (35-55 words),"points":[3 short],"image":{"query"}}],

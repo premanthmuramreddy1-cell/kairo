@@ -1,3 +1,4 @@
+import { Swatches } from './Swatches';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AccessInfo,
@@ -557,6 +558,7 @@ export function Settings(props: {
             </div>
             <div {...pane('look')}>
               <h2>Look and feel</h2>
+              <Swatches />
               <div className="toggles">
                 <label>
                   <input

@@ -137,9 +137,9 @@ export async function compose(opts: {
     router,
     deck
       ? `You are a world-class presentation director. Plan a deck that tells a story: hook, fundamentals, how it works, evidence, applications, challenges, what next, takeaways. 10 content slides unless the user asked for a number (title slide not counted). Vary the layouts; never two alike in a row. Exactly 2 or 3 slides use the image layout. Plan kpi, big-stat or chart only where real figures exist. Never plan a divider slide. Every slide title is a specific, punchy claim about this subject (e.g. "Gold mirrors catch 13-billion-year-old light"), never a stage name such as Hook, Fundamentals, Evidence or Takeaways.
-JSON: {"title" (up to 50 characters),"subtitle" (one vivid line),"theme": one of midnight|ocean|forest|sunset|paper|royal|mono|candy|dark|light,"cover": "2-4 words naming a striking photo","slides":[{"title","layout": cards|two-column|kpi|big-stat|timeline|chart|image|bullets,"brief": "what this slide must prove"}]}`
+JSON: {"title" (up to 50 characters),"subtitle" (one vivid line),"theme" (the one that best fits the mood of the subject): one of midnight|ocean|forest|sunset|paper|royal|mono|candy|aurora|sakura|neon|noir|lavender|emerald|sandstone|arctic,"cover": "2-4 words naming a striking photo","slides":[{"title","layout": cards|two-column|kpi|big-stat|timeline|chart|image|bullets,"brief": "what this slide must prove"}]}`
       : `You are a senior editor. Plan an in-depth, magazine-quality document: 6 sections unless the user asked otherwise, ending with what comes next.
-JSON: {"title","subtitle","theme": one of midnight|ocean|forest|sunset|paper|royal|mono|candy|dark|light,"cover": "2-4 words naming a striking photo","sections":[{"heading","brief"}]}`,
+JSON: {"title","subtitle","theme" (the one that best fits the mood of the subject): one of midnight|ocean|forest|sunset|paper|royal|mono|candy|aurora|sakura|neon|noir|lavender|emerald|sandstone|arctic,"cover": "2-4 words naming a striking photo","sections":[{"heading","brief"}]}`,
     request,
     { tier: 'fast', lane: 0, signal, effort: 'low', maxTokens: 1_500 },
   );
@@ -229,7 +229,7 @@ export async function recompose(opts: {
   emit({ type: 'live', title: String(args.title), items: board });
   const system = `You edit ${kind === 'deck' ? `a slide deck. Slide layouts:\n${DECK_LAYOUTS}` : 'a document made of sections'}
 ${TRUTH}
-You get its JSON and one change. Apply only that change, keep everything else exactly as it is (including "url" and "credit" of pictures), and return the whole updated JSON with "title", "theme" and "${key}". Themes: midnight, ocean, forest, sunset, paper, royal, mono, candy, dark, light.`;
+You get its JSON and one change. Apply only that change, keep everything else exactly as it is (including "url" and "credit" of pictures), and return the whole updated JSON with "title", "theme" and "${key}". Themes: midnight, ocean, forest, sunset, paper, royal, mono, candy, aurora, sakura, neon, noir, lavender, emerald, sandstone, arctic.`;
   for (let lane = 0; lane < 3; lane++) {
     const got = await ask(router, system, `${JSON.stringify(args)}\n\nChange: ${request}`, { tier: lane < 2 ? 'smart' : 'fast', lane, signal, effort: 'low', maxTokens: 7_000 });
     if (Array.isArray(got?.[key]) && got[key].length) {

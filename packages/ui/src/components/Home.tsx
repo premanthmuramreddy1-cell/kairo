@@ -6,6 +6,7 @@ import { showWelcome, WELCOME_CLOSED_KEY, WELCOME_KEY } from '../onboarding';
 import { Welcome } from './Welcome';
 import { Orb, type OrbState } from './Orb';
 import { SURPRISES } from '../remix';
+import { Swatches } from './Swatches';
 
 // 24px stroked icons, drawn here so they follow the theme's text color.
 const svg = (d: ReactNode) => (
@@ -167,9 +168,13 @@ export function Home({
         ))}
       </div>
 
+      <div className="home-row">
       <button type="button" className="surprise" onClick={() => onSend(SURPRISES[Math.floor(Math.random() * SURPRISES.length)])}>
         ✨ Surprise me
       </button>
+
+      <Swatches />
+      </div>
 
       {links && (
         <ul className="links" aria-label="Connections">

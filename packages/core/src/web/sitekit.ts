@@ -17,6 +17,14 @@ export interface Pic {
 
 const PALETTES: Record<string, [string, string, string, string, string]> = {
   // background, surface, text, accent, accent2
+  aurora: ['#0b0f2a', '#171d45', '#f3f5ff', '#7c5cff', '#2fe6c8'],
+  sakura: ['#fff5f7', '#ffffff', '#3a1c2b', '#e8517f', '#9b6bd6'],
+  neon: ['#08080f', '#15152a', '#f5f7ff', '#ff2bd6', '#21f3ff'],
+  noir: ['#0c0c0d', '#19191b', '#f6f3ec', '#e3b341', '#c9c5ba'],
+  lavender: ['#f6f3ff', '#ffffff', '#251b45', '#7454e8', '#e86fb0'],
+  emerald: ['#04201a', '#0b362c', '#eefbf5', '#34e3a0', '#f2c14e'],
+  sandstone: ['#fbf4ea', '#fffdf9', '#33261a', '#c4622d', '#2d7d74'],
+  arctic: ['#eef6fb', '#ffffff', '#0f2536', '#0b84d8', '#14b8a6'],
   midnight: ['#070a18', '#10162c', '#eef1ff', '#8b7bff', '#3fe0d0'],
   ocean: ['#04131c', '#0a2231', '#e8f8ff', '#22c1ff', '#4ef0b0'],
   forest: ['#07140f', '#0e241a', '#eefbf2', '#57d98b', '#e9c46a'],

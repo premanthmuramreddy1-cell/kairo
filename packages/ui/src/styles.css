@@ -508,7 +508,9 @@ a {
 .remixes { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
 .remixes button { font-size: 0.8rem; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); animation: live-in 0.45s cubic-bezier(0.2, 0.85, 0.2, 1) both; transition: transform 0.18s, border-color 0.18s, box-shadow 0.18s; }
 .remixes button:hover { transform: translateY(-2px); border-color: var(--accent); box-shadow: 0 6px 18px var(--glow); }
-.surprise { margin: 14px auto 4px; display: block; font-weight: 700; padding: 12px 26px; border-radius: 999px; border: 0; color: #15111f; background: linear-gradient(100deg, #ffd76a, #ff8fb1, #6ee7ff, #ffd76a); background-size: 300% 100%; animation: surprise-flow 6s linear infinite; cursor: pointer; transition: transform 0.18s; }
+.home-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 22px; margin: 14px 0 6px; }
+.home-row .swatches { margin: 0; }
+.surprise { display: block; font-weight: 700; padding: 12px 26px; border-radius: 999px; border: 0; color: #15111f; background: linear-gradient(100deg, #ffd76a, #ff8fb1, #6ee7ff, #ffd76a); background-size: 300% 100%; animation: surprise-flow 6s linear infinite; cursor: pointer; transition: transform 0.18s; }
 .surprise:hover { transform: scale(1.05); }
 @keyframes surprise-flow { to { background-position: -300% 0; } }
 .tiles .tile { position: relative; transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.22s; }
@@ -516,6 +518,37 @@ a {
 [data-motion='off'] .confetti { display: none; }
 [data-motion='off'] .surprise, [data-motion='off'] .remixes button { animation: none; }
 @media (prefers-reduced-motion: reduce) { .confetti { display: none; } .surprise, .remixes button { animation: none; } }
+
+/* Colour themes: the accent, its partner and the soft light behind the app. */
+:root { --accent-2: #8fb8ff; }
+:root[data-accent='gold'] { --accent: #d6b47c; --accent-2: #8fb8ff; --accent-ink: #15110a; --glow: rgb(214 180 124 / 0.18); }
+:root[data-accent='gold'][data-theme='light'] { --accent: #8a6326; --accent-2: #3f6fb5; --accent-ink: #fffaf5; --glow: rgb(138 99 38 / 0.14); }
+.swatches button[role='radio'][data-swatch='gold'] { background: linear-gradient(135deg, #d6b47c, #8fb8ff); }
+:root[data-accent='aurora'] { --accent: #9d85ff; --accent-2: #35e6c4; --accent-ink: #120c2b; --glow: rgb(157 133 255 / 0.18); }
+:root[data-accent='aurora'][data-theme='light'] { --accent: #5b3fd0; --accent-2: #0d8f79; --accent-ink: #fffaf5; --glow: rgb(91 63 208 / 0.14); }
+.swatches button[role='radio'][data-swatch='aurora'] { background: linear-gradient(135deg, #9d85ff, #35e6c4); }
+:root[data-accent='sakura'] { --accent: #ff8fb8; --accent-2: #c39bff; --accent-ink: #2b0b19; --glow: rgb(255 143 184 / 0.18); }
+:root[data-accent='sakura'][data-theme='light'] { --accent: #c2336a; --accent-2: #7a4ec4; --accent-ink: #fffaf5; --glow: rgb(194 51 106 / 0.14); }
+.swatches button[role='radio'][data-swatch='sakura'] { background: linear-gradient(135deg, #ff8fb8, #c39bff); }
+:root[data-accent='ocean'] { --accent: #4cc3ff; --accent-2: #5eead4; --accent-ink: #04202f; --glow: rgb(76 195 255 / 0.18); }
+:root[data-accent='ocean'][data-theme='light'] { --accent: #0a6fb0; --accent-2: #0b8577; --accent-ink: #fffaf5; --glow: rgb(10 111 176 / 0.14); }
+.swatches button[role='radio'][data-swatch='ocean'] { background: linear-gradient(135deg, #4cc3ff, #5eead4); }
+:root[data-accent='emerald'] { --accent: #46dfa1; --accent-2: #e9c46a; --accent-ink: #032418; --glow: rgb(70 223 161 / 0.18); }
+:root[data-accent='emerald'][data-theme='light'] { --accent: #0b7a55; --accent-2: #8a6a14; --accent-ink: #fffaf5; --glow: rgb(11 122 85 / 0.14); }
+.swatches button[role='radio'][data-swatch='emerald'] { background: linear-gradient(135deg, #46dfa1, #e9c46a); }
+:root[data-accent='ember'] { --accent: #ff9a62; --accent-2: #ff5f8f; --accent-ink: #2b1004; --glow: rgb(255 154 98 / 0.18); }
+:root[data-accent='ember'][data-theme='light'] { --accent: #b4501d; --accent-2: #b8285a; --accent-ink: #fffaf5; --glow: rgb(180 80 29 / 0.14); }
+.swatches button[role='radio'][data-swatch='ember'] { background: linear-gradient(135deg, #ff9a62, #ff5f8f); }
+.swatches { display: flex; justify-content: center; gap: 10px; margin: 14px 0 4px; }
+.swatches button { flex: none; width: 24px; height: 24px; min-width: 0; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid transparent; cursor: pointer; transition: transform 0.2s var(--spring), box-shadow 0.2s; }
+.swatches button:hover { transform: scale(1.2); }
+.swatches button[aria-checked='true'] { border-color: var(--text); box-shadow: 0 0 0 4px var(--glow); }
+.ambient { position: fixed; inset: -20vmax; z-index: -1; pointer-events: none; opacity: 0.55; background: radial-gradient(42vmax 34vmax at 78% 12%, color-mix(in srgb, var(--accent) 24%, transparent), transparent 70%), radial-gradient(38vmax 32vmax at 16% 88%, color-mix(in srgb, var(--accent-2) 18%, transparent), transparent 70%); animation: ambient 26s ease-in-out infinite alternate; }
+@keyframes ambient { to { transform: translate3d(-4vmax, 3vmax, 0) scale(1.08); } }
+.app { isolation: isolate; }
+.greeting .word { background-image: linear-gradient(100deg, var(--text) 45%, var(--accent) 75%, var(--accent-2)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+[data-motion='off'] .ambient { animation: none; }
+@media (prefers-reduced-motion: reduce) { .ambient { animation: none; } }
 .understood {
   flex-basis: 100%;
   margin: 0;
