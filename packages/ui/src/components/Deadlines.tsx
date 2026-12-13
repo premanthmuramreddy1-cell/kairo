@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type KeyboardEvent as KeyEvent } from 'react';
-import type { Deadline, DeadlineList, Watch } from '@kairo/core';
+import { useEffect, useRef, useState } from 'react';
+import type { DeadlineList, Watch } from '@kairo/core';
 import { planTasks } from '@kairo/core/deadlines'; // browser-safe: no Node imports
 import { api } from '../api';
 import { WatchUpdates } from './WatchUpdates';
-import { dayLabel, groupDeadlines, planPrompt, SOURCE_LABEL, startLabel, timeLabel } from '../deadlines';
+import { groupDeadlines, planPrompt } from '../deadlines';
+import { Calendar } from './Calendar';
 
 // The "Coming up" panel on the right: WhatsApp deadlines, Google Calendar and reminders, soonest first.
 // Wide windows always show it; narrow ones open it as a drawer from the header button.
@@ -15,14 +16,6 @@ export function Deadlines(props: {
   onConnect: (what: 'whatsapp' | 'google') => void;
   onPlan: (prompt: string) => void; // asks Kairo for a day-by-day plan
 }) {
-  const [tab, setTab] = useState<'upcoming' | 'plan'>('upcoming');
-  const [done, setDone] = useState<string[]>(() => readIds(DONE_KEY));
-  const toggleDone = (id: string) =>
-    setDone((d) => {
-      const next = d.includes(id) ? d.filter((x) => x !== id) : [...d, id];
-      localStorage.setItem(DONE_KEY, JSON.stringify(next));
-      return next;
-    });
   // Items the user removed from Coming up: hidden on this device, newest 300 kept.
   const [removed, setRemoved] = useState<string[]>(() => readIds(REMOVED_KEY));
   const remove = (id: string) =>
@@ -84,27 +77,10 @@ export function Deadlines(props: {
   const count = groups.flatMap((g) => g.items).filter((d) => !d.passed).length + (list?.more ?? 0);
   useEffect(() => props.onCount(count), [count]);
   const plan = list ? planTasks(shown) : [];
-  const todo = plan.filter((d) => !done.includes(d.id));
-  // Done marks are kept only for tasks still in the plan, so the list never grows or drops a live one.
-  useEffect(() => {
-    if (!list) return;
-    const live = new Set(plan.map((d) => d.id));
-    if (done.every((id) => live.has(id))) return;
-    const next = done.filter((id) => live.has(id));
-    localStorage.setItem(DONE_KEY, JSON.stringify(next));
-    setDone(next);
-  }, [list]);
   const [fileError, setFileError] = useState('');
   const openFile = (path: string) => {
     setFileError('');
     api.openFile(path).catch((e) => setFileError((e as Error).message));
-  };
-  const tabs = ['upcoming', 'plan'] as const;
-  const tabKeys = (e: KeyEvent) => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    const next = tabs[(tabs.indexOf(tab) + 1) % 2];
-    setTab(next);
-    document.getElementById(`rail-tab-${next}`)?.focus();
   };
   return (
     <aside
@@ -114,57 +90,18 @@ export function Deadlines(props: {
       aria-modal={props.open || undefined}
     >
       <header className="rail-head">
-        <h2>Coming up</h2>
+        <h2>WhatsApp planner</h2>
         {count > 0 && <span className="rail-count">{count}</span>}
         <button ref={closeRef} className="ghost rail-close" onClick={props.onClose} aria-label="Close Coming up">
           ×
         </button>
       </header>
-      <div className="rail-tabs" role="tablist" aria-label="View" onKeyDown={tabKeys}>
-        {tabs.map((t) => (
-          <button
-            key={t}
-            id={`rail-tab-${t}`}
-            role="tab"
-            aria-selected={tab === t}
-            aria-controls="rail-panel"
-            tabIndex={tab === t ? 0 : -1}
-            className={tab === t ? 'on' : ''}
-            onClick={() => setTab(t)}
-          >
-            {t === 'plan' ? 'Plan' : 'Upcoming'}
-            {t === 'plan' && todo.length > 0 && <span className="rail-tab-count">{todo.length}</span>}
-          </button>
-        ))}
-      </div>
       {fileError && (
         <p className="muted small rail-empty" role="alert">
           {fileError}
         </p>
       )}
-      {tab === 'plan' ? (
-        <div className="rail-body" id="rail-panel" role="tabpanel" aria-labelledby="rail-tab-plan">
-          {!list && <p className="muted small rail-empty">Loading…</p>}
-          {list && !plan.length && (
-            <p className="muted small rail-empty">
-              Nothing to work on yet. Projects, assignments and exams from WhatsApp show here in the order to start them.
-            </p>
-          )}
-          {plan.length > 0 && (
-            <ol className="plan">
-              {plan.map((d) => (
-                <PlanItem key={d.id} d={d} now={now} done={done.includes(d.id)} onDone={() => toggleDone(d.id)} onOpen={openFile} />
-              ))}
-            </ol>
-          )}
-          {todo.length > 0 && (
-            <button className="rail-link plan-ask" onClick={() => props.onPlan(planPrompt(todo, now))}>
-              Make a day-by-day plan
-            </button>
-          )}
-        </div>
-      ) : (
-      <div className="rail-body" id="rail-panel" role="tabpanel" aria-labelledby="rail-tab-upcoming">
+      <div className="rail-body">
         {!list && !failed && <p className="muted small rail-empty">Loading…</p>}
         {failed && (
           <p className="muted small rail-empty">
@@ -174,46 +111,33 @@ export function Deadlines(props: {
             </button>
           </p>
         )}
-        {list && !groups.length && (
-          <p className="muted small rail-empty">Nothing due in the next 30 days.</p>
+        {list && <Calendar items={groups.flatMap((g) => g.items)} now={now} onOpen={openFile} onRemove={remove} />}
+        {plan.length > 0 && (
+          <button className="rail-link plan-ask" onClick={() => props.onPlan(planPrompt(plan, now))}>
+            Make a day-by-day plan
+          </button>
         )}
-        <WatchUpdates watches={watches} />
-        {groups.map((g) => (
-          <section key={g.label} className="rail-day">
-            <h3>{g.label}</h3>
-            <ul>
-              {g.items.map((d) => (
-                <li key={d.id} className={`dl${d.passed ? ' passed' : ''}`}>
-                  <span className="dl-time">{d.passed ? 'Passed' : timeLabel(d)}</span>
-                  <span className="dl-main">
-                    {d.url ? (
-                      <a className="dl-title" href={d.url} target="_blank" rel="noreferrer">
-                        {d.title}
-                      </a>
-                    ) : (
-                      <span className="dl-title">{d.title}</span>
-                    )}
-                    <span className="dl-meta">
-                      <span className={`dl-src src-${d.source}`}>{SOURCE_LABEL[d.source]}</span>
-                      {d.detail && <span className="dl-detail">{d.detail}</span>}
-                    </span>
-                    <Files d={d} onOpen={openFile} />
-                  </span>
-                  <button className="dl-remove ghost" onClick={() => remove(d.id)} aria-label={`Remove: ${d.title}`} title="Remove from Coming up">
-                    ✕
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))}
         {list && list.more > 0 && (
           <p className="muted small rail-empty">
             {list.more} more in the next 30 days. Ask Kairo "what is due this month?" to see them all.
           </p>
         )}
+        <section className="rail-links" aria-label="Watched links">
+          <h3>Watched links</h3>
+          <WatchUpdates watches={watches} />
+          {watches
+            .filter((w) => !w.updates?.length)
+            .map((w) => (
+              <p key={w.id} className="small">
+                <a href={w.url} target="_blank" rel="noreferrer">
+                  {w.label}
+                </a>{' '}
+                <span className="muted">· nothing new yet</span>
+              </p>
+            ))}
+          {!watches.length && <p className="muted small">Ask Kairo to watch a page, and what is new on it shows here.</p>}
+        </section>
       </div>
-      )}
       {list && (!list.whatsapp || list.calendar !== 'connected') && (
         <footer className="rail-foot">
           {list.calendar === 'failed' && (
@@ -237,7 +161,6 @@ export function Deadlines(props: {
   );
 }
 
-const DONE_KEY = 'kairo.plan.done';
 const REMOVED_KEY = 'kairo.deadlines.removed';
 function readIds(key: string): string[] {
   try {
@@ -246,39 +169,4 @@ function readIds(key: string): string[] {
   } catch {
     return [];
   }
-}
-
-// The PDF or picture that came with a WhatsApp task; opens in the computer's own viewer.
-function Files({ d, onOpen }: { d: Deadline; onOpen: (path: string) => void }) {
-  if (!d.files?.length) return null;
-  return (
-    <span className="dl-files">
-      {d.files.map((f) => (
-        <button key={f.path} className="dl-file" onClick={() => onOpen(f.path)} title={`Open ${f.name}`}>
-          {f.name}
-        </button>
-      ))}
-    </span>
-  );
-}
-
-function PlanItem(p: { d: Deadline; now: number; done: boolean; onDone: () => void; onOpen: (path: string) => void }) {
-  const { d } = p;
-  const late = !p.done && d.startBy! <= p.now && d.at - p.now < (d.work ?? 0) * 86_400_000;
-  return (
-    <li className={`plan-item${p.done ? ' done' : ''}`}>
-      <input type="checkbox" checked={p.done} onChange={p.onDone} aria-label={`Done: ${d.title}`} />
-      <span className="dl-main">
-        <span className="dl-title">{d.title}</span>
-        <span className="dl-meta">
-          <span className={`plan-start${late ? ' late' : ''}`}>{p.done ? 'Done' : startLabel(d.startBy!, p.now)}</span>
-          <span className="dl-detail">
-            Due {dayLabel(d.at, p.now)}
-            {d.allDay ? '' : ` ${timeLabel(d)}`} · ~{d.work} day{d.work === 1 ? '' : 's'}
-          </span>
-        </span>
-        <Files d={d} onOpen={p.onOpen} />
-      </span>
-    </li>
-  );
 }

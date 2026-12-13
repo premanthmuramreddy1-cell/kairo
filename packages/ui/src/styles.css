@@ -3038,3 +3038,30 @@ input:focus, textarea:focus, select:focus { border-color: color-mix(in srgb, var
   .send, .mic, .attach { width: 44px; height: 44px; }
   .composer textarea, .ghost-text { min-height: 44px; padding: 10px 14px; border-radius: 22px; }
 }
+
+/* The planner calendar: one colour per kind of task. */
+.cal { padding: 0 2px; }
+.cal .k-exam { --k: #ff6b6b; }
+.cal .k-submission { --k: #ffa94d; }
+.cal .k-payment { --k: #c084fc; }
+.cal .k-meeting { --k: #60a5fa; }
+.cal .k-other { --k: #4ade80; }
+.cal-month { margin: 0 0 6px; font-weight: 600; font-size: 0.85rem; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; padding: 6px; }
+.cal-head { text-align: center; font-size: 0.7rem; opacity: 0.55; }
+.cal-day { position: relative; aspect-ratio: 1; min-width: 0; min-height: 0; padding: 0; border: 1px solid transparent; border-radius: 8px; background: none; color: inherit; font-size: 0.75rem; cursor: pointer; }
+.cal-day.past { opacity: 0.35; }
+.cal-day.today { border-color: currentColor; }
+.cal-day.has { background: color-mix(in srgb, var(--k) 38%, transparent); font-weight: 700; }
+.cal-day.picked { outline: 2px solid var(--k, currentColor); outline-offset: 1px; }
+.cal-dots { position: absolute; bottom: 2px; left: 0; right: 0; display: flex; justify-content: center; gap: 2px; }
+.cal-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--k); }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; list-style: none; margin: 8px 0; padding: 0; font-size: 0.72rem; }
+.cal-legend li::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 2px; background: var(--k); }
+.cal-card { border: 1px solid color-mix(in srgb, var(--k) 45%, transparent); border-left: 4px solid var(--k); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; }
+.cal-card header { display: flex; justify-content: space-between; gap: 6px; }
+.cal-card p { margin: 4px 0; }
+.cal-message { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.82rem; max-height: 9em; overflow: auto; }
+.rail-links { margin-top: 14px; border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); padding-top: 10px; }
+.rail-links > h3 { margin: 0 0 8px; }
+.rail-links .updates h3 { display: none; }

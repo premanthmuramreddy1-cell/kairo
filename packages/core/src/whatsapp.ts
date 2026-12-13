@@ -504,7 +504,7 @@ export function createWhatsApp(opts: {
         if (!hit || new Date(hit.due.includes('T') ? hit.due : `${hit.due}T23:59`).getTime() < now()) return [];
         const group = jid.endsWith('@g.us');
         const sender = String(m.pushName ?? (group ? 'Someone' : (names.get(jid) ?? 'Someone')));
-        return [{ id: `${jid}:${m.key.id}`, chat: names.get(jid) ?? (group ? 'a group' : sender), from: sender, group, text: text.slice(0, MAX_TEXT), at, important: true, why: 'found in earlier messages', due: hit.due, kind: hit.kind } as WaItem];
+        return [{ id: `${jid}:${m.key.id}`, chat: names.get(jid) ?? (group ? 'a group' : sender), from: sender, group, text: text.slice(0, MAX_TEXT), at, important: true, due: hit.due, kind: hit.kind } as WaItem];
       });
       if (!found.length || mine !== epoch) return;
       const items = await inbox();

@@ -9,6 +9,7 @@ export interface Deadline {
   allDay: boolean;
   source: 'whatsapp' | 'calendar' | 'reminder';
   detail?: string; // WhatsApp chat, calendar place
+  message?: string; // WhatsApp only: the message itself
   url?: string; // calendar event link
   kind?: TaskKind; // WhatsApp only: what the message asks for
   work?: number; // days of work it needs
@@ -82,6 +83,7 @@ export function gatherDeadlines(input: {
       allDay,
       source: 'whatsapp',
       detail: m.chat,
+      message: m.text.slice(0, 1_000),
       ...(m.kind ? { kind: m.kind } : {}),
       ...(work > 0 ? { work, startBy: Math.max(from, daysBefore(at, work)) } : {}),
       ...(files.length ? { files } : {}),
