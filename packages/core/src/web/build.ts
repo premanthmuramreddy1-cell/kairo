@@ -192,6 +192,23 @@ export async function buildWeb(opts: {
       else problems = after;
     }
   }
+  // A second pass turns "it works" into "it is good"; kept only if it still runs and lost nothing.
+  if (!problems.length && kind !== 'site') {
+    steps.push({ title: 'Polishing it', lines: [], done: false });
+    show();
+    const firstFiles = files!;
+    const firstSize = firstFiles.at(-1)!.content.length;
+    const better = assemble(
+      await write(router, kind === 'game' ? GAME_SYSTEM : APP_SYSTEM, `${request}\n\nHere is a working first version:\n${source}\n\nNow make it exceptional: ${kind === 'game' ? 'more variety (new enemy or obstacle types, a power-up, levels that change), better art and animation, combo or bonus scoring, a clear goal' : 'the features a great app of this kind has, richer visuals and motion, helpful empty states, keyboard shortcuts'}. Keep everything that works. Reply in the same format with the whole code.`, { lane: 1, signal, onText: stream }),
+    );
+    if (better && files!.at(-1)!.content.length >= firstSize * 0.8) {
+      const before = result;
+      result = await save();
+      const after = await check();
+      if (after.length) result = before;
+    } else files = firstFiles;
+    steps[3] = { ...steps[3], done: true, lines: ['Done'] };
+  }
   code = '';
   done(2, problems.length ? `Still has a problem: ${problems[0].slice(0, 80)}` : 'No errors');
   const dir = result.file?.path;

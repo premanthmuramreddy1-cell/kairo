@@ -1,4 +1,15 @@
-import type { LiveItem } from '@kairo/core';
+import type { KairoEvent, LiveItem } from '@kairo/core';
+
+// Any other work gets the same cards: one for each step, filled in when it finishes.
+export function stepCards(steps: KairoEvent[]): { title: string; items: LiveItem[] } | undefined {
+  const items = steps.flatMap((s) => {
+    if (s.type !== 'tool:start') return [];
+    const end = steps.find((e) => e.type === 'tool:end' && e.id === s.id);
+    const summary = end?.type === 'tool:end' ? end.summary : '';
+    return [{ title: s.label, lines: summary ? [summary] : [], done: Boolean(end) }];
+  });
+  return items.length ? { title: 'Working on it', items } : undefined;
+}
 
 // A file taking shape in front of the user: each card fills the moment its writer finishes.
 export function LiveBoard({ title, items, code }: { title: string; items: LiveItem[]; code?: string }) {

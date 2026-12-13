@@ -168,11 +168,11 @@ JSON: {"title","subtitle","theme" (the one that best fits the mood of the subjec
   const written = await Promise.all(
     groups.map(async (group, g) => {
       const system = deck
-        ? `You write presentation slides with real depth: specific, vivid, no filler. Layouts:\n${DECK_LAYOUTS}\n${TRUTH}\nJSON: {"slides":[...]} with exactly the ${group.length} slides asked for, in order.`
+        ? `You write presentation slides with real depth: specific, vivid, no filler. Every slide must teach something a well-read person would not already know: a mechanism, a comparison with a familiar scale, a surprising example, or a consequence. Never restate the title. Layouts:\n${DECK_LAYOUTS}\n${TRUTH}\nJSON: {"slides":[...]} with exactly the ${group.length} slides asked for, in order.`
         : `You write an in-depth document: expert, clear, specific, no filler. Each section: {"heading","subheading" (one line),"paragraphs":[3 paragraphs of 60-90 words],"bullets":[4-5 key points],"callout" (the one thing to remember),"stats":[{"value","label"}] only real numbers, optional,"table":[[header cells],[row cells]] optional,"image":{"query":"2-4 words naming a photographable thing","caption"} optional}.\n${TRUTH}\nJSON: {"sections":[...]} with exactly the ${group.length} sections asked for.`;
       const user = `The user asked: ${request}\nTitle: ${outline.title}\nWhole outline:\n${whole}\n\nWrite ONLY these, do not repeat what the others cover:\n${JSON.stringify(group)}${facts(g)}`;
       const write = (tier: Tier, lane: number) =>
-        ask(router, system, user, { tier, lane, signal, effort: 'low', maxTokens: deck ? 2_300 : 2_800 });
+        ask(router, system, user, { tier, lane, signal, effort: 'medium', maxTokens: deck ? 3_200 : 4_000 });
       const has = (j: Json | undefined) => ((deck ? j?.slides : j?.sections)?.length ? j : undefined);
       // One more try on the quick models, which have their own quotas.
       const got = has(await write('smart', g)) ?? has(await write('fast', g)) ?? has(await write('fast', g + 1));
@@ -230,9 +230,12 @@ export async function recompose(opts: {
   const system = `You edit ${kind === 'deck' ? `a slide deck. Slide layouts:\n${DECK_LAYOUTS}` : 'a document made of sections'}
 ${TRUTH}
 You get its JSON and one change. Apply only that change, keep everything else exactly as it is (including "url" and "credit" of pictures), and return the whole updated JSON with "title", "theme" and "${key}". Themes: midnight, ocean, forest, sunset, paper, royal, mono, candy, aurora, sakura, neon, noir, lavender, emerald, sandstone, arctic.`;
+  // Sized to the file, so the request fits the free limits instead of always asking for the most.
+  const room = Math.min(7_000, Math.ceil(JSON.stringify(args).length / 2.5) + 1_200);
   for (let lane = 0; lane < 3; lane++) {
-    const got = await ask(router, system, `${JSON.stringify(args)}\n\nChange: ${request}`, { tier: lane < 2 ? 'smart' : 'fast', lane, signal, effort: 'low', maxTokens: 7_000 });
-    if (Array.isArray(got?.[key]) && got[key].length) {
+    const got = await ask(router, system, `${JSON.stringify(args)}\n\nChange: ${request}`, { tier: lane < 2 ? 'smart' : 'fast', lane, signal, effort: 'low', maxTokens: room });
+    // An unchanged answer is no change: the usual path then handles the message.
+    if (Array.isArray(got?.[key]) && got[key].length && JSON.stringify({ ...args, ...got }) !== JSON.stringify(args)) {
       emit({ type: 'live', title: String(got.title ?? args.title), items: [{ ...board[0], done: true }] });
       return { ...args, ...got };
     }

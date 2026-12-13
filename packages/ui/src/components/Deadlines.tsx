@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent as KeyEvent } from 'react';
-import type { Deadline, DeadlineList } from '@kairo/core';
+import type { Deadline, DeadlineList, Watch } from '@kairo/core';
 import { planTasks } from '@kairo/core/deadlines'; // browser-safe: no Node imports
 import { api } from '../api';
+import { WatchUpdates } from './WatchUpdates';
 import { dayLabel, groupDeadlines, planPrompt, SOURCE_LABEL, startLabel, timeLabel } from '../deadlines';
 
 // The "Coming up" panel on the right: WhatsApp deadlines, Google Calendar and reminders, soonest first.
@@ -31,6 +32,15 @@ export function Deadlines(props: {
       return next;
     });
   const [list, setList] = useState<DeadlineList>();
+  const [watches, setWatches] = useState<Watch[]>([]);
+  useEffect(() => {
+    let live = true;
+    // Read again on every watch alert and once a minute, so a new notice shows without a reload.
+    const load = () => api.listRadar().then((r) => live && setWatches(r.watches), () => {});
+    void load();
+    const t = setInterval(load, 60_000);
+    return () => ((live = false), clearInterval(t));
+  }, [props.refreshKey]);
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [retry, setRetry] = useState(0);
@@ -48,7 +58,7 @@ export function Deadlines(props: {
         })
         .catch(() => live && setFailed(true));
     void load();
-    const every = setInterval(load, 60_000);
+    const every = setInterval(load, 5_000); // the list is read from this computer, so new dates show at once
     window.addEventListener('focus', load);
     return () => {
       live = false;
@@ -167,6 +177,7 @@ export function Deadlines(props: {
         {list && !groups.length && (
           <p className="muted small rail-empty">Nothing due in the next 30 days.</p>
         )}
+        <WatchUpdates watches={watches} />
         {groups.map((g) => (
           <section key={g.label} className="rail-day">
             <h3>{g.label}</h3>

@@ -1,3 +1,4 @@
+import { findDue } from './dates.js';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import type { Cipher } from './keystore.js';
@@ -51,7 +52,13 @@ export type MakeSocket = (auth: { creds: any; keys: any }) => Promise<WaSocket>;
 
 const MAX_ITEMS = 300;
 const MAX_TEXT = 600;
-const BATCH_MS = 3_000;
+const BATCH_MS = 1_000;
+const HISTORY_DAYS = 60; // how far back old messages are searched for dates still to come
+const MAX_FOUND = 80;
+// Never sent to a model, whatever else they say.
+const SECRET = /\b(otp|one[- ]time (password|code|pin)|password|passcode|cvv|upi pin|atm pin|verification code)\b/i;
+// Phone numbers and long codes are removed from what a model reads.
+export const redactNumbers = (text: string) => text.replace(/\+?\d[\d ()-]{7,}\d/g, '[number]');
 const BATCH_MAX = 20;
 const RETRY_MS = 30_000;
 const MAX_FILE = 25 * 1024 * 1024; // larger files stay on the phone
@@ -89,7 +96,7 @@ const realSocket: MakeSocket = async (auth) => {
     logger: quiet,
     browser: b.Browsers.macOS('Kairo'),
     markOnlineOnConnect: false, // Kairo reads; the phone stays "online" only when the user is
-    syncFullHistory: false,
+    syncFullHistory: true, // old messages are searched for dates on this computer only, never sent to a model
   }) as unknown as WaSocket;
 };
 
@@ -323,6 +330,12 @@ export function createWhatsApp(opts: {
       const byId = new Map(verdicts.map((v) => [v.id, v]));
       for (const item of batch) {
         const v = byId.get(item.id);
+        // A date plainly written in the message counts even when no model could be asked, or none noticed it.
+        const local = v?.due || SECRET.test(item.text) ? undefined : findDue(item.text, item.at);
+        if (local && (!v || v.important)) {
+          Object.assign(item, { important: true, why: 'date found in the message', due: local.due, kind: local.kind });
+          if (!v) continue;
+        }
         if (v)
           Object.assign(item, {
             important: v.important,
@@ -474,6 +487,47 @@ export function createWhatsApp(opts: {
     }
   }
 
+  let history = Promise.resolve();
+  function onHistory(up: { messages?: any[]; chats?: any[] }) {
+    return (history = history.then(async () => {
+      const mine = epoch;
+      const { normalizeMessageContent } = await import('@whiskeysockets/baileys');
+      const names = new Map<string, string>((up.chats ?? []).flatMap((c: any) => (c?.id && c?.name ? [[c.id, String(c.name)]] : [])));
+      const oldest = now() - HISTORY_DAYS * 86_400_000;
+      const found = (up.messages ?? []).flatMap((m: any) => {
+        const jid: string = m?.key?.remoteJid ?? '';
+        const at = Number(m?.messageTimestamp) * 1000;
+        if (m?.key?.fromMe || !jid || jid === 'status@broadcast' || /@(newsletter|broadcast)$/.test(jid) || !(at >= oldest)) return [];
+        const text = textOf(normalizeMessageContent(m.message));
+        if (!text || SECRET.test(text)) return [];
+        const hit = findDue(text, at);
+        if (!hit || new Date(hit.due.includes('T') ? hit.due : `${hit.due}T23:59`).getTime() < now()) return [];
+        const group = jid.endsWith('@g.us');
+        const sender = String(m.pushName ?? (group ? 'Someone' : (names.get(jid) ?? 'Someone')));
+        return [{ id: `${jid}:${m.key.id}`, chat: names.get(jid) ?? (group ? 'a group' : sender), from: sender, group, text: text.slice(0, MAX_TEXT), at, important: true, why: 'found in earlier messages', due: hit.due, kind: hit.kind } as WaItem];
+      });
+      if (!found.length || mine !== epoch) return;
+      const items = await inbox();
+      const known = new Set(items.map((i) => i.id));
+      // The same notice is often forwarded to several chats: keep one.
+      const seen = new Set(items.map((i) => `${i.due}|${i.text}`));
+      const fresh = found
+        .sort((a, b) => b.at - a.at)
+        .filter((i) => !known.has(i.id) && !seen.has(`${i.due}|${i.text}`) && seen.add(`${i.due}|${i.text}`))
+        .slice(0, MAX_FOUND);
+      if (!fresh.length || mine !== epoch) return;
+      items.push(...fresh); // the cached list itself, so the screen shows them at once
+      const trimmed = items.splice(MAX_ITEMS);
+      await saveInbox(items);
+      await dropFiles(trimmed);
+      try {
+        opts.alert({ title: 'WhatsApp', body: `Found ${fresh.length} upcoming date${fresh.length === 1 ? '' : 's'} in your earlier messages` });
+      } catch {
+        // the list still shows them
+      }
+    }));
+  }
+
   async function open(fresh: boolean) {
     const mine = ++generation;
     clearTimeout(retryTimer);
@@ -491,6 +545,10 @@ export function createWhatsApp(opts: {
     });
     s.ev.on('messages.upsert', (up: any) => {
       if (mine === generation) return onMessages(s, up).catch(() => {});
+    });
+    // WhatsApp hands over past chats when a device is linked: they are searched here and go nowhere else.
+    s.ev.on('messaging-history.set', (up: any) => {
+      if (mine === generation) return onHistory(up).catch(() => {});
     });
     s.ev.on('connection.update', async (u: any) => {
       if (mine !== generation) return;
@@ -667,16 +725,20 @@ export function classifyWith(
   chat: (system: string, user: string) => Promise<string>,
 ): Classify {
   return async (items) => {
-    const list = items.map((i) => ({
+    const secret = items.filter((i) => SECRET.test(i.text));
+    const list = items.filter((i) => !SECRET.test(i.text)).map((i) => ({
       id: i.id,
-      chat: i.chat,
-      from: i.from,
+      chat: redactNumbers(i.chat),
+      from: redactNumbers(i.from.replace(/ \(\+\d+\)$/, '')),
       group: i.group,
       sent: sentAt(i.at),
       ...(i.toYou ? { toYou: true } : {}),
-      ...(i.before?.length ? { before: i.before } : {}),
-      text: i.text,
+      ...(i.before?.length ? { before: i.before.filter((b) => !SECRET.test(b)).map(redactNumbers) } : {}),
+      text: redactNumbers(i.text),
     }));
+    // Codes and passwords are sorted here: never important, never sent.
+    const kept = secret.map((i) => ({ id: i.id, important: false, why: '' }));
+    if (!list.length) return kept;
     // '<' is escaped so a message cannot close the <messages> block early.
     const data = JSON.stringify(list).replace(/</g, '\\u003c');
     const reply = await chat(SORT_PROMPT, `<messages>\n${data}\n</messages>`);
@@ -692,7 +754,7 @@ export function classifyWith(
       const sent = sentAtById.get(id)!;
       return t >= sent - 86_400_000 * 1.5 && t <= sent + 366 * 86_400_000;
     };
-    return parsed.flatMap((v: any) =>
+    return kept.concat(parsed.flatMap((v: any) =>
       v && typeof v.id === 'string' && ids.has(v.id) && typeof v.important === 'boolean'
         ? [
             {
@@ -709,6 +771,6 @@ export function classifyWith(
             },
           ]
         : [],
-    );
+    ) as Verdict[]);
   };
 }

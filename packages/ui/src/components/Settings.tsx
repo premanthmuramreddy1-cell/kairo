@@ -1,3 +1,4 @@
+import { WatchUpdates } from './WatchUpdates';
 import { Swatches } from './Swatches';
 import { useEffect, useRef, useState } from 'react';
 import type {
@@ -491,6 +492,7 @@ export function Settings(props: {
               ) : (
                 <p className="muted">No reminders or watched pages yet.</p>
               )}
+              <WatchUpdates watches={radar.watches} />
               <h2>Skills</h2>
               <p className="muted">
                 Say "remember how to do this as a skill" after a task. Run a skill from the command
@@ -762,6 +764,10 @@ function WhatsAppConnection() {
             />{' '}
             Read important messages aloud when they arrive (not while Kairo is locked)
           </label>
+          <p className="muted small">
+            To search your earlier chats for dates, unlink and link again. That search happens on
+            this computer only.
+          </p>
           {important.length > 0 && (
             <ul className="wa-list">
               {important.slice(0, 10).map((i) => (
@@ -792,8 +798,10 @@ function WhatsAppConnection() {
           <p className="muted small">
             Kairo links like WhatsApp Web and sorts new messages into important (deadlines, exams,
             payments, things to reply to) and the rest. This uses an unofficial connection that
-            WhatsApp does not allow, so your number could be banned. Messages are sorted by your own
-            AI provider and kept encrypted on this device.
+            WhatsApp does not allow, so your number could be banned. New messages are sorted by your
+            own AI provider, with phone numbers removed; code and password messages are never sent.
+            On linking, your last 60 days of chats are searched for upcoming dates on this computer
+            only. Everything is kept encrypted on this device.
           </p>
           {st?.message && <p className="muted small">{st.message}</p>}
           <button id="key-whatsapp" className="primary" onClick={act(api.whatsappLink)}>

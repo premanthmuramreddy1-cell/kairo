@@ -54,3 +54,5 @@ export { isChange, loadRecipe, saveRecipe } from './revise.js';
 export { reviseWeb } from './web/build.js';
 export { recompose } from './studio.js';
 export { checkKeys, type KeyCheck } from './keycheck.js';
+export { findDue } from './dates.js';
+export { redactNumbers } from './whatsapp.js';

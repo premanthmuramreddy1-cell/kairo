@@ -20,6 +20,12 @@ export interface Watch {
   text?: string; // last page text, to say what is new
   changedAt?: number;
   pendingAlert?: RadarAlert; // a change nobody has received yet; delivered on a later tick, not re-fetched
+  updates?: WatchUpdate[]; // what was new, newest first
+}
+export interface WatchUpdate {
+  at: number;
+  summary: string;
+  lines: string[];
 }
 export interface RadarAlert {
   kind: 'reminder' | 'watch' | 'routine';
@@ -45,6 +51,8 @@ export function createRadar(opts: {
   // Return true only when someone received the alert. Anything else (false, a throw, no UI) keeps it pending.
   alert: (a: RadarAlert) => boolean;
   now?: () => number;
+  // Says in a sentence or two what the new lines mean; without it the lines speak for themselves.
+  summarize?: (label: string, lines: string[]) => Promise<string>;
 }) {
   const now = opts.now ?? Date.now;
   const doFetch = opts.fetch ?? fetch;
@@ -84,16 +92,22 @@ export function createRadar(opts: {
       // Removed while the page was loading: say nothing about a watch the user deleted.
       if (!(await load()).watches.some((x) => x.id === w.id)) return;
       const before = new Set((w.text ?? '').split('\n'));
+      // Clocks, view counts and cookie notices change on every visit and are not news.
+      const bare = (l: string) => l.replace(/\d+/g, '#').trim();
+      const old = new Set([...before].map(bare));
       const added = text
         .split('\n')
-        .filter((l) => l.trim().length > 3 && !before.has(l))
-        .slice(0, 2);
+        .map((l) => l.trim())
+        .filter((l) => l.length > 3 && !old.has(bare(l)) && !/cookie|subscribe|sign in|log in/i.test(l))
+        .slice(0, 8)
+        .map((l) => l.slice(0, 240));
+      const summary = added.length ? await opts.summarize?.(w.label, added).catch(() => '') : '';
+      const shown = summary?.trim().slice(0, 400) || `New: ${added.slice(0, 3).join(' · ').slice(0, 300)}`;
+      if (added.length) w.updates = [{ at: now(), summary: shown, lines: added }, ...(w.updates ?? [])].slice(0, 5);
       const alert: RadarAlert = {
         kind: 'watch',
         title: `${w.label} changed`,
-        body: added.length
-          ? `New: ${added.join(' · ').slice(0, 200)}`
-          : 'Something on the page changed. Have a look.',
+        body: shown || 'Something on the page changed. Have a look.',
         url: w.url,
       };
       // Not delivered (no UI open): keep it pending and store the new page, so it is not found as a change again.

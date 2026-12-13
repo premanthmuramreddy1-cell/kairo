@@ -20,7 +20,7 @@ import { EditQuestion, MessageActions } from './components/MessageActions';
 import { FileCard } from './components/FileCard';
 import { Home } from './components/Home';
 import { Markdown } from './components/Markdown';
-import { LiveBoard } from './components/LiveBoard';
+import { LiveBoard, stepCards } from './components/LiveBoard';
 import { Confetti } from './components/Confetti';
 import { savedAccent } from './components/Swatches';
 import { REMIXES } from './remix';
@@ -249,7 +249,7 @@ export function App() {
     () =>
       api.onEvent((e) => {
         if (e.type === 'alert') {
-          if (e.kind === 'whatsapp' || e.kind === 'reminder') setRailKey((k) => k + 1);
+          if (e.kind === 'whatsapp' || e.kind === 'reminder' || e.kind === 'watch') setRailKey((k) => k + 1);
           // Deadline Radar: toast in the app, desktop notification, and a spoken line if alerts are on.
           const key = Date.now() + Math.random();
           setToasts((t) => [...t.slice(-3), { ...e, key }]);
@@ -952,7 +952,10 @@ export function App() {
                   startedAt={activeLive.startedAt}
                   shots={shots.current.get(activeLive.runId)}
                 />
-                {activeLive.board && <LiveBoard {...activeLive.board} />}
+                {(() => {
+                  const cards = activeLive.board ?? stepCards(activeLive.steps);
+                  return cards && <LiveBoard {...cards} />;
+                })()}
                 {activeLive.thought && !activeLive.draft && (
                   <p className="live-thought">
                     <span>Thinking</span> {activeLive.thought}

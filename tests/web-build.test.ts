@@ -46,24 +46,23 @@ describe('building a game', () => {
     return { built, chat };
   };
 
-  it('writes the engine, the page and the game in one model call', async () => {
+  it('writes the engine, the page and the game, then asks once for a polish', async () => {
     const { built, chat } = await run([game]);
     const dir = built!.result.file!.path;
     expect(['index.html', 'kit.js', 'game.js'].every((f) => existsSync(join(dir, f)))).toBe(true);
-    expect(chat).toHaveBeenCalledTimes(1);
+    expect(chat).toHaveBeenCalledTimes(2);
   });
 
   it('asks again when the reply holds no usable game', async () => {
     const { built, chat } = await run(['sorry, no', game]);
     expect(built).toBeDefined();
-    expect(chat).toHaveBeenCalledTimes(2);
+    expect(chat).toHaveBeenCalledTimes(3);
   });
 
   it('runs the game and repairs it once when it throws', async () => {
     const errors = [['ReferenceError: speed is not defined'], []];
     const { built, chat } = await run([game, game.replace('update(g) {}', 'update(g) { g.add(1) }')], async () => errors.shift() ?? []);
-    expect(String(chat.mock.calls[1])).toBeDefined();
-    expect(chat).toHaveBeenCalledTimes(2);
+    expect(chat).toHaveBeenCalledTimes(3); // written, repaired, then offered a polish
     expect(readFileSync(join(built!.result.file!.path, 'game.js'), 'utf8')).toContain('g.add(1)');
     expect(built!.note).not.toContain('still reports');
   });

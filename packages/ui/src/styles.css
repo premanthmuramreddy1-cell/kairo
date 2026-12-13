@@ -549,6 +549,15 @@ a {
 .greeting .word { background-image: linear-gradient(100deg, var(--text) 45%, var(--accent) 75%, var(--accent-2)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
 [data-motion='off'] .ambient { animation: none; }
 @media (prefers-reduced-motion: reduce) { .ambient { animation: none; } }
+.updates h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent); margin: 4px 0 8px; }
+.updates > ul { list-style: none; margin: 0 0 16px; padding: 0; }
+.updates > ul > li { border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); background: linear-gradient(150deg, var(--glow), transparent 70%); border-radius: 14px; padding: 10px 12px; margin-bottom: 8px; animation: live-in 0.45s ease both; }
+.updates header { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.updates header a { font-weight: 600; color: inherit; }
+.updates time { color: var(--muted); font-size: 0.72rem; white-space: nowrap; }
+.updates p { margin: 4px 0; font-size: 0.85rem; line-height: 1.5; overflow-wrap: anywhere; }
+.updates summary { cursor: pointer; font-size: 0.75rem; color: var(--muted); }
+.updates details ul { margin: 6px 0 0; padding-left: 16px; font-size: 0.78rem; color: var(--muted); }
 .understood {
   flex-basis: 100%;
   margin: 0;

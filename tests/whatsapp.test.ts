@@ -203,7 +203,7 @@ describe('WhatsApp sorting', () => {
     await t.sockets[0].fire('connection.update', { connection: 'open' });
     await t.sockets[0].fire('messages.upsert', {
       type: 'notify',
-      messages: [msg('91@s.whatsapp.net', 'a', 'Exam on Monday')],
+      messages: [msg('91@s.whatsapp.net', 'a', 'Are you coming along')],
     });
     await t.wa.flush();
     expect(await t.wa.inbox()).toEqual([]); // waiting for another try
@@ -212,6 +212,16 @@ describe('WhatsApp sorting', () => {
     expect(t.classify).toHaveBeenCalledTimes(3);
     expect((await t.wa.inbox())[0].important).toBeUndefined();
     expect(t.alerts).toEqual([]);
+  });
+
+  it('still finds a plainly written date when no model answers', async () => {
+    const t = setup(vi.fn(async () => Promise.reject(new Error('all providers failed'))));
+    await t.wa.link();
+    await t.sockets[0].fire('connection.update', { connection: 'open' });
+    await t.sockets[0].fire('messages.upsert', { type: 'notify', messages: [msg('91@s.whatsapp.net', 'b', 'Exam on Monday')] });
+    for (let i = 0; i < 3; i++) await t.wa.flush();
+    expect((await t.wa.inbox())[0]).toMatchObject({ important: true, kind: 'exam' });
+    expect(t.alerts).toHaveLength(1);
   });
 
   it('tries again when the model fails once', async () => {

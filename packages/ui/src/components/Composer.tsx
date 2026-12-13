@@ -151,8 +151,17 @@ export function Composer({
     );
   }, [voice]);
 
+  const [queued, setQueued] = useState<string>();
+  useEffect(() => {
+    if (queued === undefined || running) return;
+    setQueued(undefined);
+    if (queued === focusKey) void send();
+  }, [running, queued, focusKey]);
   const send = async () => {
-    if ((!text.trim() && !chips.length) || running) return;
+    if (!text.trim() && !chips.length) return;
+    // Pressed Enter while a reply is coming: sent when it finishes, to this chat only.
+    if (running) return setNotice('Will send when this reply finishes.'), setQueued(focusKey);
+    setNotice('');
     const sent = chips.map((c) => c.id);
     if (await onSend(text, sent)) {
       learn(text);
