@@ -1,3 +1,5 @@
+import { findImage } from './web.js';
+import { loadImages } from './document.js';
 import { pdfHtml, type RichSection } from './pdf-html.js';
 import {
   PDFDocument,
@@ -163,6 +165,7 @@ export const pdfTool: Tool = {
     properties: {
       title: { type: 'string' },
       subtitle: { type: 'string' },
+      cover: { type: 'object', properties: { query: { type: 'string' } }, description: 'Picture for the cover: what to show' },
       theme: { type: 'string', enum: THEME_NAMES, description: 'Colour theme. Default midnight.' },
       sections: {
         ...sectionSchema,
@@ -203,7 +206,11 @@ export const pdfTool: Tool = {
 
     // The desktop app lays the page out as real HTML: cards, charts, any script or language.
     if (ctx.printPdf) {
+      // A picture for the cover page, when one can be found quickly.
+      const cover = isText(args.cover?.query) ? await findImage(ctx, args.cover.query) : undefined;
+      const coverPic = cover ? (await loadImages([cover.url], ctx)).pics.get(cover.url) : undefined;
       const html = pdfHtml({
+        cover: coverPic,
         title: args.title,
         subtitle: isText(args.subtitle) ? args.subtitle : undefined,
         palette: pal,

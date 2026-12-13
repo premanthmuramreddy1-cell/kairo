@@ -6,13 +6,15 @@ import { isText, need, saveNew, textList } from './util.js';
 import type { fetchImage } from './media.js';
 import { loadImages } from './document.js';
 import { findImage } from './web.js';
+import { deckHtml } from './deck-html.js';
+import { crc32, deflateSync } from 'node:zlib';
 
 // pptxgenjs ships CommonJS-shaped types; at runtime the ESM build's default export is the class itself.
 const PptxGenJS = ((pptxgenModule as any).default ?? pptxgenModule) as typeof pptxgenModule.default;
 type Slide = ReturnType<InstanceType<typeof PptxGenJS>['addSlide']>;
 type Picture = Awaited<ReturnType<typeof fetchImage>>;
 
-interface Theme {
+export interface Theme {
   bg: string;
   text: string;
   muted: string;
@@ -136,10 +138,10 @@ const LAYOUTS = [
   'quote',
   'timeline',
   'chart',
-  'sources', 'kpi'] as const;
+  'sources', 'kpi', 'cards'] as const;
 const CHART_TYPES = ['bar', 'pie', 'line', 'doughnut'] as const;
 type Layout = (typeof LAYOUTS)[number];
-interface SlideIn {
+export interface SlideIn {
   layout: Layout;
   title: string;
   subtitle?: string;
@@ -150,6 +152,8 @@ interface SlideIn {
   right?: string[];
   stat?: string;
   kpis?: { value: string; label: string }[];
+  takeaway?: string;
+  cards?: { heading: string; detail: string }[];
   caption?: string;
   image?: { url: string; query?: string; caption?: string; credit?: string };
   quote?: string;
@@ -199,6 +203,11 @@ export function checkSlides(
       problems.push(`${n}: two-column needs left and right items`);
     if (s?.layout === 'big-stat' && !isText(s.stat))
       problems.push(`${n}: big-stat needs a stat like "70%"`);
+    if (s?.layout === 'cards') {
+      const list = Array.isArray(s.cards) ? s.cards : [];
+      if (list.length < 2 || list.length > 4 || list.some((k) => !isText(k?.heading) || !isText(k?.detail) || k.heading.length > 48 || k.detail.length > 230))
+        problems.push(`${n}: cards needs 2-4 entries, each a short heading and a detail under 230 characters`);
+    }
     if (s?.layout === 'kpi') {
       const list = Array.isArray(s.kpis) ? s.kpis : [];
       if (list.length < 2 || list.length > 4 || list.some((k) => !isText(k?.value) || !isText(k?.label) || k.value.length > 12 || k.label.length > 60))
@@ -293,105 +302,6 @@ function capText(text: string, max: number): string {
   return (sp > max * 0.5 ? cut.slice(0, sp) : cut).trimEnd() + '…';
 }
 
-const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
-const PREVIEW_IMG_BUDGET = 8 * 1024 * 1024; // bytes of pictures inlined in the preview; the rest show a grey box
-
-// Self-contained HTML of the same slides (one 16:9 section each), so the app can show a deck without PowerPoint.
-export function slidesPreviewHtml(
-  title: string,
-  slides: SlideIn[],
-  c: Theme,
-  images: Map<number, Picture>,
-): string {
-  let budget = PREVIEW_IMG_BUDGET;
-  const list = (items?: string[]) => {
-    const t = textList(items);
-    return t.length ? `<ul>${t.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : '';
-  };
-  const pic = (i: number) => {
-    const p = images.get(i);
-    if (!p || p.data.length > budget) return '<div class="ph"></div>';
-    budget -= p.data.length;
-    return `<img src="data:${p.mime};base64,${p.data.toString('base64')}" alt="">`;
-  };
-  const body = (s: SlideIn, i: number) => {
-    const t = `<h2>${esc(s.title)}</h2>`;
-    switch (s.layout) {
-      case 'title':
-        return `<div class="mid"><h1>${esc(s.title)}</h1>${isText(s.subtitle) ? `<p class="sub">${esc(s.subtitle)}</p>` : ''}</div>`;
-      case 'section':
-        return `<div class="mid"><h1>${esc(s.title)}</h1></div>`;
-      case 'two-column':
-        return `${t}<div class="cols two"><div><h3>${esc(s.leftHeading ?? '')}</h3>${list(s.left)}</div><div><h3>${esc(s.rightHeading ?? '')}</h3>${list(s.right)}</div></div>`;
-      case 'kpi':
-        return `${t}<div class="kpis">${(s.kpis ?? []).map((k) => `<div><b>${esc(k.value)}</b><span>${esc(k.label)}</span></div>`).join('')}</div>`;
-      case 'big-stat':
-        return `${t}<div class="mid"><div class="stat">${esc(s.stat)}</div>${isText(s.caption) ? `<p class="sub">${esc(s.caption)}</p>` : ''}</div>`;
-      case 'image':
-        return `${t}<div class="cols">${images.has(i) ? `<figure>${pic(i)}${isText(s.image?.caption) ? `<figcaption>${esc(s.image!.caption)}</figcaption>` : ''}</figure>` : ''}<div>${list(s.bullets)}</div></div>`;
-      case 'quote':
-        return `<div class="mid"><blockquote>“${esc(s.quote)}”</blockquote>${isText(s.attribution) ? `<p class="sub">— ${esc(s.attribution)}</p>` : ''}</div>`;
-      case 'timeline':
-        return `${t}<ol class="tl">${(s.events ?? []).map((e) => `<li><b>${esc(e.label)}</b><span>${esc(e.text)}</span></li>`).join('')}</ol>`;
-      case 'chart': {
-        const ch = s.chart!;
-        const max = Math.max(...ch.series.flatMap((x) => x.values), 1);
-        return `${t}<div class="bars">${ch.labels
-          .map(
-            (l, k) =>
-              `<div class="bar"><span>${esc(l)}</span>${ch.series.map((x) => `<i style="width:${Math.max(2, (Math.abs(x.values[k]) / max) * 100)}%">${esc(x.values[k])}</i>`).join('')}</div>`,
-          )
-          .join('')}</div>`;
-      }
-      case 'sources':
-        return `${t}${list(s.sources)}`;
-      default: {
-        const items = textList(s.bullets);
-        return asCards(items) && items.length
-          ? `${t}<ul class="cards${items.length > 3 ? ' wide' : ''}">${items.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>`
-          : `${t}${list(s.bullets)}`;
-      }
-    }
-  };
-  const vars = (t: Theme) => `--bg:#${t.bg};--text:#${t.text};--accent:#${t.accent};--accent2:#${t.accent2};--muted:#${t.muted};--surface:#${t.surface}`;
-  const css = `:root{${vars(c)}}
-*{box-sizing:border-box}body{margin:0;padding:24px;background:#888;display:flex;flex-direction:column;align-items:center;gap:24px;font-family:${c.body},sans-serif}
-section{width:min(960px,100%);aspect-ratio:16/9;background:var(--bg);color:var(--text);padding:5% 6%;position:relative;overflow:hidden;container-type:inline-size;box-shadow:0 4px 20px #0006}
-h1,h2,h3{font-family:${c.head},serif;margin:0}h1{font-size:6cqw;color:var(--text)}h2{font-size:3.6cqw;margin-bottom:3cqw;border-left:.6cqw solid var(--accent);padding-left:1.6cqw}h3{font-size:2.2cqw;color:var(--accent2);margin-bottom:1cqw}
-ul{margin:0;padding-left:2.4cqw;font-size:2.4cqw;line-height:1.5}li::marker{color:var(--accent)}.sub{font-size:2.6cqw;color:var(--muted)}.mid{height:100%;display:flex;flex-direction:column;justify-content:center}
-.mid h1{border-bottom:.5cqw solid var(--accent);padding-bottom:1.5cqw;width:fit-content;max-width:100%}.cols{display:flex;gap:4cqw}.cols>*{flex:1}figure{margin:0}img,.ph{width:100%;max-height:48cqw;object-fit:contain;display:block;background:var(--surface)}.ph{height:24cqw}figcaption{font-size:1.6cqw;color:var(--muted);margin-top:.8cqw}
-.stat{font-size:14cqw;font-weight:700;color:var(--accent);font-family:${c.head},serif}blockquote{margin:0;font-size:3.6cqw;font-style:italic;font-family:${c.head},serif}.tl{font-size:2.3cqw;line-height:1.6;padding-left:2.4cqw}.tl b{color:var(--accent)}
-.bar{display:flex;align-items:center;gap:1.5cqw;font-size:2cqw;margin:.8cqw 0}.bar span{flex:none;width:16cqw;color:var(--muted)}.bar i{font-style:normal;background:var(--accent);color:var(--bg);padding:.4cqw 1cqw;border-radius:.4cqw;white-space:nowrap}.bar i+i{background:var(--accent2)}
-.n{position:absolute;right:2.5%;bottom:3%;font-size:1.6cqw;color:var(--muted)}
-.cards{list-style:none;padding:0;display:grid;gap:1.6cqw;counter-reset:card}.cards.wide{grid-template-columns:1fr 1fr}
-.cards li{counter-increment:card;display:flex;align-items:center;gap:2cqw;min-height:11.5cqw;padding:1.4cqw 2cqw;background:var(--surface);border-left:.6cqw solid var(--accent);border-radius:.8cqw;font-size:2.3cqw;line-height:1.4}
-.cards li:nth-child(even){border-color:var(--accent2)}.cards li::before{content:counter(card,decimal-leading-zero);font-weight:700;font-size:2.8cqw;font-family:${c.head},serif;color:var(--accent)}.cards li:nth-child(even)::before{color:var(--accent2)}
-.two>div{background:var(--surface);border-top:.6cqw solid var(--accent);border-radius:.8cqw;padding:2.4cqw;min-height:34cqw}.two>div+div{border-color:var(--accent2)}
-.tl{list-style:none;padding:0;display:flex;gap:1.4cqw;margin-top:6cqw}.tl li{flex:1;border-top:.5cqw solid var(--accent);padding-top:2cqw;position:relative;line-height:1.4}.tl li::before{content:"";position:absolute;top:-1.15cqw;left:0;width:1.8cqw;height:1.8cqw;border-radius:50%;background:var(--accent)}.tl b{display:block;font-size:2.8cqw}
-body.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));align-content:start}body.grid section{cursor:pointer}
-section:fullscreen{width:100vw;border:0}
-.kpis{display:flex;gap:2cqw;margin-top:5cqw}.kpis div{flex:1;text-align:center;background:var(--surface);border-top:.6cqw solid var(--accent);border-radius:.8cqw;padding:5cqw 1cqw}.kpis b{display:block;font-size:6cqw;color:var(--accent)}.kpis span{font-size:2cqw;color:var(--muted)}
-.bar-hint{position:fixed;left:8px;bottom:6px;font:12px sans-serif;color:#fff;background:#0009;border-radius:6px;padding:3px 8px}`;
-  // Theme switching reuses the deck's own variables, so every slide changes at once.
-  const themes = JSON.stringify([vars(c), ...Object.values(THEMES).map(vars)]);
-  const controls = `<div class="bar-hint">← → move · G grid · F fullscreen · T theme</div><script>
-const s=[...document.querySelectorAll('section')],t=${themes};let i=0,k=0;
-const go=n=>{i=Math.max(0,Math.min(s.length-1,n));s[i].scrollIntoView({block:'center',behavior:'smooth'})};
-addEventListener('keydown',e=>{const key=e.key.toLowerCase();
-if(key==='arrowright'||key==='arrowdown'||key===' '){e.preventDefault();go(i+1)}
-else if(key==='arrowleft'||key==='arrowup'){e.preventDefault();go(i-1)}
-else if(key==='g')document.body.classList.toggle('grid')
-else if(key==='f')document.fullscreenElement?document.exitFullscreen():s[i].requestFullscreen()
-else if(key==='t')document.documentElement.style.cssText=t[k=(k+1)%t.length]});
-s.forEach((el,n)=>el.addEventListener('click',()=>{const was=document.body.classList.remove('grid');i=n;el.scrollIntoView({block:'center'})}));
-document.addEventListener('fullscreenchange',()=>document.fullscreenElement||go(i));
-</script>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${css}</style></head><body>${slides
-    .map((s, i) => `<section aria-label="Slide ${i + 1}">${body(s, i)}<span class="n">${i + 1}</span></section>`)
-    .join('')}${controls}</body></html>`;
-}
-
 // Sources lists paginate at 8 per slide; a top-level sources list appends one Sources slide.
 export function expandSlides(slides: SlideIn[], topSources?: string[]): SlideIn[] {
   const out: SlideIn[] = [];
@@ -430,6 +340,35 @@ const tinySlice = (values: number[]) => {
 // Cards suit up to six short points.
 const asCards = (items: string[]) => items.length <= 6 && items.every((t) => t.length <= 150);
 
+// A soft diagonal wash with an accent glow, as a small PNG the slide stretches to fill.
+function backdrop(c: Theme): string {
+  const w = 160, h = 90;
+  const rgb = (hex: string) => [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const base = rgb(c.bg), glow = rgb(c.accent), low = rgb(c.accent2);
+  const rows = Buffer.alloc(h * (w * 3 + 1));
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const top = Math.max(0, 1 - Math.hypot((x - w * 0.9) / (w * 0.6), (y + h * 0.1) / (h * 0.8))) * 0.24;
+      const bottom = Math.max(0, 1 - Math.hypot(x / (w * 0.55), (y - h * 1.1) / (h * 0.75))) * 0.18;
+      for (let k = 0; k < 3; k++)
+        rows[y * (w * 3 + 1) + 1 + x * 3 + k] = Math.round(base[k] + (glow[k] - base[k]) * top + (low[k] - base[k]) * bottom);
+    }
+  const block = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  head.set([8, 2, 0, 0, 0], 8);
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), block('IHDR', head), block('IDAT', deflateSync(rows)), block('IEND', Buffer.alloc(0))]);
+  return `image/png;base64,${png.toString('base64')}`;
+}
+
 function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, Picture>) {
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_WIDE'; // 13.33 x 7.5 in
@@ -456,7 +395,9 @@ function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, P
       { ...base, x, y, w, h, fontSize: size, valign: 'top', paraSpaceAfter: 10 },
     );
   const panel = (slide: Slide, x: number, y: number, w: number, h: number, edge = c.accent) => {
-    slide.addShape(pptx.ShapeType.rect, { x, y, w, h, fill: { color: c.surface }, line: { color: c.surface } });
+    // pptxgenjs rewrites the shadow it is given, so each shape gets its own.
+    const shadow = { type: 'outer' as const, blur: 14, offset: 5, angle: 90, color: '000000', opacity: 0.22 };
+    slide.addShape(pptx.ShapeType.rect, { x, y, w, h, fill: { color: c.surface }, line: { color: c.surface }, shadow });
     slide.addShape(pptx.ShapeType.rect, { x, y, w: 0.09, h, fill: { color: edge }, line: { color: edge } });
   };
   // Short points become numbered cards that fill the slide; long ones stay a plain list so they still fit.
@@ -478,6 +419,8 @@ function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, P
       slide.addText(text, { ...base, x: x + 1.1, y, w: w - 1.25, h, fontSize: cols === 1 ? 22 : 17, valign: 'middle' });
     });
   };
+  const takeaway = (slide: Slide, text: string) =>
+    slide.addText(text, { ...base, x: 0.6, y: 1.2, w: W - 1.2, h: 0.42, fontSize: 15, color: c.muted, italic: true });
   const heading = (slide: Slide, text: string) => {
     slide.addText(text, {
       ...base,
@@ -533,11 +476,37 @@ function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, P
   const footerTitle = title.length > 60 ? `${title.slice(0, 57)}...` : title;
   let sectionNo = 0;
 
+  const wash = backdrop(c);
   slides.forEach((s, i) => {
     const slide = pptx.addSlide();
-    slide.background = { color: c.bg };
+    slide.background = { data: wash };
+    const cover = s.layout === 'title' ? images.get(i) : undefined;
+    if (isText(s.takeaway) && s.layout !== 'title') takeaway(slide, s.takeaway);
     switch (s.layout) {
+      case 'cards': {
+        heading(slide, s.title);
+        const list = s.cards ?? [];
+        const w = (W - 1.2 - 0.24 * (list.length - 1)) / list.length;
+        list.forEach((card, n) => {
+          const x = 0.6 + n * (w + 0.24);
+          const tone = n % 2 ? c.accent2 : c.accent;
+          panel(slide, x, 1.95, w, 4.75, tone);
+          slide.addText(String(n + 1).padStart(2, '0'), { ...base, ...headFont, x: x + 0.25, y: 2.2, w: w - 0.4, h: 0.8, fontSize: 30, color: tone });
+          slide.addText(card.heading, { ...base, ...headFont, x: x + 0.25, y: 3.05, w: w - 0.4, h: 0.9, fontSize: list.length > 3 ? 17 : 20, valign: 'top' });
+          slide.addText(card.detail, { ...base, x: x + 0.25, y: 4.0, w: w - 0.42, h: 2.55, fontSize: list.length > 3 ? 13 : 15, color: c.text, valign: 'top', lineSpacingMultiple: 1.15 });
+        });
+        break;
+      }
       case 'title':
+        if (cover) {
+          const white = { ...base, color: 'FFFFFF' };
+          slide.addImage({ data: `data:${cover.mime};base64,${cover.data.toString('base64')}`, x: 0, y: 0, w: cover.width / 100, h: cover.height / 100, sizing: { type: 'cover', w: W, h: 7.5 } });
+          slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: W, h: 7.5, fill: { color: '000000', transparency: 45 }, line: { type: 'none' } });
+          slide.addText(s.title, { ...white, fontFace: c.head, bold: true, x: 0.9, y: 2.0, w: W - 3, h: 2.3, fontSize: s.title.length <= 40 ? 54 : 42, valign: 'bottom' });
+          rule(slide, 1.0, 4.5, 1.8);
+          if (s.subtitle) slide.addText(s.subtitle, { ...white, x: 0.9, y: 4.75, w: W - 3, h: 1.2, fontSize: 22, valign: 'top' });
+          break;
+        }
         slide.addShape(pptx.ShapeType.rect, {
           x: 8.9,
           y: 0,
@@ -901,6 +870,7 @@ export function repairSlide(s: SlideIn): SlideIn[] {
   if (!checkSlides([s]).problems.length) return [s];
   const title = capText(isText(s?.title) ? s.title : '', 70);
   const events = Array.isArray(s?.events) ? s.events.map((e) => `${e?.label ?? ''}: ${e?.text ?? ''}`) : [];
+  events.push(...(Array.isArray(s?.cards) ? s.cards.map((c) => `${c?.heading ?? ''}: ${c?.detail ?? ''}`) : []));
   const items = [...textList(s?.bullets), ...textList(s?.left), ...textList(s?.right), ...events]
     .concat([s?.stat, s?.caption, s?.quote, s?.subtitle].filter(isText))
     .flatMap((t) => t.match(/\S.{0,138}(?=\s|$)|\S{1,139}/g) ?? []); // long points wrap onto more lines
@@ -915,9 +885,10 @@ async function addPictures(slides: unknown, ctx: Pick<ToolContext, 'fetch' | 'si
   if (!Array.isArray(slides)) return;
   await Promise.all(
     slides.map(async (s: SlideIn) => {
-      if (s?.layout !== 'image' || !isText(s.image?.query) || isText(s.image?.url)) return;
+      if ((s?.layout !== 'image' && s?.layout !== 'title') || !isText(s.image?.query) || isText(s.image?.url)) return;
       const found = await findImage(ctx, s.image!.query!);
       if (found) s.image = { ...s.image, url: found.url, credit: found.credit };
+      else if (s.layout === 'title') delete s.image;
       else s.layout = textList(s.bullets).length ? 'bullets' : 'section';
     }),
   );
@@ -1032,7 +1003,7 @@ export const presentationTool: Tool = {
     const notes: string[] = [];
     const picSlides = slides
       .map((s, i) => ({ s, i }))
-      .filter(({ s }) => s.layout === 'image' && s.image);
+      .filter(({ s }) => (s.layout === 'image' || s.layout === 'title') && isText(s.image?.url));
     const { pics, failed } = await loadImages(
       picSlides.map(({ s }) => s.image!.url),
       ctx,
@@ -1058,7 +1029,7 @@ export const presentationTool: Tool = {
     );
     // pptxgenjs has no bullet colour option; Keynote then draws bullets black. Set accent bullets explicitly.
     for (const f of slideFiles) {
-      const xml = await zip.file(f)!.async('string');
+      const xml = (await zip.file(f)!.async('string')).replace('</p:clrMapOvr>', '</p:clrMapOvr><p:transition spd="med"><p:fade/></p:transition>');
       zip.file(
         f,
         xml.replaceAll(
@@ -1071,7 +1042,7 @@ export const presentationTool: Tool = {
 
     const saved = saveNew(ctx.outDir, args.title, 'pptx', data, ctx.versions);
     const preview = saved.path.replace(/\.pptx$/, '.preview.html');
-    writeFileSync(preview, slidesPreviewHtml(args.title, slides, theme, images));
+    writeFileSync(preview, deckHtml(args.title, slides, [theme, ...Object.values(THEMES)], images));
     const summary = `${slides.length} slides, ${themeName} theme`;
     const warn = notes.length ? ` Not fully done: ${notes.join('; ')}.` : '';
     return {

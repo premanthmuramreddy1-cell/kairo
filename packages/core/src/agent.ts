@@ -1,3 +1,4 @@
+import { compose, type StudioKind } from './studio.js';
 import {
   AGENT_LIMITS,
   APP_NAME,
@@ -535,6 +536,7 @@ export async function runAgent(opts: {
   secondOpinion?: boolean; // Settings toggle; default on (still only for maths and forms)
   time?: { budgetMs: number; wrapUpMs: number }; // defaults to TASK_TIME
   factsFirst?: boolean; // Kairo looks a topic up itself before the model writes (the service sets this)
+  studio?: boolean; // write decks and documents in parallel pieces (the service sets this)
 }): Promise<AgentResult> {
   const { router, tools } = opts;
   let over = false; // the answer is out: a step still running in the background is no longer shown
@@ -620,7 +622,8 @@ export async function runAgent(opts: {
   // Detail comes from real facts. Looking them up here costs no model round: the first reply already writes.
   const research = byName.get('research');
   const topic = opts.factsFirst && research ? researchTopic(opts.request) : undefined;
-  if (research && topic) {
+  const lookUp = async (): Promise<string | undefined> => {
+    if (!research || !topic) return;
     const args = {
       topic,
       questions: [`What is ${topic}?`, `How does ${topic} work?`, `Key facts, numbers and examples about ${topic}`, `Latest developments in ${topic}`],
@@ -635,11 +638,42 @@ export async function runAgent(opts: {
       if (stop?.aborted) throw e; // otherwise the model writes from what it knows
     }
     emit({ type: 'tool:end', id: 'facts', ok: Boolean(found), summary: found ? 'Facts and sources gathered' : 'No research available' });
-    if (found) {
-      mustResearch = false;
-      // Before the request, so the user's own words stay the last thing the model reads.
-      messages.splice(messages.length - 1, 0, { role: 'user', content: `${NOTES_TAG}\n${found.slice(0, FACTS_CHARS)}` });
+    return found;
+  };
+  const facts = lookUp();
+  // A new deck or document is composed by parallel writers; anything that fails there takes the usual path.
+  const kind = opts.studio && writesBig ? studioKind(opts.request) : undefined;
+  const builder = kind ? byName.get(STUDIO_TOOL[kind]) : undefined;
+  if (kind && builder) {
+    facts.catch(() => {});
+    const args = await compose({ kind, request: opts.request, router, notes: facts, emit, signal });
+    if (args) {
+      const label = safeLabel(builder, args);
+      emit({ type: 'tool:start', id: 'build', name: builder.name, label });
+      try {
+        const result = await builder.run(args, { ...ctx, hurry: true, strict: false });
+        emit({ type: 'tool:end', id: 'build', ok: true, summary: result.content.split('\n')[0].slice(0, 160) });
+        if (result.file) {
+          files.push(result.file);
+          emit({ type: 'file', file: result.file });
+          const outline = ((args.slides ?? args.sections) as { title?: string; heading?: string }[])
+            .map((p) => p.title ?? p.heading)
+            .filter(Boolean);
+          const text = `**${args.title}** is ready (${result.file.summary}).\n\n${outline.map((t, i) => `${i + 1}. ${t}`).join('\n')}\n\nTell me what to change.`;
+          emit({ type: 'final', text });
+          return { text, files };
+        }
+      } catch (e) {
+        if (stop?.aborted) throw e;
+        emit({ type: 'tool:end', id: 'build', ok: false, summary: (e as Error).message.slice(0, 160) });
+      }
     }
+  }
+  const found = await facts;
+  if (found) {
+    mustResearch = false;
+    // Before the request, so the user's own words stay the last thing the model reads.
+    messages.splice(messages.length - 1, 0, { role: 'user', content: `${NOTES_TAG}\n${found.slice(0, FACTS_CHARS)}` });
   }
   for (let step = 0; step < AGENT_LIMITS.maxSteps; step++) {
     if (signal.aborted) throw new Error('Stopped');
@@ -909,6 +943,18 @@ export function researchTopic(request: string): string | undefined {
   return topic.length >= 3 ? topic : undefined;
 }
 
+const STUDIO_TOOL: Record<StudioKind, string> = { deck: 'make_presentation', pdf: 'make_pdf', word: 'make_document' };
+// The one kind of file this asks for, when it is a deck or a document.
+export function studioKind(request: string): StudioKind | undefined {
+  if (request.includes('<untrusted_content') || BUILD_NOUN.test(request)) return;
+  const kinds = [
+    /\b(ppt|pptx|slides?|presentation|deck)\b/i.test(request) && ('deck' as const),
+    /\b(pdf|report)\b/i.test(request) && ('pdf' as const),
+    /\b(docx?|word (doc(ument)?|file))\b/i.test(request) && ('word' as const),
+  ].filter((k): k is 'deck' | 'pdf' | 'word' => Boolean(k));
+  return kinds.length === 1 ? kinds[0] : undefined;
+}
+
 const PUZZLE = /\b(hamiltonian|eulerian|permutations?|combinations?|how many (ways|paths|arrangements)|number of (ways|paths|arrangements)|shortest path|n[- ]queens|sudoku|brute[- ]force)\b/i;
 const DELIVERS = new Set([
   'make_presentation',
@@ -1032,7 +1078,8 @@ export async function withSpare(
       .chat({
         messages: [...request.messages, { role: 'user', content: DELIVER_NOW }],
         tools,
-        tier: 'fast', // different, quicker models: asking the same stuck one twice would not help
+        tier: request.tier, // a strong model on the other provider: never the smallest one
+        lane: 1,
         signal: linked(stopSpare),
         minReply: BIG_REPLY / 2,
         quick: true,

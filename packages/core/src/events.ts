@@ -26,6 +26,12 @@ export interface PlanStep {
   status: 'todo' | 'doing' | 'done';
 }
 
+export interface LiveItem {
+  title: string;
+  lines: string[];
+  done: boolean;
+}
+
 // Everything the UI is told while Kairo works (Thought Stream + file cards).
 export type KairoEvent = (
   | { type: 'start'; runId: string; threadId: string }
@@ -53,6 +59,7 @@ export type KairoEvent = (
   | { type: 'export'; runId: string; path: string } // opens the save dialog (desktop) or a download (web)
   | { type: 'draft'; runId: string; text: string } // the answer so far while it streams; '' clears it. Never saved.
   | { type: 'thought'; runId: string; text: string } // the model's reasoning so far. Never saved.
+  | { type: 'live'; runId: string; title: string; items: LiveItem[] } // a file taking shape. Never saved.
   | { type: 'final'; runId: string; text: string }
   | {
       type: 'review';

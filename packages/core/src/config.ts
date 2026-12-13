@@ -40,6 +40,7 @@ const STRONG_FREE: Route[] = [
   // Strong and fast first: the 550B model answers well but often takes 20-60s, which made every answer feel slow.
   { provider: 'groq', model: 'openai/gpt-oss-120b', effort: 'medium' }, // high risks the 60s budget
   { provider: 'gemini', model: 'gemini-flash-latest' },
+  { provider: 'gemini', model: 'gemini-flash-lite-latest' }, // its own quota: still answers when Flash is spent
   { provider: 'nvidia', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
   // Last: the 550B models often take 20-60s, longer than a whole task may.
   { provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b' }, // largest free model with tool calls

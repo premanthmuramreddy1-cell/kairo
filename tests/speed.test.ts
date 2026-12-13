@@ -2,6 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   createRouter,
   asksForFile,
+  grounded,
+  compose,
+  parseJson,
+  relevant,
+  tidy,
   researchTopic,
   checkWeb,
   deckGaps,
@@ -240,11 +245,11 @@ describe('files arrive inside the limit', () => {
   // The strong model answers after `fullMs`, the fast one after `spareMs`.
   const router = (fullMs: number, spareMs: number, spareArgs = '{"v":"short"}') => {
     const chat = vi.fn(
-      ({ tier, signal }: Parameters<Router['chat']>[0]) =>
+      ({ lane, signal }: Parameters<Router['chat']>[0]) =>
         new Promise<Awaited<ReturnType<Router['chat']>>>((done, fail) => {
           const t = setTimeout(
-            () => done(call('make_presentation', tier === 'fast' ? spareArgs : '{"v":"full"}')),
-            tier === 'fast' ? spareMs : fullMs,
+            () => done(call('make_presentation', lane ? spareArgs : '{"v":"full"}')),
+            lane ? spareMs : fullMs,
           );
           signal?.addEventListener('abort', () => (clearTimeout(t), fail(signal.reason)));
         }),
@@ -270,8 +275,8 @@ describe('files arrive inside the limit', () => {
   });
 
   it('never swaps out an answer that is already streaming into the chat', async () => {
-    const chat = vi.fn(async ({ tier, onText }: Parameters<Router['chat']>[0]) => {
-      if (tier === 'fast') return call('make_presentation', '{"v":"short"}');
+    const chat = vi.fn(async ({ lane, onText }: Parameters<Router['chat']>[0]) => {
+      if (lane) return call('make_presentation', '{"v":"short"}');
       onText?.('def reverse(');
       await new Promise((r) => setTimeout(r, 250));
       return { message: { role: 'assistant' as const, content: 'the code' }, provider: 'groq' as const, model: 'm' };
@@ -395,5 +400,59 @@ describe('facts before writing', () => {
     expect(seen).toHaveLength(1);
     expect(seen[0].at(-2)!.content).toContain('Tides come from gravity');
     expect(seen[0].at(-1)!.content).toBe('what is a tide?');
+  });
+});
+
+describe('writing a deck in parallel pieces', () => {
+  const reply = (content: string) => ({ message: { role: 'assistant' as const, content }, provider: 'groq' as const, model: 'm' });
+  const outline = JSON.stringify({ title: 'Black holes', slides: Array.from({ length: 6 }, (_, i) => ({ title: `S${i}`, layout: 'bullets' })) });
+
+  it('plans once, writes the groups side by side, and reports them as they land', async () => {
+    let running = 0;
+    let most = 0;
+    const events: any[] = [];
+    const router = {
+      chat: async ({ messages }: Parameters<Router['chat']>[0]) => {
+        if (String(messages[0].content).includes('presentation director')) return reply(outline);
+        most = Math.max(most, ++running);
+        await new Promise((r) => setTimeout(r, 20));
+        running--;
+        const asked = JSON.parse(String(messages[1].content).split('cover:\n')[1].split('\n\n')[0]);
+        return reply(JSON.stringify({ slides: asked.map((p: any) => ({ layout: 'bullets', title: p.title, bullets: ['a', 'b', 'c'] })) }));
+      },
+    } as unknown as Router;
+    const deck = await compose({ kind: 'deck', request: 'make a ppt on black holes', router, notes: Promise.resolve(undefined), emit: (e) => events.push(e) });
+    expect(most).toBe(2);
+    expect(deck!.slides).toHaveLength(7); // the cover and six written slides, in order
+    expect(deck!.slides[6].title).toBe('S5');
+    const last = events.filter((e) => e.type === 'live').at(-1);
+    expect(last.items.every((i: any) => i.done && i.lines.length)).toBe(true);
+  });
+
+  it('gives up cleanly when no outline can be had, so the usual path takes over', async () => {
+    const router = { chat: async () => reply('sorry') } as unknown as Router;
+    await expect(compose({ kind: 'deck', request: 'x', router, notes: Promise.resolve(undefined), emit: () => {} })).resolves.toBeUndefined();
+  });
+
+  it('reads JSON wrapped in chatter or with a trailing comma', () => {
+    expect(parseJson('Here you go:\n```json\n{"a":[1,2,],}\n```')).toEqual({ a: [1, 2] });
+  });
+
+  it('turns word-statistics and decorative numbers into real slides', () => {
+    expect(tidy({ layout: 'kpi', kpis: [{ value: 'Paradox', label: 'x' }, { value: '12', label: 'y' }] }, 's').layout).toBe('cards');
+    expect(tidy({ layout: 'big-stat', stat: '100%', caption: 'c' }, 'black holes')).toMatchObject({ layout: 'image', image: { query: 'black holes' } });
+  });
+
+  it('keeps only dates and numbers the research contains', () => {
+    const notes = 'Launched in 2021. The mirror is 6.5 m wide with 18 segments.';
+    const timeline = { layout: 'timeline', events: [{ label: '1996' }, { label: '2021' }, { label: '2025' }, { label: '2021' }] };
+    expect(grounded(timeline, notes)!.events.map((e: any) => e.label)).toEqual(['1996', '2021', '2021']);
+    expect(grounded({ layout: 'kpi', kpis: [{ value: '6.5 m' }, { value: '18' }, { value: '900' }] }, notes)!.kpis).toHaveLength(2);
+    expect(grounded({ layout: 'big-stat', stat: '42%' }, notes)).toBeUndefined();
+    expect(grounded({ layout: 'big-stat', stat: '42%' }, undefined)).toBeDefined();
+  });
+
+  it('drops sources that only share one word with the subject', () => {
+    expect(relevant(['Black hole — https://w/Black_hole', 'Black | Description — https://b/black-color'], 'Black Holes')).toEqual(['Black hole — https://w/Black_hole']);
   });
 });

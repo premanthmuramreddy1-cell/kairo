@@ -176,6 +176,8 @@ export function createKairo(opts: {
     getKey: keystore.getKey,
     fetch: doFetch,
     ollamaModel: () => localModel,
+    onAttempt: (note) =>
+      void appendFile(join(opts.dataDir, 'runs.log'), `${new Date().toISOString()} attempt ${note.slice(0, 200)}\n`).catch(() => {}),
   });
   const listeners = new Set<(e: KairoEvent) => boolean | void>();
   const runs = new Map<string, AbortController>();
@@ -525,7 +527,7 @@ export function createKairo(opts: {
     const emit = (e: any) => {
       const ev = { ...e, runId, at: Date.now() } as KairoEvent; // at: Time-Travel Log timeline
       if (ev.type === 'error') failure ??= ev.message;
-      if (!['thinking', 'screenshot', 'draft', 'thought'].includes(ev.type)) steps.push(ev);
+      if (!['thinking', 'screenshot', 'draft', 'thought', 'live'].includes(ev.type)) steps.push(ev);
       trace(runId, ev);
       broadcast(ev);
     };
@@ -602,6 +604,7 @@ export function createKairo(opts: {
           hasProject,
           secondOpinion: secondOpinion !== false,
           factsFirst: !opts.fetch, // only on the real network, like the connection warm-up
+          studio: !opts.fetch,
           skills: savedSkills,
           memories: notes.slice(0, 60).map((n) => n.text),
           profileFields: Object.keys(savedProfile),

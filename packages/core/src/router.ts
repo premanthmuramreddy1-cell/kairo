@@ -74,6 +74,12 @@ export interface Router {
     onText?: (soFar: string) => void;
     // The model's reasoning so far, for the live "thinking" view (only providers that send it).
     onThought?: (soFar: string) => void;
+    // A small job reserves only what it needs: per-minute limits count the whole reply allowance.
+    maxTokens?: number;
+    json?: boolean; // the reply must be a JSON object
+    // Parallel calls pass different lanes, so they start on different providers instead of queueing on one.
+    lane?: number;
+    effort?: 'low' | 'medium' | 'high'; // overrides the route's own
     // A file is being written against the clock: think little, spend the time writing.
     quick?: boolean;
     // The least room the reply needs; a provider with less is asked only after the others.
@@ -303,6 +309,7 @@ export function createRouter(opts: {
   timeoutMs?: number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   ollamaModel?: () => string | undefined; // local model the user picked in Settings; read on every fallback
+  onAttempt?: (note: string) => void; // how long each model took and why one was passed over
 }): Router {
   const doFetch = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now;
@@ -388,12 +395,14 @@ export function createRouter(opts: {
   // another sits unused. Each entry is when that provider last answered.
   const served: Partial<Record<Brain, number>> = {};
   let answers = 0;
-  const spread = (list: Candidate[], routes: Route[], tier: Tier, prefer?: Brain): Candidate[] => {
+  const spread = (list: Candidate[], routes: Route[], tier: Tier, prefer?: Brain, lane = 0): Candidate[] => {
     const peer = (c: Candidate) =>
       SPREAD.includes(c.provider) &&
       ROUTES[tier].some((r) => r.provider === c.provider && r.model === c.model);
     const rank = (c: Candidate) => (c.provider === prefer ? -1 : (served[c.provider] ?? 0));
-    const peers = list.filter(peer).sort((a, b) => rank(a) - rank(b));
+    const sorted = list.filter(peer).sort((a, b) => rank(a) - rank(b));
+    const turns = sorted.length ? lane % sorted.length : 0;
+    const peers = [...sorted.slice(turns), ...sorted.slice(0, turns)];
     let i = 0;
     return list.map((c) => (peer(c) ? peers[i++] : c));
   };
@@ -503,7 +512,7 @@ export function createRouter(opts: {
         ];
       });
     },
-    async chat({ messages, tools, tier, signal, onWait, avoid, onText, onThought, prefer, minReply = 0, quick }) {
+    async chat({ messages, tools, tier, signal, onWait, avoid, onText, onThought, prefer, minReply = 0, quick, lane = 0, effort: asked_effort, maxTokens, json }) {
       let shown = false; // partial text reached the UI; a fallback must clear it first
       const show = onText && ((t: string) => ((shown = t !== ''), onText(t)));
       // The tier's own models first, then the other tier's, so a busy tier doesn't fail the task.
@@ -516,8 +525,8 @@ export function createRouter(opts: {
       const problems: string[] = [];
       const size = estimateTokens(messages, tools);
       // Groq counts the reply allowance against its per-minute limit, so it is sized to what is left.
-      const need = (provider: Brain) =>
-        size + (provider === 'groq' ? Math.min(GROQ_MIN_REPLY, MAX_TOKENS[tier]) : MAX_TOKENS[tier]);
+      const cap = Math.min(MAX_TOKENS[tier], maxTokens ?? Infinity);
+      const need = (provider: Brain) => size + (provider === 'groq' ? Math.min(GROQ_MIN_REPLY, cap) : cap);
       // Too big for Groq's limit: asked only after everyone else, in case its real limit is higher.
       const cramped: Candidate[] = [];
       let lastResort = false;
@@ -540,7 +549,7 @@ export function createRouter(opts: {
         race?: Race,
       ): Promise<RouterReply | undefined> => {
         const { provider, model, key, id } = c;
-        const effort = c.effort;
+        const effort = asked_effort ?? c.effort;
         const dead = key !== undefined && rejected.has(`${provider}:${key}`);
         const why = ignoreCooldown && !dead ? undefined : blocked(c);
         if (why) {
@@ -549,7 +558,7 @@ export function createRouter(opts: {
           return;
         }
         // How long a reply Groq has room for; too little, and it is skipped without spending a request.
-        let allowance = MAX_TOKENS[tier];
+        let allowance = cap;
         if (provider === 'groq') {
           const q = quota[id];
           const limit = q && q.until > now() ? q.tokens : (tokenLimit[id] ?? GROQ_FREE_TPM);
@@ -642,10 +651,11 @@ export function createRouter(opts: {
                 messages: body.map(({ native: _, ...m }) => m),
                 ...(tools?.length ? { tools } : {}),
                 // Gemini takes much longer replies, so detailed files are not cut off at the cap.
-                max_tokens: provider === 'gemini' && tier !== 'fast' ? GEMINI_MAX_TOKENS : allowance,
+                max_tokens: provider === 'gemini' && tier !== 'fast' && !maxTokens ? GEMINI_MAX_TOKENS : allowance,
+                ...(json && (provider === 'groq' || provider === 'gemini') ? { response_format: { type: 'json_object' } } : {}),
                 ...(effort && provider === 'groq' ? { reasoning_effort: effort } : {}),
                 ...(effort && provider === 'openrouter' ? { reasoning: { effort } } : {}),
-                ...(tier === 'fast' && provider === 'gemini' ? { reasoning_effort: 'low' } : {}),
+                ...((tier === 'fast' || asked_effort) && provider === 'gemini' ? { reasoning_effort: asked_effort ?? 'low' } : {}),
                 ...(stream ? { stream: true } : {}),
               }),
             });
@@ -761,7 +771,7 @@ export function createRouter(opts: {
       };
       // Models that recently lost a race go to the back of the line.
       const ordered = async () => {
-        const list = spread(await expand(routes), routes, tier, prefer);
+        const list = spread(await expand(routes), routes, tier, prefer, lane);
         const slow = (c: Candidate) => Number((slowUntil[c.id] ?? 0) > now());
         return list.sort((a, b) => slow(a) - slow(b));
       };
@@ -788,7 +798,9 @@ export function createRouter(opts: {
           const at = list.indexOf(c); // -1 for the local model, which has no backup
           const backup = () =>
             at < 0 ? undefined : list.slice(at + 1).find((x) => x.provider !== c.provider && !blocked(x));
+          const began = now();
           const reply = await hedged(c, backup);
+          opts.onAttempt?.(`${c.provider} ${c.model} ${reply ? 'answered' : (problems.at(-1) ?? 'gave nothing')} after ${((now() - began) / 1000).toFixed(1)}s (${tier})`);
           if (reply) {
             served[reply.provider] = ++answers;
             return reply;

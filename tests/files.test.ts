@@ -72,7 +72,7 @@ describe('make_presentation', () => {
       'slide 1: bullets has 8 items, keep it to 6',
       'slide 2: title over 70 characters',
       'slide 2: big-stat needs a stat like "70%"',
-      'slide 3: layout must be one of title, section, bullets, two-column, big-stat, image, quote, timeline, chart, sources, kpi',
+      'slide 3: layout must be one of title, section, bullets, two-column, big-stat, image, quote, timeline, chart, sources, kpi, cards',
     ]);
     const { ctx } = toolCtx();
     await expect(tool('make_presentation').run({ title: 'x', slides: [] }, ctx)).rejects.toThrow(

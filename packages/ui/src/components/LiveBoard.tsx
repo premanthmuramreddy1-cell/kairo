@@ -1,0 +1,42 @@
+import type { LiveItem } from '@kairo/core';
+
+// A file taking shape in front of the user: each card fills the moment its writer finishes.
+export function LiveBoard({ title, items }: { title: string; items: LiveItem[] }) {
+  const done = items.filter((i) => i.done).length;
+  return (
+    <section className="live" aria-label={`Writing ${title}`} aria-live="polite">
+      <header>
+        <strong>{title}</strong>
+        <span>
+          {done} of {items.length} written
+        </span>
+      </header>
+      <div className="live-bar" role="progressbar" aria-valuemin={0} aria-valuemax={items.length} aria-valuenow={done}>
+        <i style={{ width: `${(done / Math.max(1, items.length)) * 100}%` }} />
+      </div>
+      <ol>
+        {items.map((item, i) => (
+          <li key={`${i}-${item.done}`} className={item.done ? 'done' : 'writing'} style={{ animationDelay: `${(i % 6) * 70}ms` }}>
+            <b>{String(i + 1).padStart(2, '0')}</b>
+            <h4>{item.title}</h4>
+            {item.done ? (
+              <ul>
+                {item.lines.map((line, k) => (
+                  <li key={k} style={{ animationDelay: `${k * 90 + 120}ms` }}>
+                    {line}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="shimmer-lines" aria-hidden>
+                <span />
+                <span />
+                <span />
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}

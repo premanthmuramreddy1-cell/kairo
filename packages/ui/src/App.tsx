@@ -3,7 +3,7 @@ import { APP_NAME } from '@kairo/core/config';
 import type {
   AccessInfo,
   FileCard as File,
-  KairoEvent,
+  KairoEvent, LiveItem,
   Skill,
   Thread,
   ThreadMessage,
@@ -20,6 +20,7 @@ import { EditQuestion, MessageActions } from './components/MessageActions';
 import { FileCard } from './components/FileCard';
 import { Home } from './components/Home';
 import { Markdown } from './components/Markdown';
+import { LiveBoard } from './components/LiveBoard';
 import { Mark, Orb } from './components/Orb';
 import { PreviewPane } from './components/PreviewPane';
 import { LockScreen } from './components/LockScreen';
@@ -50,6 +51,7 @@ interface Live {
   startedAt: number;
   draft?: string; // the answer as it streams in
   thought?: string; // the model's reasoning, shown until the answer starts
+  board?: { title: string; items: LiveItem[] }; // a file being written, slide by slide
 }
 
 export function App() {
@@ -296,6 +298,11 @@ export function App() {
         } else {
           // export_file asked for a save dialog (desktop) or download (web); the dialog is the approval.
           // The answer shows the moment it streams in (draft) or lands whole (final); drafts are never kept as steps.
+          if (e.type === 'live') {
+            const board = { title: e.title, items: e.items };
+            setLive((l) => (l[e.runId] ? { ...l, [e.runId]: { ...l[e.runId], board } } : l));
+            return;
+          }
           if (e.type === 'thought') {
             const thought = e.text;
             setLive((l) => (l[e.runId] ? { ...l, [e.runId]: { ...l[e.runId], thought } } : l));
@@ -348,7 +355,7 @@ export function App() {
   // Braces matter: newer browsers return a Promise from scrollIntoView, which React would treat as a cleanup.
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: motion ? 'smooth' : 'auto', block: 'end' });
-  }, [messages.length, pending, activeLive?.steps.length, motion]);
+  }, [messages.length, pending, activeLive?.steps.length, activeLive?.board?.items.filter((i) => i.done).length, motion]);
 
   const send = async (text: string, attachments: string[] = []): Promise<boolean> => {
     // "activate voice mode" (typed, dictated or said) opens voice mode instead of going to the model.
@@ -932,6 +939,7 @@ export function App() {
                   startedAt={activeLive.startedAt}
                   shots={shots.current.get(activeLive.runId)}
                 />
+                {activeLive.board && <LiveBoard {...activeLive.board} />}
                 {activeLive.thought && !activeLive.draft && (
                   <p className="live-thought">
                     <span>Thinking</span> {activeLive.thought}

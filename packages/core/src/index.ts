@@ -46,3 +46,4 @@ export { deckGaps } from './tools/presentation.js';
 export { pdfHtml } from './tools/pdf-html.js';
 export { checkWeb } from './tools/webcheck.js';
 export { THEMES } from './tools/document.js';
+export { compose, parseJson, tidy, relevant, grounded } from './studio.js';
