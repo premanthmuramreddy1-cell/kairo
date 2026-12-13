@@ -2886,3 +2886,12 @@ input:focus, textarea:focus, select:focus { border-color: color-mix(in srgb, var
   .composer textarea { min-height: 44px; padding: 10px 14px; border-radius: 22px; }
 }
 [data-theme='light'] :is(.send, button.primary) { background: var(--accent); } /* the white sheen washed out the bronze */
+
+/* Composer next-word guess: a faint layer behind the text box with the same box metrics. */
+.ghost-wrap { position: relative; min-width: 0; display: grid; }
+.ghost-wrap > textarea { grid-area: 1 / 1; width: 100%; background: color-mix(in srgb, var(--surface) 88%, transparent); }
+.ghost-wrap:has(.ghost) > textarea { background: transparent; }
+.ghost { grid-area: 1 / 1; pointer-events: none; padding: 14px 20px; border: 1px solid transparent; border-radius: 24px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; background: color-mix(in srgb, var(--surface) 88%, transparent); font: inherit; line-height: inherit; }
+.ghost-typed { color: transparent; }
+.ghost-hint { color: var(--muted); opacity: 0.7; }
+@media (max-width: 480px) { .ghost { padding: 10px 14px; border-radius: 22px; } }

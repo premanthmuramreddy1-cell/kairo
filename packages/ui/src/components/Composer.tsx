@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { PALETTE_KEY } from '../speech';
 import { api } from '../api';
 import type { Voice } from '../voice';
+import { learn, model, suggest } from '../predict';
 
 const MAX_FILES = 5;
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -154,12 +155,16 @@ export function Composer({
     if ((!text.trim() && !chips.length) || running) return;
     const sent = chips.map((c) => c.id);
     if (await onSend(text, sent)) {
+      learn(text);
       setText('');
       held.current -= sent.length;
       setChips((all) => all.filter((x) => !sent.includes(x.id)));
     }
   };
   const busy = voice.listening || voice.transcribing;
+  // Next-word guess shown faintly after the caret; Tab or → (at the end) takes it.
+  const [caretAtEnd, setCaretAtEnd] = useState(true);
+  const ghost = caretAtEnd && !busy ? suggest(model(), text) : '';
 
   return (
     <div className="composer">
@@ -217,8 +222,17 @@ export function Composer({
           e.target.value = '';
         }}
       />
+      <div className="ghost-wrap">
+      {ghost && (
+        <div className="ghost" aria-hidden>
+          <span className="ghost-typed">{text}</span>
+          <span className="ghost-hint">{ghost}</span>
+        </div>
+      )}
       <textarea
         id="composer-input"
+        aria-describedby={ghost ? 'ghost-help' : undefined}
+        onSelect={(e) => setCaretAtEnd(e.currentTarget.selectionStart === e.currentTarget.value.length)}
         ref={box}
         rows={1}
         value={text}
@@ -236,12 +250,23 @@ export function Composer({
         }
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
+          if (ghost && (e.key === 'Tab' || e.key === 'ArrowRight') && !e.shiftKey && caretAtEnd) {
+            e.preventDefault();
+            setText(text + ghost);
+            return;
+          }
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             send();
           }
         }}
       />
+      {ghost && (
+        <span id="ghost-help" className="sr-only">
+          Suggestion: {ghost}. Press Tab to accept.
+        </span>
+      )}
+      </div>
       <button
         className={`mic ${voice.listening ? 'on' : ''}`}
         aria-label={voice.listening ? 'Listening, release to send' : 'Hold to talk'}

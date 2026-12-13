@@ -62,6 +62,8 @@ export interface Router {
     onText?: (soFar: string) => void;
   }): Promise<RouterReply>;
   getUsage(): ProviderUsage[];
+  // Opens the connection (DNS + TLS) to every provider with a key, so the first answer skips that wait.
+  warm(): Promise<void>;
 }
 
 interface Meter extends Omit<ProviderUsage, 'provider'> {
@@ -95,6 +97,55 @@ const clamp = (ms: number) => Math.min(Math.max(ms, 5_000), HANG_COOLDOWN_MS);
 // The request itself is too big for this model (not a busy model): skip it for this request only.
 const TOO_BIG = /context|too large|too long|maximum.*tokens|request_too_large/i;
 class Skip extends Error {}
+
+// One way to ask: a provider, a model on it, and (for cloud providers) one of the user's keys for it.
+type Candidate = {
+  provider: Brain;
+  model: string;
+  effort?: Route['effort'];
+  key?: string;
+  id: string;
+};
+// A Settings box may hold several keys (one per line, or comma separated): each is its own quota.
+export function splitKeys(raw: string | undefined): string[] {
+  return [...new Set((raw ?? '').split(/[\s,]+/).filter(Boolean))];
+}
+// Names a key in logs and problems without revealing it.
+const keyLabel = (key: string) => `…${key.slice(-4)}`;
+// Rough size of a request (about 4 characters a token), to skip keys whose token window is nearly spent.
+export function estimateTokens(messages: ChatMessage[], tools?: ToolSpec[]): number {
+  return Math.ceil(
+    (JSON.stringify(messages).length + (tools ? JSON.stringify(tools).length : 0)) / 4,
+  );
+}
+// The request was too long for the model: keep every message (tool calls must stay paired with their
+// results) but cut older long texts hard. Returns undefined when nothing could be cut.
+export function shrink(messages: ChatMessage[]): ChatMessage[] | undefined {
+  const keep = 2; // the newest exchange stays whole
+  const cut = (t: string, max: number) =>
+    t.length > max ? `${t.slice(0, max)}\n…[trimmed to fit the model]` : t;
+  let changed = false;
+  const out = messages.map((m, i) => {
+    if (i === 0 || i >= messages.length - keep) return m;
+    const max = m.role === 'tool' ? 300 : 1_500;
+    const content = typeof m.content === 'string' ? cut(m.content, max) : m.content;
+    const tool_calls = m.tool_calls?.map((c) => {
+      if (c.function.arguments.length <= 600) return c;
+      changed = true;
+      try {
+        const args = JSON.parse(c.function.arguments);
+        for (const k of Object.keys(args))
+          if (typeof args[k] === 'string') args[k] = cut(args[k], 300);
+        return { ...c, function: { ...c.function, arguments: JSON.stringify(args) } };
+      } catch {
+        return { ...c, function: { ...c.function, arguments: '{}' } };
+      }
+    });
+    if (content !== m.content) changed = true;
+    return { ...m, content, ...(tool_calls ? { tool_calls } : {}) };
+  });
+  return changed ? out : undefined;
+}
 
 type Reply = ChatMessage & { reasoning?: string; reasoning_content?: string };
 // Reads an OpenAI-style SSE stream into one message. onChunk fires on every network chunk (keeps the idle timer alive).
@@ -220,22 +271,66 @@ export function createRouter(opts: {
     probe = { at: now(), models };
     return models;
   };
-  async function* candidates(
-    routes: { provider: Brain; model: string; effort?: Route['effort'] }[],
-    signal?: AbortSignal,
-    avoid?: Brain,
-  ) {
-    yield* routes;
+  async function* candidates(list: Candidate[], signal?: AbortSignal, avoid?: Brain) {
+    yield* list;
     const installed = await localModels();
     // Embedding models answer no chat; shortcut: name-based check, upgrade to Ollama's model details if a chat model is named oddly.
     const chat = installed.filter((m) => !/embed/i.test(m));
     const picked = opts.ollamaModel?.();
     const model = picked && installed.includes(picked) ? picked : chat[0];
     if (model && installed.length && !signal?.aborted && avoid !== 'ollama')
-      yield { provider: 'ollama' as const, model };
+      yield { provider: 'ollama', model, id: `ollama (${model})` } satisfies Candidate;
   }
+  // Every key of a provider is its own candidate (several keys = several free quotas). The starting key
+  // rotates per request so the load spreads instead of draining the first key.
+  const turn: Partial<Record<Provider, number>> = {};
+  const expand = async (routes: Route[]): Promise<Candidate[]> => {
+    const keys = new Map<Provider, string[]>();
+    for (const p of new Set(routes.map((r) => r.provider))) {
+      const all = splitKeys(await opts.getKey(p as Provider));
+      const start = all.length
+        ? (turn[p as Provider] = ((turn[p as Provider] ?? -1) + 1) % all.length)
+        : 0;
+      keys.set(p as Provider, [...all.slice(start), ...all.slice(0, start)]);
+    }
+    return routes.flatMap((r) => {
+      const list = keys.get(r.provider as Provider) ?? [];
+      return list.map((key) => ({
+        ...r,
+        key,
+        id:
+          list.length > 1
+            ? `${r.provider} key ${keyLabel(key)} (${r.model})`
+            : `${r.provider} (${r.model})`,
+      }));
+    });
+  };
+  // Remaining tokens per provider key+model, from the rate-limit headers, until that window resets.
+  const quota: Record<string, { tokens: number; until: number }> = {};
+  const noteQuota = (id: string, h: Headers) => {
+    const tokens = num(h, 'x-ratelimit-remaining-tokens');
+    const requests = num(h, 'x-ratelimit-remaining-requests');
+    const reset = backoffMs(h);
+    if (tokens !== undefined) quota[id] = { tokens, until: now() + (reset ?? 60_000) };
+    // No requests left in this window: bench it until the reset instead of spending a call on a 429.
+    if (requests === 0 && reset !== undefined) {
+      coolingUntil[id] = now() + clamp(reset);
+      rateLimited.add(id);
+    }
+  };
 
   return {
+    async warm() {
+      const origins = new Set<string>();
+      for (const p of PROVIDERS) if (splitKeys(await opts.getKey(p)).length) origins.add(new URL(ENDPOINTS[p]).origin);
+      await Promise.all(
+        [...origins].map((o) =>
+          doFetch(o, { method: 'HEAD', signal: AbortSignal.timeout(5_000) })
+            .then((r) => r.body?.cancel())
+            .catch(() => {}), // warming is best effort; a real request still works without it
+        ),
+      );
+    },
     getUsage() {
       return (['ollama', ...PROVIDERS] as Brain[]).flatMap((p) => {
         const m = meters[p]?.day === today() ? meters[p] : undefined;
@@ -262,35 +357,34 @@ export function createRouter(opts: {
       );
       if (!routes.length) throw new AllProvidersFailed('no other provider to ask');
       const problems: string[] = [];
-      for (let attempt = 0; attempt < 2; attempt++) {
-        if (attempt) {
-          const keyed = (
-            await Promise.all(
-              routes.map(async (r) =>
-                (await opts.getKey(r.provider)) ? `${r.provider} (${r.model})` : '',
-              ),
-            )
-          ).filter(Boolean);
-          const soonest =
-            Math.min(
-              ...keyed
-                .filter((id) => rateLimited.has(id))
-                .map((id) => coolingUntil[id] ?? Infinity),
-            ) - now();
-          if (!(soonest > 0 && soonest <= MAX_BUSY_WAIT_MS)) break;
-          onWait?.(soonest);
-          await (opts.sleep ?? sleepFor)(soonest, signal);
-          problems.length = 0;
-        }
-        for await (const { provider, model, effort } of candidates(routes, signal, avoid)) {
-          const isLocal = provider === 'ollama';
-          const key = isLocal ? undefined : await opts.getKey(provider);
-          if (!key && !isLocal) continue;
-          const id = `${provider} (${model})`;
+      const need = estimateTokens(messages, tools) + MAX_TOKENS[tier];
+      // Benched only by a cooldown this round: the cooldown rescue may still try the soonest one.
+      const benched: Candidate[] = [];
+      let asked = 0;
+
+      const ask = async (
+        c: Candidate,
+        ignoreCooldown = false,
+      ): Promise<RouterReply | undefined> => {
+        const { provider, model, effort, key, id } = c;
+        if (!ignoreCooldown) {
           if ((coolingUntil[id] ?? 0) > now()) {
             problems.push(`${id} is cooling down`);
-            continue;
+            benched.push(c);
+            return;
           }
+          // Quota-aware: a key that just said it has too few tokens left is skipped until its window resets.
+          const q = quota[id];
+          if (q && q.until > now() && q.tokens < need) {
+            problems.push(`${id} is near its token limit`);
+            benched.push(c);
+            return;
+          }
+        }
+        asked++;
+        let body = messages;
+        // One shrink-and-retry on the same model when the request is too long for it.
+        for (let round = 0; round < 2; round++) {
           if (shown) show!('');
           // Stop still aborts at once. A silent provider is dropped after the timeout; while streaming,
           // every chunk restarts it, so a long answer that keeps flowing is never cut off.
@@ -314,7 +408,7 @@ export function createRouter(opts: {
               },
               body: JSON.stringify({
                 model,
-                messages,
+                messages: body,
                 ...(tools?.length ? { tools } : {}),
                 max_tokens: MAX_TOKENS[tier],
                 ...(effort && provider === 'groq' ? { reasoning_effort: effort } : {}),
@@ -324,10 +418,17 @@ export function createRouter(opts: {
             });
             count(provider, res.headers);
             if (res.ok) rateLimited.delete(id);
-            else {
-              const body = await res.text().catch(() => '');
-              if (res.status === 413 || (res.status === 400 && TOO_BIG.test(body)))
+            noteQuota(id, res.headers);
+            if (!res.ok) {
+              const text = await res.text().catch(() => '');
+              if (res.status === 413 || (res.status === 400 && TOO_BIG.test(text))) {
+                const smaller = round === 0 ? shrink(body) : undefined;
+                if (smaller) {
+                  body = smaller;
+                  continue;
+                }
                 throw new Skip(`${id} could not take a request this long`);
+              }
               const wait = res.status === 429 ? backoffMs(res.headers) : undefined;
               if (res.status === 429) rateLimited.add(id);
               if (wait !== undefined) coolingUntil[id] = now() + clamp(wait);
@@ -375,10 +476,41 @@ export function createRouter(opts: {
               coolingUntil[id] = now() + (hung ? HANG_COOLDOWN_MS : COOLDOWN_MS);
             console.warn(`[kairo] ${message}; trying the next model`); // dev terminal only, never the key
             problems.push(message);
+            return;
           } finally {
             clearTimeout(timer);
           }
         }
+      };
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt) {
+          const keyed = (await expand(routes)).map((c) => c.id);
+          const soonest =
+            Math.min(
+              ...keyed
+                .filter((id) => rateLimited.has(id))
+                .map((id) => coolingUntil[id] ?? Infinity),
+            ) - now();
+          if (!(soonest > 0 && soonest <= MAX_BUSY_WAIT_MS)) break;
+          onWait?.(soonest);
+          await (opts.sleep ?? sleepFor)(soonest, signal);
+          problems.length = 0;
+          benched.length = 0;
+        }
+        for await (const c of candidates(await expand(routes), signal, avoid)) {
+          const reply = await ask(c);
+          if (reply) return reply;
+        }
+      }
+      // Cooldown rescue: nothing was even tried because every model was benched (a short outage, a
+      // stale quota reading). One try on the model that recovers soonest beats failing the task.
+      if (!asked && benched.length && !signal?.aborted) {
+        const c = [...benched].sort(
+          (x, y) => (coolingUntil[x.id] ?? 0) - (coolingUntil[y.id] ?? 0),
+        )[0];
+        const reply = await ask(c, true);
+        if (reply) return reply;
       }
       throw new AllProvidersFailed(
         problems.length

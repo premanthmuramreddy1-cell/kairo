@@ -186,8 +186,11 @@ describe('system prompt', () => {
   it('asks for the browser check before saying code works', () => {
     expect(prompt).toContain('mode "browser"');
   });
-  it('tells the model to answer knowledge questions without tools', () => {
-    expect(prompt).toMatch(/NO tools/);
+  it('tells the model to read intent, answer in full by default, and research topics first', () => {
+    expect(prompt).toMatch(/Read for intent/);
+    expect(prompt).toMatch(/Default to complete/);
+    expect(prompt).toMatch(/call research FIRST/);
+    expect(prompt).toMatch(/list the controls and how to play/);
   });
   it('tells the model to calculate maths, write TeX, and fill computed or checked answers with a basis', () => {
     expect(prompt).toMatch(/calculate/);
