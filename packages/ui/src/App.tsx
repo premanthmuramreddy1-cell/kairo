@@ -40,7 +40,7 @@ import { errorAction, GREETED_KEY, greetingLine } from './onboarding';
 import { createIdleLock, idleLimitMs, readLockPrefs, writeLockPrefs, type LockPrefs } from './lock';
 
 const LOGIN_SKIPPED_KEY = 'kairo-login-skipped';
-const THEME_KEY = 'kairo-theme-v2';
+const THEME_KEY = 'kairo-theme-v3'; // v3: the redesign starts everyone on the new dark look
 
 interface Live {
   runId: string;
@@ -60,8 +60,8 @@ export function App() {
   const [previewing, setPreviewing] = useState<File | null>(null);
   const [overlay, setOverlay] = useState<'none' | 'palette' | 'settings'>('none');
   const [settingsFocus, setSettingsFocus] = useState<string | undefined>();
-  // Light is the default; the key was renamed so everyone moves to light once, and a later choice sticks.
-  const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) ?? 'light');
+  // Dark is the default; the key was renamed so everyone moves to the redesign once, and a later choice sticks.
+  const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) ?? 'dark');
   const [motion, setMotion] = useState(() => localStorage.getItem('kairo-motion') !== 'off');
   const [sidebarOpen, setSidebarOpen] = useState(() => innerWidth > 720); // overlay on phones, so start closed
   const [search, setSearch] = useState('');
