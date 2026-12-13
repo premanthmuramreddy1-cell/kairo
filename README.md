@@ -5,8 +5,8 @@ Rename the product by changing `APP_NAME` in `packages/core/src/config.ts`.
 
 ## Layout
 
-- `packages/core` — the brain: `agent.ts` (think → act → observe loop), `router.ts` (Gemini → Groq → OpenRouter
-  fallback), `tools/` (plan, ask_user, web_search, fetch_page, make_presentation/document/pdf/spreadsheet),
+- `packages/core` — the brain: `agent.ts` (think → act → observe loop), `router.ts` (picks a `fast`, `smart` or `deep` model,
+  races a second provider when the first is slow to start, falls back on failure), `tools/` (plan, ask_user, web_search, fetch_page, make_presentation/document/pdf/spreadsheet),
   `store.ts` (encrypted threads), `service.ts` (what both shells wrap). Model names live in `config.ts`.
 - `packages/ui` — React UI shared by both shells; talks only to `KairoAPI`
 - `apps/desktop` — Electron shell: `KairoAPI` over IPC, data encrypted with the OS keychain

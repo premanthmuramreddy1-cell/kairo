@@ -8,6 +8,8 @@ import { isText, need, textList } from './util.js';
 
 const TIMEOUT_MS = 15_000;
 const PAGE_CHARS = 8_000;
+// Research does not wait on a slow site: past this, that page's search summary is used instead.
+const RESEARCH_PAGE_MS = 5_000;
 const MAX_HOPS = 3;
 
 // IPv4 ranges a web page must never reach: loopback, private, link-local, CGNAT, multicast, reserved.
@@ -683,10 +685,14 @@ export const researchTool: Tool = {
         }
     const pages = await Promise.all(
       picks.map(async (p) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          return (await readPage(ctx, p.href)).slice(0, PAGE_CHARS);
+          const late = new Promise<string>((done) => (timer = setTimeout(done, RESEARCH_PAGE_MS, '')));
+          return (await Promise.race([readPage(ctx, p.href), late])).slice(0, PAGE_CHARS);
         } catch {
           return '';
+        } finally {
+          clearTimeout(timer);
         }
       }),
     );

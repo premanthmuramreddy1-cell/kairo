@@ -98,7 +98,7 @@ describe('Claude through the official SDK', () => {
       system: 'You are Kairo.',
       messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
       thinking: { type: 'adaptive' },
-      output_config: { effort: 'high' },
+      output_config: { effort: 'medium' },
       cache_control: { type: 'ephemeral' },
       fallbacks: 'default',
       stream: true,

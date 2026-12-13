@@ -432,3 +432,31 @@ describe('research relevance, encoding and page fallbacks', () => {
     expect(pageHits).toBe(2);
   });
 });
+
+describe('research with a slow site', () => {
+  it('stops waiting for a page after 5 seconds and uses its search summary', async () => {
+    const results =
+      '<a class="result__a" href="https://slow.example.com/p">Photosynthesis basics</a>' +
+      '<a class="result__snippet">Photosynthesis turns light into sugar in green plants.</a>';
+    const base = router(wikiRoutes('Photosynthesis', 'More text.'));
+    const fetch = vi.fn(async (input: any, init?: any) => {
+      const url = String(input);
+      if (url.includes('slow.example.com')) return new Promise<Response>(() => {});
+      if (url.includes('duckduckgo')) return new Response(results, { headers: { 'content-type': 'text/html' } });
+      if (url.includes('bing.com') || url.includes('search')) {
+        if (!url.includes('wikipedia')) return new Response('', { headers: { 'content-type': 'text/html' } });
+      }
+      return base(input, init);
+    });
+    vi.useFakeTimers();
+    try {
+      const done = researchTool.run({ topic: 'Photosynthesis', images: 0 }, toolCtx({ fetch: fetch as any }).ctx);
+      await vi.advanceTimersByTimeAsync(5_100);
+      const { content } = await done;
+      expect(content).toContain('https://slow.example.com/p');
+      expect(content).toContain('search summary');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

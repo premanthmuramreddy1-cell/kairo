@@ -48,7 +48,14 @@ export function wantsDeepAnswer(request: string): boolean {
   return EXPLAIN.test(text) || TOPIC_QUESTION.test(text);
 }
 
+// Work where thinking harder pays off: code, debugging and proofs.
+const DEEP_WORK =
+  /\b(debug(ging)?|refactor|compiler? error|stack trace|segfault|algorithm|leetcode|prove|proof that|derive|derivation|implement)\b|\b(fix|write)\b[^.?!\n]{0,30}\b(code|bug|function|script|program)\b|\b(build|make|create|code|develop)\b[^.?!\n]{0,40}\b(app|website|web ?page|game|dashboard|extension|bot|api|script|program)\b/i;
+// Once the model starts working on code, the rest of the task stays on the deep tier.
+const CODE_WORK = new Set(['write_project', 'edit_code', 'run_code']);
+
 export function pickTier(request: string): Tier {
+  if (TRACEBACK.test(request) || DEEP_WORK.test(request)) return 'deep';
   const real = SMART_WORDS.test(request) || EXPLAIN.test(request) || MATH_PROBLEM.test(request);
   return CHIT_CHAT.test(request.trim()) && !real ? 'fast' : 'smart';
 }
@@ -481,7 +488,7 @@ export async function runAgent(opts: {
     ...recent,
     { role: 'user', content: opts.request },
   ];
-  const tier = opts.tier ?? pickTier(opts.request);
+  let tier = opts.tier ?? pickTier(opts.request);
   const ctx: ToolContext = { ...opts.ctx, emit, signal, plan: [] };
   const files: FileCard[] = [];
   // Models often answer a pasted traceback from memory; hold them to reproduce-fix-prove once.
@@ -552,6 +559,7 @@ export async function runAgent(opts: {
     }
 
     messages.push(reply.message);
+    if (calls.some((c) => CODE_WORK.has(c.function.name))) tier = 'deep';
     // Look-ups with no side effects run together; anything else (approvals, files, forms) runs one at a time.
     if (
       calls.length > 1 &&
