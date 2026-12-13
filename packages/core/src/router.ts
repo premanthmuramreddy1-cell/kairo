@@ -575,7 +575,8 @@ export function createRouter(opts: {
             clearTimeout(timer);
             timer = setTimeout(
               () => idle.abort(new DOMException(`${id} went silent`, 'TimeoutError')),
-              opts.timeoutMs ?? REQUEST_TIMEOUT_MS[tier],
+              // A model writing a whole file may send nothing until it is done; the task's own limit bounds it.
+              opts.timeoutMs ?? (quick ? REQUEST_TIMEOUT_MS.deep : REQUEST_TIMEOUT_MS[tier]),
             );
           };
           arm();

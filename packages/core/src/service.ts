@@ -1,3 +1,4 @@
+import { appendFile } from 'node:fs/promises';
 import { prewarm } from './tools/prewarm.js';
 import { randomUUID } from 'node:crypto';
 import { transcribe } from './voice.js';
@@ -460,6 +461,24 @@ export function createKairo(opts: {
   const inputsOf = (thread: Thread, m: ThreadMessage) =>
     (m.attachments ?? []).map((a) => ({ ...a, path: inputPath(chatFolder(thread), a.name) }));
 
+  // Timings only, never what was asked or answered: shows where a slow or stuck run spent its time.
+  const trace = (runId: string, e: KairoEvent) => {
+    const what =
+      e.type === 'model'
+        ? `model ${e.provider} ${e.model}`
+        : e.type === 'tool:start'
+          ? `tool ${e.name}`
+          : e.type === 'tool:end'
+            ? `tool ${e.ok ? 'finished' : 'failed'}`
+            : e.type === 'error'
+              ? `error ${e.message.slice(0, 400)}`
+              : ['start', 'final', 'done', 'file'].includes(e.type)
+                ? e.type
+                : undefined;
+    if (what)
+      void appendFile(join(opts.dataDir, 'runs.log'), `${new Date().toISOString()} ${runId.slice(0, 8)} ${what}\n`).catch(() => {});
+  };
+
   // Starts the model run for a chat whose history is settled. Returns at once; the run saves its reply when it ends.
   const launch = (
     thread: Thread,
@@ -504,6 +523,7 @@ export function createKairo(opts: {
       const ev = { ...e, runId, at: Date.now() } as KairoEvent; // at: Time-Travel Log timeline
       if (ev.type === 'error') failure ??= ev.message;
       if (!['thinking', 'screenshot', 'draft', 'thought'].includes(ev.type)) steps.push(ev);
+      trace(runId, ev);
       broadcast(ev);
     };
 

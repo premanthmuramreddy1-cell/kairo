@@ -171,6 +171,28 @@ describe('the time limit', () => {
     expect(offered).toEqual([['web_search'], []]);
   });
 
+  it('ends on time even when a step never notices the limit', async () => {
+    const stuck: Tool = {
+      name: 'find_files',
+      description: 'find',
+      parameters: { type: 'object', properties: {} },
+      label: () => 'find',
+      run: () => new Promise<never>(() => {}), // ignores the signal and never returns
+    };
+    const { done, events } = run(
+      {
+        chat: async () => ({
+          message: { role: 'assistant' as const, content: null, tool_calls: [{ id: '1', type: 'function' as const, function: { name: 'find_files', arguments: '{}' } }] },
+          provider: 'nvidia',
+          model: 'm',
+        }),
+      },
+      [stuck],
+    );
+    await expect(done).resolves.toMatchObject({ text: expect.stringContaining('limit') });
+    expect(events.at(-1)).toMatchObject({ type: 'final' });
+  });
+
   it('does not count the time the user takes to approve', async () => {
     let step = 0;
     const ask: Tool = {

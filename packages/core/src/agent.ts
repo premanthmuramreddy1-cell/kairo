@@ -533,7 +533,9 @@ export async function runAgent(opts: {
   secondOpinion?: boolean; // Settings toggle; default on (still only for maths and forms)
   time?: { budgetMs: number; wrapUpMs: number }; // defaults to TASK_TIME
 }): Promise<AgentResult> {
-  const { router, tools, emit } = opts;
+  const { router, tools } = opts;
+  let over = false; // the answer is out: a step still running in the background is no longer shown
+  const emit: Emit = (e) => void (over || opts.emit(e));
   const stop = opts.signal; // the user's Stop button
   const time = opts.time ?? TASK_TIME;
   // Filling a form goes page by page with the user, so it is not on the clock.
@@ -608,7 +610,7 @@ export async function runAgent(opts: {
   let formAnswered = false; // a form answer set was filled this turn (Second Opinion trigger)
   let answeredBy: Brain | undefined; // later steps of this task go back to the same provider
 
-  try {
+  const steps = async (): Promise<AgentResult> => {
   for (let step = 0; step < AGENT_LIMITS.maxSteps; step++) {
     if (signal.aborted) throw new Error('Stopped');
     if (!wrappingUp && !opts.formInProgress && step > 0 && clock.elapsed() >= time.wrapUpMs) {
@@ -807,6 +809,16 @@ export async function runAgent(opts: {
   const text = `Stopped after ${AGENT_LIMITS.maxSteps} steps so I don't loop forever. Tell me which part to finish first.`;
   emit({ type: 'final', text });
   return { text, files };
+  };
+  // The limit holds even if a step never notices it: the run ends without waiting for that step.
+  let end: (() => void) | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    end = () => reject(stop?.aborted ? new Error('Stopped') : signal.reason);
+    if (signal.aborted) end();
+    else signal.addEventListener('abort', end, { once: true });
+  });
+  try {
+    return await Promise.race([steps(), expired]);
   } catch (e) {
     if (stop?.aborted || !clock.signal.aborted) throw e;
     const made = files.map((f) => f.name).join(', ');
@@ -819,13 +831,15 @@ export async function runAgent(opts: {
     emit({ type: 'final', text });
     return { text, files };
   } finally {
+    over = true;
+    if (end) signal.removeEventListener('abort', end);
     clock.done();
   }
 }
 
 const BIG_REPLY = 4_500; // tokens: a 12-slide deck or a small app
 // Shares of the time budget: when a slow file request also asks a fast model, and how long the full one may still win.
-const SPARE_FROM = 0.45;
+const SPARE_FROM = 0.25;
 const SPARE_HOLD = 0.72;
 const DELIVERS = new Set([
   'make_presentation',
