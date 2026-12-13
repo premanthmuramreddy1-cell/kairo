@@ -6,6 +6,7 @@ import {
   FALLBACK_TIERS,
   GROQ_FREE_TPM,
   GROQ_MIN_REPLY,
+  GEMINI_MAX_TOKENS,
   HANG_COOLDOWN_MS,
   HEDGE_MS,
   SPREAD,
@@ -638,7 +639,8 @@ export function createRouter(opts: {
                 model,
                 messages: body.map(({ native: _, ...m }) => m),
                 ...(tools?.length ? { tools } : {}),
-                max_tokens: allowance,
+                // Gemini takes much longer replies, so detailed files are not cut off at the cap.
+                max_tokens: provider === 'gemini' && tier !== 'fast' ? GEMINI_MAX_TOKENS : allowance,
                 ...(effort && provider === 'groq' ? { reasoning_effort: effort } : {}),
                 ...(effort && provider === 'openrouter' ? { reasoning: { effort } } : {}),
                 ...(quick && provider === 'gemini' ? { reasoning_effort: 'low' } : {}),

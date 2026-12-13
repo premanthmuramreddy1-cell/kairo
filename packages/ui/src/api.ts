@@ -43,6 +43,7 @@ const httpApi: KairoAPI = {
   platform: 'web',
   listKeys: () => call('/api/keys'),
   getUsage: () => call('/api/usage'),
+  prime: (text) => call('/api/prime', { text }),
   setKey: (provider, key) => call('/api/keys', { provider, key }),
   listThreads: () => call('/api/threads'),
   getThread: (id) => call(`/api/threads/${encodeURIComponent(id)}`),

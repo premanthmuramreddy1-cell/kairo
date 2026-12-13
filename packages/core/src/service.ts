@@ -29,7 +29,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import JSZip from 'jszip';
-import { runAgent } from './agent.js';
+import { runAgent, understand } from './agent.js';
 import type { Activity } from './api.js';
 import type { KairoEvent, WaitKind } from './events.js';
 import { createBrowser } from './forms/browser.js';
@@ -461,6 +461,8 @@ export function createKairo(opts: {
   const inputsOf = (thread: Thread, m: ThreadMessage) =>
     (m.attachments ?? []).map((a) => ({ ...a, path: inputPath(chatFolder(thread), a.name) }));
 
+  const WARM_EVERY_MS = 20_000;
+  let warmedAt = 0;
   // Timings only, never what was asked or answered: shows where a slow or stuck run spent its time.
   const trace = (runId: string, e: KairoEvent) => {
     const what =
@@ -636,6 +638,14 @@ export function createKairo(opts: {
     listKeys: keystore.listKeys,
     setKey: keystore.setKey,
     getUsage: async () => router.getUsage(),
+    // Connections idle out between messages; reopening them while the user types saves that wait on Enter.
+    prime: async (text: unknown) => {
+      if (!opts.fetch && Date.now() - warmedAt > WARM_EVERY_MS) {
+        warmedAt = Date.now();
+        void router.warm();
+      }
+      return typeof text === 'string' ? understand(text.slice(0, 2_000)) : null;
+    },
     getLocalModel: async () => localModel ?? '',
     setLocalModel: async (name: string) => {
       localModel = name.trim() || undefined;

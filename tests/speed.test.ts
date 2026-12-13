@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   createRouter,
   asksForFile,
+  understand,
   readStream,
   repairSlide,
   withSpare,
@@ -256,11 +257,22 @@ describe('files arrive inside the limit', () => {
   it('still prefers the full file when it lands before the hold time', async () => {
     expect(await got(router(100, 10))).toBe('{"v":"full"}');
   });
-  it('delivers the compact file when the full one is too slow', async () => {
+  it('uses the second model when the first is far too slow', async () => {
     expect(await got(router(5_000, 10))).toBe('{"v":"short"}');
   });
   it('ignores a compact file that was cut off', async () => {
     expect(await got(router(200, 10, '{"v":'))).toBe('{"v":"full"}');
+  });
+
+  it('never swaps out an answer that is already streaming into the chat', async () => {
+    const chat = vi.fn(async ({ tier, onText }: Parameters<Router['chat']>[0]) => {
+      if (tier === 'fast') return call('make_presentation', '{"v":"short"}');
+      onText?.('def reverse(');
+      await new Promise((r) => setTimeout(r, 250));
+      return { message: { role: 'assistant' as const, content: 'the code' }, provider: 'groq' as const, model: 'm' };
+    });
+    const reply = await withSpare({ chat } as unknown as Router, request, clock(), { startAt: 40, holdUntil: 150 });
+    expect(reply.message.content).toBe('the code');
   });
 
   it.each(['make a ppt on black holes', 'ppt on tides', 'i need a website for my cafe', 'create a pdf about DNA'])(
@@ -275,5 +287,60 @@ describe('files arrive inside the limit', () => {
   it('repairs a slide instead of refusing the deck', () => {
     const [fixed] = repairSlide({ layout: 'two-column', title: 'T', left: ['only one side'] } as never);
     expect(fixed).toMatchObject({ layout: 'bullets', bullets: ['only one side'] });
+  });
+
+  it('splits an overfull slide rather than dropping points', () => {
+    const points = Array.from({ length: 8 }, (_, i) => `point ${i} ${'detail '.repeat(i === 0 ? 40 : 1)}`.trim());
+    const pages = repairSlide({ layout: 'bullets', title: 'T', bullets: points } as never);
+    expect(pages.length).toBeGreaterThan(1);
+    const words = pages.flatMap((p) => p.bullets ?? []).join(' ');
+    expect(words.split(/\s+/)).toEqual(points.join(' ').split(/\s+/));
+  });
+});
+
+describe('understanding while typing', () => {
+  it.each([
+    ['make a ppt on tides', 'make a slide deck'],
+    ['create a ppt and a pdf on tides', 'make a slide deck and a PDF'],
+    ['build a snake game', 'build it as code'],
+    ['latest news on AI', 'research it with sources'],
+    ['hi', null],
+  ])('reads "%s"', (text, label) => expect(understand(text)).toBe(label));
+
+  it('writes two files side by side, not one after the other', async () => {
+    let running = 0;
+    let most = 0;
+    const events: any[] = [];
+    const file = (name: string): Tool => ({
+      name,
+      description: name,
+      parameters: { type: 'object', properties: {} },
+      label: () => name,
+      run: async () => ({ content: 'saved', file: { name, path: name, kind: 'pdf', size: 1, summary: '1 page' } }),
+    });
+    let asked = 0;
+    const chat = async ({ tools }: Parameters<Router['chat']>[0]) => {
+      most = Math.max(most, ++running);
+      await new Promise((r) => setTimeout(r, 30));
+      running--;
+      const call = ++asked <= 2;
+      return {
+        message: call
+          ? { role: 'assistant' as const, content: null, tool_calls: [{ id: 'a', type: 'function' as const, function: { name: tools![0].function.name, arguments: '{}' } }] }
+          : { role: 'assistant' as const, content: 'Both are ready.' },
+        provider: 'groq' as const,
+        model: 'm',
+      };
+    };
+    const result = await runAgent({
+      request: 'make a ppt and a pdf on tides',
+      history: [],
+      router: { chat } as unknown as Router,
+      tools: [file('make_presentation'), file('make_pdf')],
+      ctx: { outDir: '.', fetch },
+      emit: (e) => events.push(e),
+    });
+    expect(most).toBe(2);
+    expect(result.files.map((f) => f.name)).toEqual(['make_presentation', 'make_pdf']);
   });
 });

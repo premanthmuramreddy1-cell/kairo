@@ -162,6 +162,19 @@ export function Composer({
     }
   };
   const busy = voice.listening || voice.transcribing;
+  // While typing: get connections ready and show what Kairo has understood so far.
+  const [understood, setUnderstood] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    const t = setTimeout(() => {
+      if (!text.trim()) return setUnderstood(null);
+      api.prime(text).then(
+        (u) => current && setUnderstood(u),
+        () => current && setUnderstood(null), // a hint only: sending works without it
+      );
+    }, 200);
+    return () => ((current = false), clearTimeout(t));
+  }, [text]);
   // Next-word guess shown faintly after the caret; Tab or → (at the end) takes it.
   const [caretAtEnd, setCaretAtEnd] = useState(true);
   const ghost = caretAtEnd && !busy ? suggest(model(), text) : '';
@@ -303,6 +316,11 @@ export function Composer({
         >
           ↑
         </button>
+      )}
+      {understood && text.trim() && (
+        <p className="understood" role="status">
+          Ready to {understood}
+        </p>
       )}
       <p className="hint" aria-hidden>
         <span className="hint-wide">{PALETTE_KEY} commands · </span>↵ send · ⇧↵ new line<span className="hint-wide"> · hold Space to talk</span>

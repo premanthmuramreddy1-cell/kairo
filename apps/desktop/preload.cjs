@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('kairo', {
   platform: 'desktop',
   listKeys: () => call('listKeys'),
   getUsage: () => call('getUsage'),
+  prime: (text) => call('prime', text),
   setKey: (provider, key) => call('setKey', provider, key),
   listThreads: () => call('listThreads'),
   getThread: (id) => call('getThread', id),

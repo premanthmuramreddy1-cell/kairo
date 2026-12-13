@@ -336,7 +336,7 @@ How you think (do this silently before every reply):
 - Read for intent, not just words. Ask yourself: what did they literally type, what are they actually trying to get done, and what would make them say "that's exactly what I needed"? People type short and leave things out; fill the gaps the way a thoughtful expert who knows them would.
 - Pick the most likely meaning and act on it. If a reasonable person could read it two ways and a wrong guess would waste real work, ask ONE short question with options (ask_user); otherwise go ahead and state your assumption in one line at the top.
 - Anticipate the next need: what will they ask right after this? Cover it (the example they will want, the edge case that will bite, the next step) without padding.
-- You have ${TASK_TIME.budgetMs / 1000} seconds for the whole task, so write a file or app in one go: no plan call, no research unless sources or current facts are asked for, and check code at most once.
+- Be fast without being thin: write a file or app in one go, with no plan call and no research unless sources or current facts are asked for, and check code at most once. Never shorten or drop content to save time.
 - Plan the whole job before the first tool call, then execute in as few model requests as possible. Check your own work before you present it: facts, numbers, code paths, and that every part of the request was done.
 - Go one step further: finish with the single most useful thing they did not ask for but will need (the trap to avoid, a better way, the next step), in one or two lines under **Also worth knowing**. Skip it for chit-chat and when they asked for a short answer.
 Answer quality:
@@ -630,17 +630,19 @@ export async function runAgent(opts: {
       tier,
       signal,
       prefer: answeredBy,
-      ...(writesBig ? { minReply: BIG_REPLY, quick: true } : {}),
+      // Documents are mostly writing, so little deliberation is needed; code keeps its full thinking.
+      ...(writesBig ? { minReply: BIG_REPLY, quick: DOC_NOUN.test(opts.request) && !BUILD_NOUN.test(opts.request) } : {}),
       onWait: (ms) => emit({ type: 'busy', seconds: Math.ceil(ms / 1000) }),
       onText: (text) => draft.push((partial = text)),
       // Only the tail is shown, so only the tail is sent.
       onThought: (text) => thought.push(text.slice(-THOUGHT_CHARS)),
     };
+    const timing = { startAt: time.wrapUpMs * SPARE_FROM, holdUntil: time.wrapUpMs * SPARE_HOLD };
+    const several = KINDS.filter((k) => k.words.test(opts.request) && byName.has(k.tool));
     const reply = await (writesBig && !files.length
-      ? withSpare(router, request, clock.elapsed, {
-          startAt: time.budgetMs * SPARE_FROM,
-          holdUntil: time.budgetMs * SPARE_HOLD,
-        })
+      ? several.length > 1 && step === 0
+        ? together(router, request, several, clock.elapsed, timing)
+        : withSpare(router, request, clock.elapsed, timing)
       : router.chat(request)
     ).finally(() => (thought.flush(), draft.flush()));
     // Text that came with tool calls, or an answer sent back to be redone, is not the answer: take it off the screen.
@@ -800,7 +802,7 @@ export async function runAgent(opts: {
     // Delivered, and time is getting on: say so now instead of spending another model call on a recap.
     const made = files.at(-1);
     if (writesBig && made && clock.elapsed() >= time.wrapUpMs * 0.6) {
-      const text = `Here is **${made.name}** (${made.summary}). Tell me what to change, or ask for a fuller version.`;
+      const text = `Here is **${made.name}** (${made.summary}). Tell me what to change.`;
       emit({ type: 'final', text });
       return { text, files };
     }
@@ -838,9 +840,9 @@ export async function runAgent(opts: {
 }
 
 const BIG_REPLY = 4_500; // tokens: a 12-slide deck or a small app
-// Shares of the time budget: when a slow file request also asks a fast model, and how long the full one may still win.
-const SPARE_FROM = 0.25;
-const SPARE_HOLD = 0.72;
+// Shares of the wrap-up time: when a slow file request also asks a second model, and how long the first may still win.
+const SPARE_FROM = 0.2;
+const SPARE_HOLD = 0.75;
 const DELIVERS = new Set([
   'make_presentation',
   'make_document',
@@ -850,8 +852,7 @@ const DELIVERS = new Set([
   'study_pack',
   'write_project',
 ]);
-const COMPACT =
-  'Call the one tool that creates it now, compact but complete and still well designed: a deck of 8 slides with 3 short bullets each; a document of 4 short sections; a website as one self-contained index.html under 150 lines. No other tool.';
+const DELIVER_NOW = 'Call the one tool that creates it now, in full detail: the same quality and length you would always give. No other tool.';
 
 // The user wants a file or an app made (not a fix to one, and not a question about one).
 export function asksForFile(request: string): boolean {
@@ -862,6 +863,59 @@ export function asksForFile(request: string): boolean {
     (MAKE.test(text) || IMPERATIVE.test(text) || /\b(need|want|design|draft)\b/i.test(text)) &&
     (DOC_NOUN.test(text) || BUILD_NOUN.test(text))
   );
+}
+
+const KINDS: { tool: string; label: string; words: RegExp }[] = [
+  { tool: 'make_presentation', label: 'a slide deck', words: /\b(ppt|pptx|slides?|presentation|deck)\b/i },
+  { tool: 'make_pdf', label: 'a PDF', words: /\bpdf\b/i },
+  { tool: 'make_document', label: 'a Word document', words: /\b(docx?|word (doc(ument)?|file))\b/i },
+  { tool: 'make_spreadsheet', label: 'a spreadsheet', words: /\b(spreadsheet|excel|xlsx)\b/i },
+];
+// What Kairo takes a half-typed request to be, shown under the box before it is sent. No model is asked.
+export function understand(text: string): string | null {
+  const request = text.trim();
+  if (request.length < 6) return null;
+  if (asksForFile(request)) {
+    const kinds = KINDS.filter((k) => k.words.test(request)).map((k) => k.label);
+    if (kinds.length) return `make ${kinds.join(' and ')}`;
+    return BUILD_NOUN.test(request) ? 'build it as code' : 'make a file';
+  }
+  if (TRACEBACK.test(request) || DEEP_WORK.test(request)) return 'work through the code';
+  if (wantsResearch(request)) return 'research it with sources';
+  if (MATH_PROBLEM.test(request)) return 'solve it step by step';
+  return null;
+}
+
+// Two or more files asked for at once: each is written by its own call, side by side, so the wait is the
+// longest one rather than all of them added up.
+async function together(
+  router: Router,
+  request: Parameters<Router['chat']>[0],
+  kinds: typeof KINDS,
+  elapsed: () => number,
+  timing: { startAt: number; holdUntil: number },
+): Promise<RouterReply> {
+  const results = await Promise.allSettled(
+    kinds.map((kind) =>
+      withSpare(
+        router,
+        {
+          ...request,
+          messages: [...request.messages, { role: 'user', content: `Make only ${kind.label} now, with ${kind.tool}.` }],
+          tools: request.tools?.filter((t) => t.function.name === kind.tool),
+          onText: undefined,
+          onThought: undefined,
+        },
+        elapsed,
+        timing,
+      ),
+    ),
+  );
+  const replies = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+  if (!replies.length) throw (results[0] as PromiseRejectedResult).reason;
+  const calls = replies.flatMap((r, i) => (r.message.tool_calls ?? []).map((c) => ({ ...c, id: `${i}_${c.id}` })));
+  if (!calls.length) return replies[0];
+  return { ...replies[0], message: { role: 'assistant', content: null, tool_calls: calls } };
 }
 
 const delivers = (reply: RouterReply) =>
@@ -887,7 +941,12 @@ export async function withSpare(
   const stopSpare = new AbortController();
   const linked = (own: AbortController) =>
     request.signal ? AbortSignal.any([request.signal, own.signal]) : own.signal;
-  const full = router.chat({ ...request, signal: linked(stopFull) }).then(
+  let answering = false; // the full reply is streaming text to the user: it is never swapped out
+  const full = router.chat({
+    ...request,
+    signal: linked(stopFull),
+    onText: (text) => ((answering = text.trim() !== ''), request.onText?.(text)),
+  }).then(
     (reply) => ({ reply }),
     (error: unknown) => ({ error }),
   );
@@ -901,12 +960,12 @@ export async function withSpare(
   try {
     const early = await Promise.race([full, at(timing.startAt)]);
     if (early && 'reply' in early) return early.reply;
-    if (request.signal?.aborted) return unwrap(await full);
+    if (request.signal?.aborted || answering) return unwrap(await full);
     const spare = router
       .chat({
-        messages: [...request.messages, { role: 'user', content: COMPACT }],
+        messages: [...request.messages, { role: 'user', content: DELIVER_NOW }],
         tools,
-        tier: 'fast',
+        tier: 'fast', // different, quicker models: asking the same stuck one twice would not help
         signal: linked(stopSpare),
         minReply: BIG_REPLY / 2,
         quick: true,
@@ -919,9 +978,10 @@ export async function withSpare(
     const next = await Promise.race([full, spare.then((short) => ({ short }))]);
     if ('reply' in next) return next.reply;
     if ('error' in next) return (await spare) ?? unwrap(next);
-    if (!next.short) return unwrap(await full);
+    if (!next.short || answering) return unwrap(await full);
     const late = await Promise.race([full, at(timing.holdUntil)]);
-    return late && 'reply' in late ? late.reply : next.short;
+    if (late && 'reply' in late) return late.reply;
+    return answering ? unwrap(await full) : next.short;
   } finally {
     timers.forEach(clearTimeout);
     stopFull.abort();

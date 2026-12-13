@@ -24,6 +24,7 @@ export function buildServer(token: string, kairo: Kairo) {
 
   app.get('/api/keys', () => kairo.listKeys());
   app.get('/api/usage', () => kairo.getUsage());
+  app.post<{ Body: { text?: unknown } }>('/api/prime', (req) => kairo.prime(req.body?.text));
   app.post<{ Body: { provider?: unknown; key?: unknown } }>('/api/keys', (req, reply) =>
     kairo.setKey(req.body?.provider, req.body?.key).catch((e) => fail(reply, e)),
   );

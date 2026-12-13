@@ -48,6 +48,8 @@ export interface Activity {
 
 // The one interface the UI talks to. Electron implements it over IPC, the web shell over HTTP + SSE.
 export interface KairoAPI {
+  // Called while the user types: gets the connections ready and says what the request looks like.
+  prime(text: string): Promise<string | null>;
   platform: 'desktop' | 'web';
   listKeys(): Promise<KeyStatus[]>;
   setKey(provider: Provider, key: string): Promise<KeyStatus[]>;

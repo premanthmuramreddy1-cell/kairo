@@ -67,6 +67,7 @@ export const FALLBACK_TIERS: Record<Tier, Tier[]> = {
   smart: ['deep', 'fast'],
   deep: ['smart', 'fast'],
 };
+export const GEMINI_MAX_TOKENS = 16_384;
 // Free providers quick and strong enough to share new requests between.
 export const SPREAD: string[] = ['groq', 'gemini'];
 // Groq's free plan allows 8,000 tokens a minute, reply allowance included, until its headers say more.
@@ -89,9 +90,9 @@ export const COOLDOWN_MS = 60_000;
 export const REQUEST_TIMEOUT_MS: Record<Tier, number> = { fast: 8_000, smart: 20_000, deep: 25_000 };
 export const HANG_COOLDOWN_MS = 300_000; // a hung provider tends to hang again, so bench it longer
 export const MAX_BUSY_WAIT_MS = 10_000; // all models rate-limited: wait up to this long instead of failing the task
-// A whole task is over by budget. From wrapUp on, nothing more is looked up or tested: the result is delivered.
-// Time spent waiting for the user's approval does not count.
-export const TASK_TIME = { budgetMs: 30_000, wrapUpMs: 15_000 };
+// A safety net for stuck runs, not a speed target: detailed work is never cut to save time. After wrapUp no
+// more is looked up or tested, so the result gets delivered. Waiting for the user's approval does not count.
+export const TASK_TIME = { budgetMs: 180_000, wrapUpMs: 60_000 };
 // Older tool results and file contents are trimmed before each request: heavy tasks otherwise resend
 // every file they wrote on every step and hit the free tiers' token-per-minute limits.
 export const CONTEXT_LIMITS = { keepRecent: 6, trimTo: 600 };

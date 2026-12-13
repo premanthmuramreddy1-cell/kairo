@@ -844,17 +844,18 @@ function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, P
   return pptx;
 }
 
-// A slide that would be refused becomes a plain one holding the same words, or is dropped if it has none.
+// A slide that would be refused becomes plain ones holding all the same words.
 export function repairSlide(s: SlideIn): SlideIn[] {
   if (!checkSlides([s]).problems.length) return [s];
-  const title = isText(s?.title) ? s.title : '';
+  const title = capText(isText(s?.title) ? s.title : '', 70);
   const events = Array.isArray(s?.events) ? s.events.map((e) => `${e?.label ?? ''}: ${e?.text ?? ''}`) : [];
   const items = [...textList(s?.bullets), ...textList(s?.left), ...textList(s?.right), ...events]
     .concat([s?.stat, s?.caption, s?.quote, s?.subtitle].filter(isText))
-    .slice(0, 6)
-    .map((t) => capText(t, 150));
-  const plain = (items.length ? { layout: 'bullets', title, bullets: items } : { layout: 'section', title }) as SlideIn;
-  return checkSlides([plain]).problems.length ? [] : [plain];
+    .flatMap((t) => t.match(/\S.{0,138}(?=\s|$)|\S{1,139}/g) ?? []); // long points wrap onto more lines
+  const pages = items.length
+    ? Array.from({ length: Math.ceil(items.length / 6) }, (_, k) => ({ layout: 'bullets', title, bullets: items.slice(k * 6, k * 6 + 6) }))
+    : [{ layout: 'section', title }];
+  return (pages as SlideIn[]).filter((page) => !checkSlides([page]).problems.length);
 }
 
 // Image slides may name what to show instead of a link. One that finds nothing becomes a text slide.
@@ -961,7 +962,7 @@ export const presentationTool: Tool = {
         : undefined;
     const theme: Theme = { ...THEMES[themeName], ...(accent && { accent }) };
     await addPictures(args.slides, ctx);
-    const wanted = ctx.hurry && Array.isArray(args.slides) ? args.slides.slice(0, 20).flatMap(repairSlide) : args.slides;
+    const wanted = ctx.hurry && Array.isArray(args.slides) ? args.slides.flatMap(repairSlide).slice(0, 20) : args.slides;
     const { slides: checked, problems } = checkSlides(wanted, args.sources);
     need(!problems.length, `Fix these and call again: ${problems.join('; ')}`);
     const slides = expandSlides(checked, args.sources);
