@@ -50,6 +50,8 @@ contextBridge.exposeInMainWorld('kairo', {
   activityPaused: () => call('activityPaused'),
   transcribe: (audio, mime) => call('transcribe', audio, mime),
   listRadar: () => call('listRadar'),
+  checkUpdate: () => call('checkUpdate'),
+  openUpdate: () => call('openUpdate'),
   removeRadar: (id) => call('removeRadar', id),
   listSkills: () => call('listSkills'),
   removeSkill: (id) => call('removeSkill', id),

@@ -96,6 +96,32 @@ async function setupKairo(win) {
   });
   const handle = (name, fn) => ipcMain.handle(`kairo:${name}`, (_e, ...args) => fn(...args));
   handle('listKeys', () => kairo.listKeys());
+  // Updates: the newest release on Kairo's own page. The screen only learns the version; the address
+  // opened is the one read here, and only if it is on that page.
+  const RELEASES = 'premanthmuramreddy1-cell/kairo';
+  let updateUrl = '';
+  handle('checkUpdate', async () => {
+    try {
+      const res = await fetch(`https://api.github.com/repos/${RELEASES}/releases/latest`, {
+        headers: { accept: 'application/vnd.github+json', 'user-agent': 'Kairo' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) return null;
+      const release = await res.json();
+      const latest = String(release.tag_name ?? '').replace(/^v/, '');
+      const parts = (v) => String(v).split('.').map((n) => Number.parseInt(n, 10) || 0);
+      const [a, b] = [parts(latest), parts(app.getVersion())];
+      const at = [0, 1, 2].find((i) => (a[i] ?? 0) !== (b[i] ?? 0));
+      if (at === undefined || (a[at] ?? 0) < (b[at] ?? 0)) return null;
+      const url = release.assets?.find((x) => x.name?.endsWith('.zip'))?.browser_download_url ?? release.html_url;
+      if (!String(url).startsWith(`https://github.com/${RELEASES}/`)) return null;
+      updateUrl = url;
+      return { version: latest };
+    } catch {
+      return null; // offline: ask again later
+    }
+  });
+  handle('openUpdate', () => (updateUrl ? shell.openExternal(updateUrl) : undefined));
   handle('checkKeys', () => kairo.checkKeys());
   handle('getUsage', () => kairo.getUsage());
   handle('prime', (text) => kairo.prime(text));
