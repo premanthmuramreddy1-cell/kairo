@@ -2895,3 +2895,17 @@ input:focus, textarea:focus, select:focus { border-color: color-mix(in srgb, var
 .ghost-typed { color: transparent; }
 .ghost-hint { color: var(--muted); opacity: 0.7; }
 @media (max-width: 480px) { .ghost-text { padding: 10px 14px; border-radius: 22px; } }
+
+
+/* U2: preview pane containment. The slide-in used to push the page 40px wider than the window, so the whole app
+   could scroll; file cards in the narrowed chat column squeezed their names to nothing and overlapped the buttons. */
+.app { overflow: clip; }
+.preview { min-width: 0; overflow: hidden; }
+.preview-head { min-width: 0; }
+.preview-head strong { flex: 0 1 auto; min-width: 0; }
+.preview-head .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-head button { flex: none; }
+.preview iframe { display: block; flex: 1 1 0; min-height: 0; }
+.file-card { flex-wrap: wrap; }
+.file-meta { flex: 1 1 12rem; }
+.file-actions { flex: 0 1 auto; }
