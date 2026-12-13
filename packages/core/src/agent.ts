@@ -1,5 +1,6 @@
-import { buildWeb, webKind } from './web/build.js';
-import { compose, type StudioKind } from './studio.js';
+import { buildWeb, reviseWeb, webKind } from './web/build.js';
+import { isChange, loadRecipe, saveRecipe } from './revise.js';
+import { compose, recompose, type StudioKind } from './studio.js';
 import {
   AGENT_LIMITS,
   APP_NAME,
@@ -641,8 +642,37 @@ export async function runAgent(opts: {
     emit({ type: 'tool:end', id: 'facts', ok: Boolean(found), summary: found ? 'Facts and sources gathered' : 'No research available' });
     return found;
   };
+  // A change to something Kairo made earlier in this chat is made to that thing.
+  const recipe = opts.studio && !opts.formInProgress && isChange(opts.request) ? loadRecipe(ctx.outDir) : undefined;
+  if (recipe && 'dir' in recipe) {
+    const revised = await reviseWeb({ recipe, request: opts.request, router, ctx, emit, signal });
+    if (revised?.result.file) {
+      files.push(revised.result.file);
+      emit({ type: 'file', file: revised.result.file });
+      emit({ type: 'final', text: revised.note });
+      return { text: revised.note, files };
+    }
+  } else if (recipe) {
+    const builder = byName.get(STUDIO_TOOL[recipe.kind]);
+    const args = builder && (await recompose({ kind: recipe.kind, args: recipe.args, request: opts.request, router, emit, signal }));
+    if (builder && args) {
+      try {
+        const result = await builder.run(args, { ...ctx, hurry: true, strict: false });
+        if (result.file) {
+          saveRecipe(ctx.outDir, { kind: recipe.kind, args });
+          files.push(result.file);
+          emit({ type: 'file', file: result.file });
+          const text = `Done: **${result.file.name}** (${result.file.summary}). The earlier version is still there too.`;
+          emit({ type: 'final', text });
+          return { text, files };
+        }
+      } catch (e) {
+        if (stop?.aborted) throw e;
+      }
+    }
+  }
   // A new game, website or small app: Kairo's engine and design do the frame, the model writes the rest.
-  const web = opts.studio && writesBig ? webKind(opts.request) : undefined;
+  const web = opts.studio && writesBig && !recipe ? webKind(opts.request) : undefined;
   if (web) {
     const built = await buildWeb({ kind: web, request: opts.request, router, ctx, emit, signal });
     if (built?.result.file) {
@@ -666,6 +696,7 @@ export async function runAgent(opts: {
         const result = await builder.run(args, { ...ctx, hurry: true, strict: false });
         emit({ type: 'tool:end', id: 'build', ok: true, summary: result.content.split('\n')[0].slice(0, 160) });
         if (result.file) {
+          saveRecipe(ctx.outDir, { kind, args });
           files.push(result.file);
           emit({ type: 'file', file: result.file });
           const outline = ((args.slides ?? args.sections) as { title?: string; heading?: string }[])

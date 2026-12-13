@@ -30,6 +30,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import JSZip from 'jszip';
 import { runAgent, understand } from './agent.js';
+import { checkKeys } from './keycheck.js';
 import type { Activity } from './api.js';
 import type { KairoEvent, WaitKind } from './events.js';
 import { createBrowser } from './forms/browser.js';
@@ -644,6 +645,7 @@ export function createKairo(opts: {
 
   const kairo = {
     listKeys: keystore.listKeys,
+    checkKeys: () => checkKeys(keystore.getKey, doFetch),
     setKey: keystore.setKey,
     getUsage: async () => router.getUsage(),
     // Connections idle out between messages; reopening them while the user types saves that wait on Enter.

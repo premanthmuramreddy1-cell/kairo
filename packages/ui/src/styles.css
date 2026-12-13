@@ -497,6 +497,11 @@ a {
 .md-widths button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); }
 .md-preview { display: flex; flex-direction: column; align-items: center; }
 .md-preview iframe { max-width: 100%; height: 420px; border: 1px solid var(--border); background: #fff; }
+.key-checks { list-style: none; margin: 0 0 12px; padding: 0; }
+.key-checks li { padding: 6px 10px; border-radius: 8px; border-left: 3px solid var(--border); margin-bottom: 6px; font-size: 0.85rem; }
+.key-checks li.working { border-color: #3ecf8e; }
+.key-checks li.busy, .key-checks li.unreachable { border-color: #e9b949; }
+.key-checks li.rejected { border-color: #ff6b6b; }
 .understood {
   flex-basis: 100%;
   margin: 0;

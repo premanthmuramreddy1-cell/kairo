@@ -4,6 +4,9 @@ import type { Emit, LiveItem } from '../events.js';
 import type { ChatMessage, Router } from '../router.js';
 import type { ToolContext, ToolResult } from '../tools/types.js';
 import { writeProjectTool } from '../tools/code.js';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { saveRecipe, type Recipe } from '../revise.js';
 import { findImage } from '../tools/web.js';
 import { parseJson } from '../studio.js';
 import { GAME_API, GAME_KIT } from './gamekit.js';
@@ -78,7 +81,7 @@ JSON only: {"brand","theme": one of midnight|ocean|forest|sunset|royal|candy|pap
 "steps":{"title","items":[3 or 4 of {"title","text"}]},
 "faq":[4 of {"q","a"}],
 "closing":{"title","text","button","contact"}}
-Write specific, vivid copy for this exact subject. Never invent statistics, prices, awards, reviews, testimonials, addresses or phone numbers; leave contact empty unless the user gave it.`;
+Write specific, vivid copy for this exact subject. Never invent statistics, prices, awards, reviews, testimonials, addresses or phone numbers; leave contact empty unless the user gave it. Do not promise facts about the business that the user did not give (opening hours, accessibility, bookings, delivery, staff, events): where the FAQ would need one, the answer says to get in touch and ask.`;
 
 interface Built {
   result: ToolResult;
@@ -137,8 +140,8 @@ export async function buildWeb(opts: {
     return true;
   };
 
+  let site: Site | undefined;
   if (kind === 'site') {
-    let site: Site | undefined;
     for (let lane = 0; lane < 3 && !site; lane++) {
       const got = parseJson(await write(router, SITE_SYSTEM, request, { lane, signal, json: true, onText: stream })) as Site | undefined;
       if (got?.hero?.headline && got.hero.sub && got.brand) site = got;
@@ -191,6 +194,8 @@ export async function buildWeb(opts: {
   }
   code = '';
   done(2, problems.length ? `Still has a problem: ${problems[0].slice(0, 80)}` : 'No errors');
+  const dir = result.file?.path;
+  if (dir) saveRecipe(ctx.outDir, site ? { kind: 'site', name, dir, site: site as unknown as Record<string, unknown> } : { kind: kind as 'game' | 'app', name, dir });
   const made =
     kind === 'game' && FRANCHISE.test(request)
       ? 'It is an original game in that style, with its own hero and name, not a copy.\n\n'
@@ -203,4 +208,93 @@ export async function buildWeb(opts: {
         : 'Press **Preview** to use it.';
   const note = `**${name}** is ready. ${made}${how}${problems.length ? `\n\nIt still reports: ${problems[0]}. Say "fix it" and I will.` : ''}`;
   return { result, note };
+}
+
+const read = (dir: string, file: string) => {
+  try {
+    return readFileSync(join(dir, file), 'utf8');
+  } catch {
+    return '';
+  }
+};
+
+// The current code goes to the model with the change asked for; the new version replaces it only if it runs.
+export async function reviseWeb(opts: {
+  recipe: Extract<Recipe, { dir: string }>;
+  request: string;
+  router: Router;
+  ctx: ToolContext;
+  emit: Emit;
+  signal?: AbortSignal;
+}): Promise<Built | undefined> {
+  const { recipe, request, router, ctx, emit, signal } = opts;
+  let code = '';
+  let sent = 0;
+  const items: LiveItem[] = [{ title: 'Making your change', lines: [], done: false }, { title: 'Checking it still runs', lines: [], done: false }];
+  const show = () => emit({ type: 'live', title: `Updating ${recipe.name}`, items: items.map((i) => ({ ...i })), code });
+  const stream = (text: string) => {
+    code = text.slice(-900);
+    if (Date.now() - sent > 150) ((sent = Date.now()), show());
+  };
+  show();
+  const files = new Map<string, string>();
+  let site: Site | undefined;
+  if (recipe.kind === 'site') {
+    const before = JSON.stringify(recipe.site);
+    const user = `Here is the current site as JSON:\n${before}\n\nChange requested: ${request}\nReply with the whole updated JSON. Keep every "url" and "credit" of pictures you do not change.`;
+    for (let lane = 0; lane < 3 && !site; lane++) {
+      const got = parseJson(await write(router, SITE_SYSTEM, user, { lane, signal, json: true, onText: stream })) as Site | undefined;
+      if (got?.hero?.headline && got.brand) site = got;
+    }
+    if (!site) return;
+    const pics = [site.hero.image, ...(Array.isArray(site.showcase) ? site.showcase.map((s) => s?.image) : [])];
+    await Promise.all(pics.filter((p): p is Pic => Boolean(p?.query && !p.url)).map(async (p) => Object.assign(p, await findImage(ctx, p.query!))));
+    for (const f of siteFiles(site)) files.set(f.path, f.content);
+  } else {
+    const game = recipe.kind === 'game';
+    const script = game ? 'game.js' : 'app.js';
+    const current = game
+      ? `\`\`\`js\n${read(recipe.dir, script)}\n\`\`\``
+      : `\`\`\`html\n${read(recipe.dir, 'index.html').match(/<body>([\s\S]*?)<script/)?.[1] ?? ''}\n\`\`\`\n\`\`\`css\n${read(recipe.dir, 'style.css')}\n\`\`\`\n\`\`\`js\n${read(recipe.dir, script)}\n\`\`\``;
+    const user = `The current code of "${recipe.name}":\n${current}\n\nChange requested: ${request}\nReply in the same format with the whole updated code, keeping everything that already works.`;
+    for (let lane = 0; lane < 3 && !files.size; lane++) {
+      const reply = await write(router, game ? GAME_SYSTEM : APP_SYSTEM, user, { lane, signal, onText: stream });
+      const js = fenced(reply, 'js|javascript');
+      if (!js || (game && !/Kit\.game\s*\(/.test(js))) continue;
+      files.set(script, js);
+      if (game) files.set('kit.js', GAME_KIT);
+      else {
+        const css = fenced(reply, 'css');
+        const body = fenced(reply, 'html');
+        if (css) files.set('style.css', css);
+        if (body) files.set('index.html', read(recipe.dir, 'index.html').replace(/<body>[\s\S]*?<script/, () => `<body>\n${body.replace(/<script[\s\S]*?<\/script>/gi, '')}\n<script`));
+      }
+    }
+    if (!files.size) return;
+  }
+  items[0] = { ...items[0], done: true, lines: [`${files.size} file(s) updated`] };
+  code = '';
+  show();
+
+  const previous = new Map([...files.keys()].map((f) => [f, read(recipe.dir, f)]));
+  const put = (version: Map<string, string>) => {
+    mkdirSync(recipe.dir, { recursive: true });
+    for (const [file, content] of version) {
+      ctx.versions?.before(join(recipe.dir, file)); // so Undo brings the old one back
+      writeFileSync(join(recipe.dir, file), content);
+    }
+  };
+  put(files);
+  const errors = ctx.testPage ? await ctx.testPage(join(recipe.dir, 'index.html')).catch(() => []) : [];
+  if (errors.length) put(previous);
+  items[1] = { ...items[1], done: true, lines: [errors.length ? 'It broke, so the old version is back' : 'No errors'] };
+  show();
+  if (site) saveRecipe(ctx.outDir, { kind: 'site', name: recipe.name, dir: recipe.dir, site: site as unknown as Record<string, unknown> });
+  const size = [...files.values()].reduce((n, c) => n + c.length, 0);
+  return {
+    result: { content: 'updated', file: { name: recipe.name, path: recipe.dir, kind: 'project', size, summary: 'updated web app', preview: join(recipe.dir, 'index.html') } },
+    note: errors.length
+      ? `I tried that change, but the new version failed when run (${errors[0].slice(0, 120)}), so **${recipe.name}** is as it was. Try asking in a different way.`
+      : `Updated **${recipe.name}**. Press **Preview** to see it, or **Undo** to go back.`,
+  };
 }

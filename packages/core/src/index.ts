@@ -50,3 +50,7 @@ export { compose, parseJson, tidy, relevant, grounded } from './studio.js';
 export { webKind, fenced, buildWeb } from './web/build.js';
 export { siteFiles } from './web/sitekit.js';
 export { GAME_KIT } from './web/gamekit.js';
+export { isChange, loadRecipe, saveRecipe } from './revise.js';
+export { reviseWeb } from './web/build.js';
+export { recompose } from './studio.js';
+export { checkKeys, type KeyCheck } from './keycheck.js';

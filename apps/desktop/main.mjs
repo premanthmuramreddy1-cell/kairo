@@ -96,6 +96,7 @@ async function setupKairo(win) {
   });
   const handle = (name, fn) => ipcMain.handle(`kairo:${name}`, (_e, ...args) => fn(...args));
   handle('listKeys', () => kairo.listKeys());
+  handle('checkKeys', () => kairo.checkKeys());
   handle('getUsage', () => kairo.getUsage());
   handle('prime', (text) => kairo.prime(text));
   handle('setKey', (provider, key) => kairo.setKey(provider, key));

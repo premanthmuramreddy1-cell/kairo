@@ -124,8 +124,24 @@ export function Settings(props: {
     }
   }
 
+  // Which saved keys the providers accept right now.
+  const [checks, setChecks] = useState<Awaited<ReturnType<typeof api.checkKeys>>>([]);
+  const [checking, setChecking] = useState(false);
+  async function check() {
+    setError('');
+    setChecking(true);
+    try {
+      setChecks(await api.checkKeys());
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  }
+
   async function save(provider: Provider) {
     setError('');
+    setChecks((c) => c.filter((x) => x.provider !== provider));
     try {
       setStatus(await api.setKey(provider, drafts[provider] ?? ''));
       setDrafts((d) => ({ ...d, [provider]: '' }));
@@ -213,6 +229,18 @@ export function Settings(props: {
                   </a>
                 </form>
               ))}
+              <p>
+                <button type="button" onClick={() => void check()} disabled={checking}>
+                  {checking ? 'Checking…' : 'Check my keys'}
+                </button>
+              </p>
+              <ul className="key-checks" aria-live="polite">
+                {checks.map((c) => (
+                  <li key={c.provider} className={c.state}>
+                    <strong>{LABELS[c.provider].name}</strong> {c.note}
+                  </li>
+                ))}
+              </ul>
               <h3>Free limits today</h3>
               <table className="usage">
                 <caption className="muted">

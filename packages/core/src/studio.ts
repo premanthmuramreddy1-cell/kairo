@@ -213,3 +213,28 @@ JSON: {"title","subtitle","theme": one of midnight|ocean|forest|sunset|paper|roy
         sections: items.map((s) => (Array.isArray(s.stats) ? { ...s, stats: grounded({ layout: 'kpi', kpis: s.stats }, notes)?.kpis ?? [] } : s)),
       };
 }
+
+// The saved recipe plus the change asked for, answered with the whole recipe again.
+export async function recompose(opts: {
+  kind: StudioKind;
+  args: Json;
+  request: string;
+  router: Router;
+  emit: Emit;
+  signal?: AbortSignal;
+}): Promise<Json | undefined> {
+  const { kind, args, request, router, emit, signal } = opts;
+  const key = kind === 'deck' ? 'slides' : 'sections';
+  const board: LiveItem[] = [{ title: 'Making your change', lines: [request.slice(0, 80)], done: false }];
+  emit({ type: 'live', title: String(args.title), items: board });
+  const system = `You edit ${kind === 'deck' ? `a slide deck. Slide layouts:\n${DECK_LAYOUTS}` : 'a document made of sections'}
+${TRUTH}
+You get its JSON and one change. Apply only that change, keep everything else exactly as it is (including "url" and "credit" of pictures), and return the whole updated JSON with "title", "theme" and "${key}". Themes: midnight, ocean, forest, sunset, paper, royal, mono, candy, dark, light.`;
+  for (let lane = 0; lane < 3; lane++) {
+    const got = await ask(router, system, `${JSON.stringify(args)}\n\nChange: ${request}`, { tier: lane < 2 ? 'smart' : 'fast', lane, signal, effort: 'low', maxTokens: 7_000 });
+    if (Array.isArray(got?.[key]) && got[key].length) {
+      emit({ type: 'live', title: String(got.title ?? args.title), items: [{ ...board[0], done: true }] });
+      return { ...args, ...got };
+    }
+  }
+}
