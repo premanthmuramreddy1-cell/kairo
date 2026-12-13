@@ -151,6 +151,11 @@ async function setupKairo(win) {
   handle('githubConnect', (token) => kairo.githubConnect(token));
   handle('githubDeviceStart', () => kairo.githubDeviceStart());
   handle('githubDisconnect', () => kairo.githubDisconnect());
+  handle('listActivity', () => kairo.listActivity());
+  handle('stopActivity', (id) => kairo.stopActivity(id));
+  handle('stopAll', () => kairo.stopAll());
+  handle('resumeBackground', () => kairo.resumeBackground());
+  handle('activityPaused', () => kairo.activityPaused());
   handle('transcribe', (audio, mime) => kairo.transcribe(new Uint8Array(audio), mime));
   app.on('before-quit', () => void kairo.close());
   // Returns true only after the window took the event, so an alert with no live window stays pending.
@@ -171,6 +176,7 @@ async function setupKairo(win) {
     win.webContents.send('kairo:event', e);
     return true;
   });
+  return kairo;
 }
 
 app.setName(APP_NAME);
@@ -189,7 +195,7 @@ app.whenReady().then(async () => {
     backgroundColor: '#0B0B10',
     webPreferences: { preload: join(here, 'preload.cjs'), contextIsolation: true, sandbox: true },
   });
-  await setupKairo(win);
+  const kairo = await setupKairo(win);
   win.loadFile(join(here, '../../packages/ui/dist/index.html'));
 
   // Closing the window keeps Kairo in the tray, so reminders and site watchers keep running.
@@ -206,6 +212,7 @@ app.whenReady().then(async () => {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: `Open ${APP_NAME}`, click: show },
+      { label: 'Stop all Kairo activity', click: () => void kairo.stopAll().catch(() => {}) },
       { type: 'separator' },
       { label: `Quit ${APP_NAME}`, click: () => app.quit() },
     ]),

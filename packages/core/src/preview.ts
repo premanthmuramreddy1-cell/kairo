@@ -77,6 +77,15 @@ export function createPreviewServer(root: string) {
       const token = tokenFor(rel.length > 1 ? join(base, rel[0]) : full); // the project folder, or only the loose page itself
       return `http://127.0.0.1:${port}/${token}/${rel.map(encodeURIComponent).join('/')}`;
     },
-    close: () => new Promise<void>((ok) => (server ? server.close(() => ok()) : ok())),
+    isRunning: () => server !== undefined,
+    // Closes the server (and its open connections); a later urlFor starts a fresh one.
+    close: () =>
+      new Promise<void>((ok) => {
+        const s = server;
+        server = starting = undefined;
+        if (!s) return ok();
+        s.close(() => ok());
+        s.closeAllConnections();
+      }),
   };
 }

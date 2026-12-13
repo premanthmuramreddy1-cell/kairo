@@ -2909,3 +2909,16 @@ input:focus, textarea:focus, select:focus { border-color: color-mix(in srgb, var
 .file-card { flex-wrap: wrap; }
 .file-meta { flex: 1 1 12rem; }
 .file-actions { flex: 0 1 auto; }
+
+
+/* Activity panel: what Kairo is doing in the background, with Stop */
+.activity-btn { display: inline-flex; align-items: center; gap: 6px; }
+.activity-badge { min-width: 20px; height: 20px; padding: 0 6px; display: inline-grid; place-items: center; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: var(--t-sm); font-weight: 600; }
+.activity-list { list-style: none; margin: var(--s-2) 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.activity-row { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: var(--s-1); padding: var(--s-1) 12px; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r-control); }
+.activity-kind { font-size: var(--t-sm); color: var(--muted); text-transform: capitalize; min-width: 4.5rem; }
+.activity-label { min-width: 0; overflow-wrap: anywhere; }
+.activity-paused { padding: var(--s-1) 12px; border: 1px solid var(--warn); border-radius: var(--r-control); color: var(--warn); }
+.activity-error { color: var(--danger); }
+.activity-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-1); margin-top: var(--s-2); }
+@media (max-width: 480px) { .activity-row { grid-template-columns: 1fr auto; } .activity-kind { grid-column: 1 / -1; } }

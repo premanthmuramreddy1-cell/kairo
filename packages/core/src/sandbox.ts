@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { basename, delimiter, join } from 'node:path';
 
 const OUTPUT_CAP = 8_000;
 // Where Homebrew, python.org and nvm usually put runtimes, for apps opened from Finder with a short PATH.
@@ -19,6 +19,27 @@ export interface RunResult {
   stderr: string;
   timedOut: boolean;
 }
+
+// Programs running right now, so the Activity panel can list and stop them (and quitting can kill them all).
+interface Child {
+  label: string;
+  since: number;
+  kill: () => void;
+}
+const children = new Map<number, Child>();
+let nextChild = 1;
+export const listChildren = () =>
+  [...children].map(([n, c]) => ({ id: `proc:${n}`, label: c.label, since: c.since }));
+// Kills one program (by `proc:<n>` id) or all of them; returns how many were signalled.
+export function killChildren(id?: string) {
+  let n = 0;
+  for (const [k, c] of children)
+    if (!id || id === `proc:${k}`) (c.kill(), n++);
+  return n;
+}
+
+// Programs run in their own process group, so they would outlive a crashed or force-quit Kairo.
+process.once('exit', () => killChildren());
 
 // macOS sandbox for generated code: no network at all, writes only in its own folder and its own temp folder,
 // and no reading of personal files: everything under /Users and /Volumes is closed except the
@@ -78,12 +99,19 @@ export function runSandboxed(
         // already gone
       }
     };
+    const slot = nextChild++;
+    children.set(slot, {
+      label: `Program: ${[basename(cmd), ...args.filter((a) => !a.startsWith('-')).map((a) => basename(a))].join(' ').slice(0, 60)}`,
+      since: Date.now(),
+      kill,
+    });
     // Every ending (exit, error, time limit, Stop) goes through here once. It does not wait for the pipes
     // to close: a grandchild that left the process group could hold them open forever.
     // shortcut: such an escaped grandchild keeps running (still sandboxed); a per-run session kill would end it.
     const finish = (code: number | null, extra = '') => {
       if (done) return;
       done = true;
+      children.delete(slot);
       clearTimeout(timer);
       opts.signal?.removeEventListener('abort', stop);
       kill(); // also stops children left running after the program itself exited

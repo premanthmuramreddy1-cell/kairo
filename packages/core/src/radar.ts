@@ -114,9 +114,11 @@ export function createRadar(opts: {
   };
 
   let running: Promise<void> | undefined;
+  let suspended = false; // the Activity panel's "stop everything": nothing fires or is fetched until resume()
   // Fires due reminders (also ones missed while Kairo was closed) and checks watches that are due.
   let unreadableAlerted = false;
   async function tick() {
+    if (suspended) return;
     let d: Data;
     try {
       d = await load();
@@ -174,6 +176,14 @@ export function createRadar(opts: {
     stop() {
       clearInterval(timer);
       timer = undefined;
+    },
+    isRunning: () => timer !== undefined && !suspended,
+    suspend() {
+      suspended = true;
+      this.stop();
+    },
+    resume() {
+      suspended = false;
     },
     async list() {
       // A damaged file lists as empty, so export and stats still work; the tick keeps the alert.
