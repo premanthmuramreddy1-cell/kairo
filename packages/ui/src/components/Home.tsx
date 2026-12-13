@@ -5,6 +5,7 @@ import { greetingFor } from '../greeting';
 import { showWelcome, WELCOME_CLOSED_KEY, WELCOME_KEY } from '../onboarding';
 import { Welcome } from './Welcome';
 import { Orb, type OrbState } from './Orb';
+import { SURPRISES } from '../remix';
 
 // 24px stroked icons, drawn here so they follow the theme's text color.
 const svg = (d: ReactNode) => (
@@ -65,21 +66,21 @@ const ICON = {
 const TILES = [
   {
     icon: ICON.slides,
-    label: 'Make a PPT',
-    note: 'Six slides, real sources',
-    prompt: 'Make a 6-slide PPT on photosynthesis',
+    label: 'Make a deck',
+    note: 'Animated, in seconds',
+    prompt: 'Make a ppt on black holes',
   },
   {
-    icon: ICON.form,
-    label: 'Fill a form',
-    note: 'You approve before submit',
-    prompt: 'Can you fill an online form for me?',
+    icon: ICON.branch,
+    label: 'Build a game',
+    note: 'Playable right away',
+    prompt: 'Build a neon space shooter game with power-ups',
   },
   {
     icon: ICON.code,
-    label: 'Build an app',
-    note: 'Runs in a live preview',
-    prompt: 'Build me a simple to-do web app',
+    label: 'Design a website',
+    note: 'Live preview, phone ready',
+    prompt: 'Build a website for a rooftop cinema called Skylight',
   },
   {
     icon: ICON.search,
@@ -165,6 +166,10 @@ export function Home({
           </button>
         ))}
       </div>
+
+      <button type="button" className="surprise" onClick={() => onSend(SURPRISES[Math.floor(Math.random() * SURPRISES.length)])}>
+        ✨ Surprise me
+      </button>
 
       {links && (
         <ul className="links" aria-label="Connections">

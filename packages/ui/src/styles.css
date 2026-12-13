@@ -502,6 +502,20 @@ a {
 .key-checks li.working { border-color: #3ecf8e; }
 .key-checks li.busy, .key-checks li.unreachable { border-color: #e9b949; }
 .key-checks li.rejected { border-color: #ff6b6b; }
+.confetti { position: fixed; inset: 0; pointer-events: none; z-index: 80; overflow: hidden; }
+.confetti i { position: absolute; top: -12px; border-radius: 2px; opacity: 0; animation-name: confetti-fall; animation-timing-function: cubic-bezier(0.2, 0.6, 0.4, 1); animation-fill-mode: forwards; }
+@keyframes confetti-fall { 0% { opacity: 1; transform: translate(0, 0) rotate(0); } 100% { opacity: 0; transform: translate(var(--dx), 88vh) rotate(var(--spin)); } }
+.remixes { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.remixes button { font-size: 0.8rem; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); animation: live-in 0.45s cubic-bezier(0.2, 0.85, 0.2, 1) both; transition: transform 0.18s, border-color 0.18s, box-shadow 0.18s; }
+.remixes button:hover { transform: translateY(-2px); border-color: var(--accent); box-shadow: 0 6px 18px var(--glow); }
+.surprise { margin: 14px auto 4px; display: block; font-weight: 700; padding: 12px 26px; border-radius: 999px; border: 0; color: #15111f; background: linear-gradient(100deg, #ffd76a, #ff8fb1, #6ee7ff, #ffd76a); background-size: 300% 100%; animation: surprise-flow 6s linear infinite; cursor: pointer; transition: transform 0.18s; }
+.surprise:hover { transform: scale(1.05); }
+@keyframes surprise-flow { to { background-position: -300% 0; } }
+.tiles .tile { position: relative; transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.22s; }
+.tiles .tile:hover { transform: translateY(-6px) scale(1.02); box-shadow: 0 18px 40px var(--glow); }
+[data-motion='off'] .confetti { display: none; }
+[data-motion='off'] .surprise, [data-motion='off'] .remixes button { animation: none; }
+@media (prefers-reduced-motion: reduce) { .confetti { display: none; } .surprise, .remixes button { animation: none; } }
 .understood {
   flex-basis: 100%;
   margin: 0;

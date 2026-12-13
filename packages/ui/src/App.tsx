@@ -21,6 +21,8 @@ import { FileCard } from './components/FileCard';
 import { Home } from './components/Home';
 import { Markdown } from './components/Markdown';
 import { LiveBoard } from './components/LiveBoard';
+import { Confetti } from './components/Confetti';
+import { REMIXES } from './remix';
 import { Mark, Orb } from './components/Orb';
 import { PreviewPane } from './components/PreviewPane';
 import { LockScreen } from './components/LockScreen';
@@ -62,6 +64,7 @@ export function App() {
   const [live, setLive] = useState<Record<string, Live>>({});
   const [error, setError] = useState('');
   const [previewing, setPreviewing] = useState<File | null>(null);
+  const [party, setParty] = useState(0); // a creation just finished: celebrate it
   const [overlay, setOverlay] = useState<'none' | 'palette' | 'settings' | 'activity'>('none');
   const activity = useActivity();
   const [settingsFocus, setSettingsFocus] = useState<string | undefined>();
@@ -314,6 +317,12 @@ export function App() {
             if (e.type === 'draft') return;
           }
           if (e.type === 'export') api.exportFile(e.path).catch((err) => setError(err.message));
+          // Something was made in the chat on screen: celebrate, and open it where there is room beside the chat.
+          if (e.type === 'file' && e.file.kind !== 'edit' && runThread.current.get(e.runId) === activeRef.current && !lockedRef.current) {
+            setParty(Date.now());
+            chime(true);
+            if (window.innerWidth >= 1100 && (e.file.preview || e.file.kind === 'pdf')) setPreviewing(e.file);
+          }
           // Spoken replies start with the first sentence the moment the answer arrives.
           if (
             e.type === 'final' &&
@@ -911,6 +920,7 @@ export function App() {
                       }
                       cards={cards}
                       shots={shots.current}
+                      remix={i === messages.length - 1 && !running ? (text) => void send(text) : undefined}
                     />
                   )}
                   {!editing && (
@@ -989,7 +999,8 @@ export function App() {
         )}
       </main>
 
-      {previewing && <PreviewPane project={previewing} onClose={() => setPreviewing(null)} />}
+      {previewing && <PreviewPane key={previewing.path} project={previewing} onClose={() => setPreviewing(null)} />}
+      {party > 0 && <Confetti seed={party} />}
       {showTask && formEvent && (
         <TaskPanel
           form={formEvent}
@@ -1134,6 +1145,7 @@ export function App() {
 }
 
 function Message({
+  remix,
   m,
   onSettings,
   onRetry,
@@ -1147,6 +1159,7 @@ function Message({
   retry?: string;
   cards: CardActions;
   shots: Map<string, Shot[]>;
+  remix?: (text: string) => void; // only the newest reply offers to change what it made
 }) {
   if (m.role === 'user')
     return (
@@ -1194,6 +1207,15 @@ function Message({
         </div>
       )}
       <Files files={m.files ?? []} {...cards} />
+      {remix && m.files?.length ? (
+        <div className="remixes" aria-label="Change what was made">
+          {(REMIXES[m.files.at(-1)!.kind] ?? []).map((idea, i) => (
+            <button type="button" key={idea} style={{ animationDelay: `${i * 70 + 200}ms` }} onClick={() => remix(idea)}>
+              ✨ {idea}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {cards.threadId && <FeedbackBar threadId={cards.threadId} m={m} />}
     </div>
   );
