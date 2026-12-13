@@ -432,7 +432,7 @@ export const pdfTool: Tool = {
       .join(' ');
     return {
       content: `Saved ${saved.name} (${summary}). Checked: the file opens.${notes ? ` ${notes}` : ''}`,
-      file: { ...saved, kind: 'pdf', summary },
+      file: { ...saved, kind: 'pdf', summary, preview: saved.path },
     };
   },
 };

@@ -1,8 +1,10 @@
 import pptxgenModule from 'pptxgenjs';
 import JSZip from 'jszip';
 import type { Tool } from './types.js';
+import { writeFileSync } from 'node:fs';
 import { isText, need, saveNew, textList } from './util.js';
-import { fetchImage } from './media.js';
+import type { fetchImage } from './media.js';
+import { loadImages } from './document.js';
 
 // pptxgenjs ships CommonJS-shaped types; at runtime the ESM build's default export is the class itself.
 const PptxGenJS = ((pptxgenModule as any).default ?? pptxgenModule) as typeof pptxgenModule.default;
@@ -285,22 +287,72 @@ function capText(text: string, max: number): string {
   return (sp > max * 0.5 ? cut.slice(0, sp) : cut).trimEnd() + '…';
 }
 
-// Runs fn over items with at most `limit` in flight; results keep input order.
-export async function mapPool<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i], i);
+const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
+const PREVIEW_IMG_BUDGET = 8 * 1024 * 1024; // bytes of pictures inlined in the preview; the rest show a grey box
+
+// Self-contained HTML of the same slides (one 16:9 section each), so the app can show a deck without PowerPoint.
+export function slidesPreviewHtml(
+  title: string,
+  slides: SlideIn[],
+  c: Theme,
+  images: Map<number, Picture>,
+): string {
+  let budget = PREVIEW_IMG_BUDGET;
+  const list = (items?: string[]) => {
+    const t = textList(items);
+    return t.length ? `<ul>${t.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : '';
+  };
+  const pic = (i: number) => {
+    const p = images.get(i);
+    if (!p || p.data.length > budget) return '<div class="ph"></div>';
+    budget -= p.data.length;
+    return `<img src="data:${p.mime};base64,${p.data.toString('base64')}" alt="">`;
+  };
+  const body = (s: SlideIn, i: number) => {
+    const t = `<h2>${esc(s.title)}</h2>`;
+    switch (s.layout) {
+      case 'title':
+        return `<div class="mid"><h1>${esc(s.title)}</h1>${isText(s.subtitle) ? `<p class="sub">${esc(s.subtitle)}</p>` : ''}</div>`;
+      case 'section':
+        return `<div class="mid"><h1>${esc(s.title)}</h1></div>`;
+      case 'two-column':
+        return `${t}<div class="cols"><div><h3>${esc(s.leftHeading ?? '')}</h3>${list(s.left)}</div><div><h3>${esc(s.rightHeading ?? '')}</h3>${list(s.right)}</div></div>`;
+      case 'big-stat':
+        return `${t}<div class="mid"><div class="stat">${esc(s.stat)}</div>${isText(s.caption) ? `<p class="sub">${esc(s.caption)}</p>` : ''}</div>`;
+      case 'image':
+        return `${t}<div class="cols">${images.has(i) ? `<figure>${pic(i)}${isText(s.image?.caption) ? `<figcaption>${esc(s.image!.caption)}</figcaption>` : ''}</figure>` : ''}<div>${list(s.bullets)}</div></div>`;
+      case 'quote':
+        return `<div class="mid"><blockquote>“${esc(s.quote)}”</blockquote>${isText(s.attribution) ? `<p class="sub">— ${esc(s.attribution)}</p>` : ''}</div>`;
+      case 'timeline':
+        return `${t}<ol class="tl">${(s.events ?? []).map((e) => `<li><b>${esc(e.label)}</b> ${esc(e.text)}</li>`).join('')}</ol>`;
+      case 'chart': {
+        const ch = s.chart!;
+        const max = Math.max(...ch.series.flatMap((x) => x.values), 1);
+        return `${t}<div class="bars">${ch.labels
+          .map(
+            (l, k) =>
+              `<div class="bar"><span>${esc(l)}</span>${ch.series.map((x) => `<i style="width:${Math.max(2, (Math.abs(x.values[k]) / max) * 100)}%">${esc(x.values[k])}</i>`).join('')}</div>`,
+          )
+          .join('')}</div>`;
+      }
+      case 'sources':
+        return `${t}${list(s.sources)}`;
+      default:
+        return `${t}${list(s.bullets)}`;
     }
   };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
+  const css = `*{box-sizing:border-box}body{margin:0;padding:24px;background:#888;display:flex;flex-direction:column;align-items:center;gap:24px;font-family:${c.body},sans-serif}
+section{width:min(960px,100%);aspect-ratio:16/9;background:#${c.bg};color:#${c.text};padding:5% 6%;position:relative;overflow:hidden;container-type:inline-size;box-shadow:0 4px 20px #0006}
+h1,h2,h3{font-family:${c.head},serif;margin:0}h1{font-size:6cqw;color:#${c.text}}h2{font-size:3.6cqw;margin-bottom:3cqw;border-left:.6cqw solid #${c.accent};padding-left:1.6cqw}h3{font-size:2.2cqw;color:#${c.accent2};margin-bottom:1cqw}
+ul{margin:0;padding-left:2.4cqw;font-size:2.4cqw;line-height:1.5}li::marker{color:#${c.accent}}.sub{font-size:2.6cqw;color:#${c.muted}}.mid{height:100%;display:flex;flex-direction:column;justify-content:center}
+.mid h1{border-bottom:.5cqw solid #${c.accent};padding-bottom:1.5cqw;width:fit-content;max-width:100%}.cols{display:flex;gap:4cqw}.cols>*{flex:1}figure{margin:0}img,.ph{width:100%;max-height:48cqw;object-fit:contain;display:block;background:#${c.surface}}.ph{height:24cqw}figcaption{font-size:1.6cqw;color:#${c.muted};margin-top:.8cqw}
+.stat{font-size:14cqw;font-weight:700;color:#${c.accent};font-family:${c.head},serif}blockquote{margin:0;font-size:3.6cqw;font-style:italic;font-family:${c.head},serif}.tl{font-size:2.3cqw;line-height:1.6;padding-left:2.4cqw}.tl b{color:#${c.accent}}
+.bar{display:flex;align-items:center;gap:1.5cqw;font-size:2cqw;margin:.8cqw 0}.bar span{flex:none;width:16cqw;color:#${c.muted}}.bar i{font-style:normal;background:#${c.accent};color:#${c.bg};padding:.4cqw 1cqw;border-radius:.4cqw;white-space:nowrap}.bar i+i{background:#${c.accent2}}
+.n{position:absolute;right:2.5%;bottom:3%;font-size:1.6cqw;color:#${c.muted}}`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${css}</style></head><body>${slides
+    .map((s, i) => `<section aria-label="Slide ${i + 1}">${body(s, i)}<span class="n">${i + 1}</span></section>`)
+    .join('')}</body></html>`;
 }
 
 // Sources lists paginate at 8 per slide; a top-level sources list appends one Sources slide.
@@ -855,15 +907,18 @@ export const presentationTool: Tool = {
     const picSlides = slides
       .map((s, i) => ({ s, i }))
       .filter(({ s }) => s.layout === 'image' && s.image);
-    await mapPool(picSlides, 4, async ({ s, i }) => {
-      try {
-        images.set(i, await fetchImage({ fetch: ctx.fetch, signal: ctx.signal }, s.image!.url));
-      } catch (e) {
+    const { pics, failed } = await loadImages(
+      picSlides.map(({ s }) => s.image!.url),
+      ctx,
+    );
+    for (const { s, i } of picSlides) {
+      const pic = pics.get(s.image!.url);
+      if (pic) images.set(i, pic);
+      else
         notes.push(
-          `slide ${i + 1} picture not used (${(e as Error).message}); ${pictureFallback(s).kind} shown instead`,
+          `slide ${i + 1} picture not used (${failed.get(s.image!.url)}); ${pictureFallback(s).kind} shown instead`,
         );
-      }
-    });
+    }
 
     const raw = (await build(args.title, slides, theme, images).write({
       outputType: 'nodebuffer',
@@ -889,11 +944,13 @@ export const presentationTool: Tool = {
     const data = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 
     const saved = saveNew(ctx.outDir, args.title, 'pptx', data, ctx.versions);
+    const preview = saved.path.replace(/\.pptx$/, '.preview.html');
+    writeFileSync(preview, slidesPreviewHtml(args.title, slides, theme, images));
     const summary = `${slides.length} slides, ${themeName} theme`;
     const warn = notes.length ? ` Not fully done: ${notes.join('; ')}.` : '';
     return {
       content: `Saved ${saved.name} (${summary}, ${images.size} picture(s)). Checked: the file opens and has all ${slideFiles.length} slides.${warn}`,
-      file: { ...saved, kind: 'pptx', summary },
+      file: { ...saved, kind: 'pptx', summary, preview },
     };
   },
 };
