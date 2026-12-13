@@ -2922,3 +2922,9 @@ input:focus, textarea:focus, select:focus { border-color: color-mix(in srgb, var
 .activity-error { color: var(--danger); }
 .activity-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-1); margin-top: var(--s-2); }
 @media (max-width: 480px) { .activity-row { grid-template-columns: 1fr auto; } .activity-kind { grid-column: 1 / -1; } }
+/* A narrow chat column (preview or rail open), not just a phone, gets the compact composer. */
+@container (max-width: 560px) {
+  .composer { gap: 6px; padding-inline: 12px; }
+  .send, .mic, .attach { width: 44px; height: 44px; }
+  .composer textarea, .ghost-text { min-height: 44px; padding: 10px 14px; border-radius: 22px; }
+}
