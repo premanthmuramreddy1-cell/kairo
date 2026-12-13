@@ -58,6 +58,8 @@ export interface Router {
     signal?: AbortSignal;
     onWait?: (ms: number) => void;
     avoid?: Brain; // second opinion: never ask the provider that gave the first answer
+    // Streams the answer: called with the text so far; '' when a failed model's partial text must be cleared.
+    onText?: (soFar: string) => void;
   }): Promise<RouterReply>;
   getUsage(): ProviderUsage[];
 }
@@ -93,6 +95,79 @@ const clamp = (ms: number) => Math.min(Math.max(ms, 5_000), HANG_COOLDOWN_MS);
 // The request itself is too big for this model (not a busy model): skip it for this request only.
 const TOO_BIG = /context|too large|too long|maximum.*tokens|request_too_large/i;
 class Skip extends Error {}
+
+type Reply = ChatMessage & { reasoning?: string; reasoning_content?: string };
+// Reads an OpenAI-style SSE stream into one message. onChunk fires on every network chunk (keeps the idle timer alive).
+export async function readStream(
+  body: ReadableStream<Uint8Array>,
+  onChunk: () => void,
+  onText: (soFar: string) => void,
+): Promise<{ message: Reply; finish?: string; tokens: number }> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const calls: ToolCall[] = [];
+  let buf = '';
+  let content = '';
+  let reasoning = '';
+  let finish: string | undefined;
+  let tokens = 0;
+  const line = (raw: string) => {
+    const text = raw.trim();
+    if (!text.startsWith('data:')) return;
+    const data = text.slice(5).trim();
+    if (!data || data === '[DONE]') return;
+    let j: any;
+    try {
+      j = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (j.error) throw new Error(String(j.error.message ?? 'stream error').slice(0, 200));
+    tokens = Number(j.usage?.total_tokens) || tokens;
+    const choice = j.choices?.[0];
+    if (!choice) return;
+    finish = choice.finish_reason ?? finish;
+    const d = choice.delta ?? {};
+    if (typeof d.reasoning === 'string') reasoning += d.reasoning;
+    if (typeof d.reasoning_content === 'string') reasoning += d.reasoning_content;
+    if (typeof d.content === 'string' && d.content) {
+      content += d.content;
+      onText(content);
+    }
+    for (const tc of d.tool_calls ?? []) {
+      // Gemini may send whole calls without an index, so a new id always opens a new slot.
+      let k = typeof tc.index === 'number' ? tc.index : calls.length;
+      if (tc.id && calls[k]?.id && calls[k].id !== tc.id) k = calls.length;
+      const c = (calls[k] ??= { id: '', type: 'function', function: { name: '', arguments: '' } });
+      if (tc.id) c.id = tc.id;
+      if (tc.function?.name) c.function.name += tc.function.name;
+      if (tc.function?.arguments) c.function.arguments += tc.function.arguments;
+    }
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    onChunk();
+    buf += decoder.decode(value, { stream: true });
+    let i: number;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      line(buf.slice(0, i));
+      buf = buf.slice(i + 1);
+    }
+  }
+  line(buf);
+  const toolCalls = calls.filter(Boolean).map((c, i) => ({ ...c, id: c.id || `call_${i}` }));
+  return {
+    message: {
+      role: 'assistant',
+      content: content || null,
+      ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+      ...(reasoning ? { reasoning } : {}),
+    },
+    finish,
+    tokens,
+  };
+}
 const sleepFor = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     const t = setTimeout(resolve, ms);
@@ -135,7 +210,9 @@ export function createRouter(opts: {
     if (probe && now() - probe.at < OLLAMA_CACHE_MS) return probe.models;
     let models: string[] = [];
     try {
-      const res = await doFetch(`${OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(OLLAMA_PROBE_MS) });
+      const res = await doFetch(`${OLLAMA_URL}/api/tags`, {
+        signal: AbortSignal.timeout(OLLAMA_PROBE_MS),
+      });
       if (res.ok) models = ((await res.json()).models ?? []).map((m: { name: string }) => m.name);
     } catch {
       // no local server running: nothing to fall back to
@@ -143,14 +220,19 @@ export function createRouter(opts: {
     probe = { at: now(), models };
     return models;
   };
-  async function* candidates(routes: { provider: Brain; model: string; effort?: Route['effort'] }[], signal?: AbortSignal, avoid?: Brain) {
+  async function* candidates(
+    routes: { provider: Brain; model: string; effort?: Route['effort'] }[],
+    signal?: AbortSignal,
+    avoid?: Brain,
+  ) {
     yield* routes;
     const installed = await localModels();
     // Embedding models answer no chat; shortcut: name-based check, upgrade to Ollama's model details if a chat model is named oddly.
     const chat = installed.filter((m) => !/embed/i.test(m));
     const picked = opts.ollamaModel?.();
     const model = picked && installed.includes(picked) ? picked : chat[0];
-    if (model && installed.length && !signal?.aborted && avoid !== 'ollama') yield { provider: 'ollama' as const, model };
+    if (model && installed.length && !signal?.aborted && avoid !== 'ollama')
+      yield { provider: 'ollama' as const, model };
   }
 
   return {
@@ -158,10 +240,22 @@ export function createRouter(opts: {
       return (['ollama', ...PROVIDERS] as Brain[]).flatMap((p) => {
         const m = meters[p]?.day === today() ? meters[p] : undefined;
         if (!m || (p === 'ollama' && !m.requests)) return [];
-        return [{ provider: p, requests: m.requests, tokens: m.tokens, remaining: m.remaining, limit: m.limit, remainingTokens: m.remainingTokens, limitTokens: m.limitTokens }];
+        return [
+          {
+            provider: p,
+            requests: m.requests,
+            tokens: m.tokens,
+            remaining: m.remaining,
+            limit: m.limit,
+            remainingTokens: m.remainingTokens,
+            limitTokens: m.limitTokens,
+          },
+        ];
       });
     },
-    async chat({ messages, tools, tier, signal, onWait, avoid }) {
+    async chat({ messages, tools, tier, signal, onWait, avoid, onText }) {
+      let shown = false; // partial text reached the UI; a fallback must clear it first
+      const show = onText && ((t: string) => ((shown = t !== ''), onText(t)));
       // The tier's own models first, then the other tier's, so a busy tier doesn't fail the task.
       const routes = [...ROUTES[tier], ...ROUTES[tier === 'smart' ? 'fast' : 'smart']].filter(
         (r) => r.provider !== avoid,
@@ -177,7 +271,12 @@ export function createRouter(opts: {
               ),
             )
           ).filter(Boolean);
-          const soonest = Math.min(...keyed.filter((id) => rateLimited.has(id)).map((id) => coolingUntil[id] ?? Infinity)) - now();
+          const soonest =
+            Math.min(
+              ...keyed
+                .filter((id) => rateLimited.has(id))
+                .map((id) => coolingUntil[id] ?? Infinity),
+            ) - now();
           if (!(soonest > 0 && soonest <= MAX_BUSY_WAIT_MS)) break;
           onWait?.(soonest);
           await (opts.sleep ?? sleepFor)(soonest, signal);
@@ -192,15 +291,27 @@ export function createRouter(opts: {
             problems.push(`${id} is cooling down`);
             continue;
           }
+          if (shown) show!('');
+          // Stop still aborts at once. A silent provider is dropped after the timeout; while streaming,
+          // every chunk restarts it, so a long answer that keeps flowing is never cut off.
+          const idle = new AbortController();
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const arm = () => {
+            clearTimeout(timer);
+            timer = setTimeout(
+              () => idle.abort(new DOMException(`${id} went silent`, 'TimeoutError')),
+              opts.timeoutMs ?? REQUEST_TIMEOUT_MS[tier],
+            );
+          };
+          arm();
           try {
             const res = await doFetch(ENDPOINTS[provider], {
               method: 'POST',
-              // Stop still aborts at once; a silent provider is dropped after the timeout.
-              signal: AbortSignal.any([
-                AbortSignal.timeout(opts.timeoutMs ?? REQUEST_TIMEOUT_MS[tier]),
-                ...(signal ? [signal] : []),
-              ]),
-              headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
+              signal: AbortSignal.any([idle.signal, ...(signal ? [signal] : [])]),
+              headers: {
+                'content-type': 'application/json',
+                ...(key ? { authorization: `Bearer ${key}` } : {}),
+              },
               body: JSON.stringify({
                 model,
                 messages,
@@ -208,28 +319,36 @@ export function createRouter(opts: {
                 max_tokens: MAX_TOKENS[tier],
                 ...(effort && provider === 'groq' ? { reasoning_effort: effort } : {}),
                 ...(effort && provider === 'openrouter' ? { reasoning: { effort } } : {}),
+                ...(show ? { stream: true } : {}),
               }),
             });
             count(provider, res.headers);
             if (res.ok) rateLimited.delete(id);
-          else {
+            else {
               const body = await res.text().catch(() => '');
               if (res.status === 413 || (res.status === 400 && TOO_BIG.test(body)))
                 throw new Skip(`${id} could not take a request this long`);
               const wait = res.status === 429 ? backoffMs(res.headers) : undefined;
               if (res.status === 429) rateLimited.add(id);
-            if (wait !== undefined) coolingUntil[id] = now() + clamp(wait);
+              if (wait !== undefined) coolingUntil[id] = now() + clamp(wait);
               throw new Error(`${id} answered ${res.status}`);
             }
-            const data = await res.json();
-            meter(provider).tokens += Number(data?.usage?.total_tokens) || 0;
-            const choice = data?.choices?.[0];
-            const message = choice?.message as
-              | (ChatMessage & { reasoning?: string; reasoning_content?: string })
-              | undefined;
+            let message: Reply | undefined;
+            let finish: string | undefined;
+            // A provider that ignores stream: true answers plain JSON; read either.
+            if (show && res.body && /event-stream/i.test(res.headers.get('content-type') ?? '')) {
+              const s = await readStream(res.body, arm, show);
+              meter(provider).tokens += s.tokens;
+              ({ message, finish } = s);
+            } else {
+              const data = await res.json();
+              meter(provider).tokens += Number(data?.usage?.total_tokens) || 0;
+              message = data?.choices?.[0]?.message;
+              finish = data?.choices?.[0]?.finish_reason;
+            }
             if (!message || (!message.content && !message.tool_calls?.length)) {
               // A thinking model that spent its whole budget on reasoning is fine; just ask the next one.
-              if (message?.reasoning || message?.reasoning_content || choice?.finish_reason === 'length')
+              if (message?.reasoning || message?.reasoning_content || finish === 'length')
                 throw new Skip(`${id} ran out of room while thinking`);
               throw new Error(`${id} sent an empty reply`);
             }
@@ -242,7 +361,7 @@ export function createRouter(opts: {
               },
               provider,
               model,
-              ...(choice?.finish_reason === 'length' ? { truncated: true } : {}),
+              ...(finish === 'length' ? { truncated: true } : {}),
               remaining:
                 Number.isFinite(left) && res.headers.has('x-ratelimit-remaining-requests')
                   ? left
@@ -256,6 +375,8 @@ export function createRouter(opts: {
               coolingUntil[id] = now() + (hung ? HANG_COOLDOWN_MS : COOLDOWN_MS);
             console.warn(`[kairo] ${message}; trying the next model`); // dev terminal only, never the key
             problems.push(message);
+          } finally {
+            clearTimeout(timer);
           }
         }
       }

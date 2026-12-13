@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { texToHtml } from '../math';
 
 // Small, safe markdown: paragraphs, lists, headings, quotes, tables, fenced code, **bold**, `code`,
@@ -207,30 +207,3 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
   }
   return <div className="md">{blocks}</div>;
 });
-
-// The first `n` characters, extended to the end of the word so a reveal never shows half a word.
-export function cutAt(text: string, n: number): string {
-  if (n >= text.length) return text;
-  const end = text.slice(n).search(/\s/);
-  return end < 0 ? text : text.slice(0, n + end);
-}
-
-// A new answer writes itself in over about two seconds, whatever its length, so it reads like
-// it is being typed without making anyone wait. Older answers and reduced motion show at once.
-export function RevealMarkdown({ text, animate }: { text: string; animate: boolean }) {
-  const [n, setN] = useState(() =>
-    animate && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : text.length,
-  );
-  useEffect(() => {
-    if (n >= text.length) return;
-    const step = Math.max(3, Math.ceil(text.length / 120));
-    const raf = requestAnimationFrame(() => setN((v) => v + step));
-    return () => cancelAnimationFrame(raf);
-  }, [n, text.length]);
-  const done = n >= text.length;
-  return (
-    <div className={done ? undefined : 'revealing'} aria-busy={!done}>
-      <Markdown text={done ? text : cutAt(text, n)} />
-    </div>
-  );
-}

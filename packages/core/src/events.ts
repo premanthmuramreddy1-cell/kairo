@@ -40,17 +40,45 @@ export type KairoEvent = (
   | { type: 'form'; runId: string; title: string; url: string; fields: FieldChip[]; page: number }
   | { type: 'heal'; runId: string; title: string; url: string; from: string; to: string } // a saved form's field was renamed; Kairo matched it anyway
   | { type: 'screenshot'; runId: string; image: string } // jpeg data URL of the live browser view
-  | { type: 'wait'; runId: string; id: string; kind: WaitKind; title: string; detail: string; fields?: { label: string; value: string; basis?: string }[] }
+  | {
+      type: 'wait';
+      runId: string;
+      id: string;
+      kind: WaitKind;
+      title: string;
+      detail: string;
+      fields?: { label: string; value: string; basis?: string }[];
+    }
   | { type: 'wait:end'; runId: string; id: string; answer: 'approved' | 'declined' }
   | { type: 'export'; runId: string; path: string } // opens the save dialog (desktop) or a download (web)
+  | { type: 'draft'; runId: string; text: string } // the answer so far while it streams; '' clears it. Never saved.
   | { type: 'final'; runId: string; text: string }
-  | { type: 'review'; runId: string; verdict: 'checked' | 'disagrees'; provider: Brain; model: string; note?: string } // Second Opinion, from another provider
+  | {
+      type: 'review';
+      runId: string;
+      verdict: 'checked' | 'disagrees';
+      provider: Brain;
+      model: string;
+      note?: string;
+    } // Second Opinion, from another provider
   | { type: 'error'; runId: string; message: string }
   | { type: 'done'; runId: string; threadId: string }
   // Sent first to every (re)connecting client: runs still going, with what they emitted so far (incl. open approvals).
   // Deadline Radar: a reminder is due or a watched page changed (not tied to a run).
-  | { type: 'alert'; runId: ''; kind: 'reminder' | 'watch' | 'routine' | 'whatsapp'; title: string; body: string; url?: string; notified?: boolean } // notified: the desktop already showed the OS notification
-  | { type: 'snapshot'; runId: ''; runs: { runId: string; threadId: string; steps: KairoEvent[] }[] }
+  | {
+      type: 'alert';
+      runId: '';
+      kind: 'reminder' | 'watch' | 'routine' | 'whatsapp';
+      title: string;
+      body: string;
+      url?: string;
+      notified?: boolean;
+    } // notified: the desktop already showed the OS notification
+  | {
+      type: 'snapshot';
+      runId: '';
+      runs: { runId: string; threadId: string; steps: KairoEvent[] }[];
+    }
 ) & { at?: number }; // at: when it happened (ms), for the Time-Travel Log
 
 // Events without the runId, as tools and the agent produce them.

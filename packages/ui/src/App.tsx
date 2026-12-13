@@ -18,11 +18,7 @@ import { Composer } from './components/Composer';
 import { EditQuestion, MessageActions } from './components/MessageActions';
 import { FileCard } from './components/FileCard';
 import { Home } from './components/Home';
-import { RevealMarkdown } from './components/Markdown';
-
-// When each answer arrived in this session: an answer just in types itself in, older ones show whole.
-const arrived = new Map<string, number>();
-const isFresh = (runId = '') => Date.now() - (arrived.get(runId) ?? 0) < 5_000;
+import { Markdown } from './components/Markdown';
 import { Mark, Orb } from './components/Orb';
 import { PreviewPane } from './components/PreviewPane';
 import { LockScreen } from './components/LockScreen';
@@ -51,6 +47,7 @@ interface Live {
   threadId: string;
   steps: KairoEvent[];
   startedAt: number;
+  draft?: string; // the answer as it streams in
 }
 
 export function App() {
@@ -112,7 +109,10 @@ export function App() {
   const [needLogin, setNeedLogin] = useState(false);
   useEffect(() => {
     if (sessionStorage.getItem(LOGIN_SKIPPED_KEY) !== '1')
-      api.listKeys().then((ks) => setNeedLogin(!ks.some((k) => k.set)), () => {});
+      api.listKeys().then(
+        (ks) => setNeedLogin(!ks.some((k) => k.set)),
+        () => {},
+      );
   }, []);
   const lockedRef = useRef(locked); // read by event handlers so a locked Kairo never speaks chat content
   lockedRef.current = locked;
@@ -136,7 +136,11 @@ export function App() {
   const [access, setAccess] = useState<AccessInfo>();
   useEffect(() => {
     let live = true;
-    const load = () => api.access().then((a) => live && setAccess(a), () => {});
+    const load = () =>
+      api.access().then(
+        (a) => live && setAccess(a),
+        () => {},
+      );
     void load();
     const t = setInterval(load, 5 * 60_000);
     return () => {
@@ -288,7 +292,12 @@ export function App() {
           refreshThreads();
         } else {
           // export_file asked for a save dialog (desktop) or download (web); the dialog is the approval.
-          if (e.type === 'final') arrived.set(e.runId, Date.now());
+          // The answer shows the moment it streams in (draft) or lands whole (final); drafts are never kept as steps.
+          if (e.type === 'draft' || e.type === 'final') {
+            const text = e.text;
+            setLive((l) => (l[e.runId] ? { ...l, [e.runId]: { ...l[e.runId], draft: text } } : l));
+            if (e.type === 'draft') return;
+          }
           if (e.type === 'export') api.exportFile(e.path).catch((err) => setError(err.message));
           // Spoken replies start with the first sentence the moment the answer arrives.
           if (
@@ -297,7 +306,8 @@ export function App() {
             (prefs.current.speakReplies || spokenAsk.current || voiceModeRef.current)
           ) {
             spokenAsk.current = false;
-            if (voiceModeRef.current) setVm((v) => ({ ...v, reply: speechText(e.text).slice(0, 400) }));
+            if (voiceModeRef.current)
+              setVm((v) => ({ ...v, reply: speechText(e.text).slice(0, 400) }));
             spokenNow.current = speechText(e.text);
             if (!lockedRef.current) speak(e.text);
           }
@@ -334,8 +344,9 @@ export function App() {
 
   const send = async (text: string, attachments: string[] = []): Promise<boolean> => {
     // "activate voice mode" (typed, dictated or said) opens voice mode instead of going to the model.
-    if (!attachments.length && VOICE_ON.test(text)) return enterVoice(), true;
-    if (voiceModeRef.current && VOICE_OFF.test(text) && text.length < 60) return exitVoice(), true;
+    if (!attachments.length && VOICE_ON.test(text)) return (enterVoice(), true);
+    if (voiceModeRef.current && VOICE_OFF.test(text) && text.length < 60)
+      return (exitVoice(), true);
     stopSpeaking();
     setError('');
     setPending(text);
@@ -364,7 +375,11 @@ export function App() {
       .listKeys()
       .then((keys) => {
         if (!keys.some((k) => k.provider === 'groq' && k.set))
-          setVm((v) => ({ ...v, error: 'Voice needs a free Groq key to hear you. Add one in Settings → API keys, then come back.' }));
+          setVm((v) => ({
+            ...v,
+            error:
+              'Voice needs a free Groq key to hear you. Add one in Settings → API keys, then come back.',
+          }));
       })
       .catch(() => {});
   };
@@ -738,7 +753,9 @@ export function App() {
               ? 'The owner of this copy of Kairo has turned it off.'
               : 'The owner of this copy of Kairo needs to approve it before you can use it.')}
         </p>
-        <p className="muted small">Device id {access.id.slice(0, 8)}. Your chats and files stay on this computer.</p>
+        <p className="muted small">
+          Device id {access.id.slice(0, 8)}. Your chats and files stay on this computer.
+        </p>
         <button onClick={() => void api.access().then(setAccess, () => {})}>Check again</button>
       </main>
     );
@@ -887,6 +904,11 @@ export function App() {
                   startedAt={activeLive.startedAt}
                   shots={shots.current.get(activeLive.runId)}
                 />
+                {activeLive.draft && (
+                  <div className="streaming" aria-live="polite" aria-busy="true">
+                    <Markdown text={activeLive.draft} />
+                  </div>
+                )}
                 <Files files={liveFiles} {...cards} />
               </div>
             )}
@@ -1113,7 +1135,7 @@ function Message({
         />
       )}
       <div className={failed ? 'error-reply' : ''}>
-        <RevealMarkdown text={m.text} animate={isFresh(m.steps?.[0]?.runId)} />
+        <Markdown text={m.text} />
         {action && (
           <button onClick={action.kind === 'retry' ? () => retry && onRetry(retry) : onSettings}>
             {action.label}

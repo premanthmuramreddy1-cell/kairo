@@ -458,13 +458,20 @@ export async function runAgent(opts: {
     if (signal?.aborted) throw new Error('Stopped');
     emit({ type: 'thinking' });
     compactContext(messages);
-    const reply = await router.chat({
-      messages,
-      tools: specs,
-      tier,
-      signal,
-      onWait: (ms) => emit({ type: 'busy', seconds: Math.ceil(ms / 1000) }),
-    });
+    const draft = throttle((text: string) => emit({ type: 'draft', text }), DRAFT_EVERY_MS);
+    const reply = await router
+      .chat({
+        messages,
+        tools: specs,
+        tier,
+        signal,
+        onWait: (ms) => emit({ type: 'busy', seconds: Math.ceil(ms / 1000) }),
+        onText: draft.push,
+      })
+      .finally(draft.flush);
+    // Text that came with tool calls (or gets redone) is not the answer: take it off the screen.
+    if (draft.sent() && (reply.message.tool_calls?.length || mustRun))
+      emit({ type: 'draft', text: '' });
     emit({
       type: 'model',
       provider: reply.provider,
@@ -620,6 +627,33 @@ export function compactContext(messages: ChatMessage[]) {
       }
     }
   }
+}
+
+// Streamed text reaches the UI at most this often; the latest text always wins, and flush sends the last one.
+const DRAFT_EVERY_MS = 40;
+export function throttle(send: (text: string) => void, everyMs: number) {
+  let last = 0;
+  let pending: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let sentAny = false;
+  const fire = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (pending === undefined) return;
+    last = Date.now();
+    sentAny = pending !== '';
+    send(pending);
+    pending = undefined;
+  };
+  return {
+    push(text: string) {
+      pending = text;
+      if (text === '' || Date.now() - last >= everyMs) fire();
+      else timer ??= setTimeout(fire, everyMs - (Date.now() - last));
+    },
+    flush: fire,
+    sent: () => sentAny,
+  };
 }
 
 function safeLabel(tool: Tool, args: unknown) {

@@ -404,16 +404,6 @@ describe('settings focus trap', async () => {
   });
 });
 
-describe('answer reveal', async () => {
-  const { cutAt } = await import('../packages/ui/src/components/Markdown.tsx');
-  it('never cuts a word in half while an answer types itself in', () => {
-    expect(cutAt('Photosynthesis makes food', 3)).toBe('Photosynthesis');
-    expect(cutAt('Photosynthesis makes food', 16)).toBe('Photosynthesis makes');
-    expect(cutAt('short', 99)).toBe('short');
-    expect(cutAt('', 0)).toBe('');
-  });
-});
-
 describe('ask about a selection', () => {
   it('quotes every selected line so the question is about that passage', async () => {
     const { quotePrompt } = await import('../packages/ui/src/speech.ts');

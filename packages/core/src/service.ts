@@ -472,7 +472,7 @@ export function createKairo(opts: {
     const emit = (e: any) => {
       const ev = { ...e, runId, at: Date.now() } as KairoEvent; // at: Time-Travel Log timeline
       if (ev.type === 'error') failure ??= ev.message;
-      if (ev.type !== 'thinking' && ev.type !== 'screenshot') steps.push(ev);
+      if (ev.type !== 'thinking' && ev.type !== 'screenshot' && ev.type !== 'draft') steps.push(ev);
       broadcast(ev);
     };
 
