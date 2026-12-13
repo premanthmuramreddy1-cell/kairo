@@ -1,3 +1,4 @@
+import { pdfHtml, type RichSection } from './pdf-html.js';
 import {
   PDFDocument,
   rgb,
@@ -163,7 +164,25 @@ export const pdfTool: Tool = {
       title: { type: 'string' },
       subtitle: { type: 'string' },
       theme: { type: 'string', enum: THEME_NAMES, description: 'Colour theme. Default midnight.' },
-      sections: sectionSchema,
+      sections: {
+        ...sectionSchema,
+        items: {
+          ...sectionSchema.items,
+          properties: {
+            ...sectionSchema.items.properties,
+            stats: {
+              type: 'array',
+              description: 'Up to 4 headline numbers shown as a strip',
+              items: { type: 'object', properties: { value: { type: 'string' }, label: { type: 'string' } } },
+            },
+            chart: {
+              type: 'object',
+              description: 'A bar chart',
+              properties: { title: { type: 'string' }, labels: { type: 'array', items: { type: 'string' } }, values: { type: 'array', items: { type: 'number' } } },
+            },
+          },
+        },
+      },
       sources: {
         type: 'array',
         items: { type: 'string' },
@@ -181,6 +200,30 @@ export const pdfTool: Tool = {
     const tint = hex(pal.tint);
     const { images, skipped } = await loadSectionImages(sections, ctx);
     const refs = textList(args.sources).map((r) => r.replace(/^\[\d+\]\s*/, '')); // the list adds its own [n]
+
+    // The desktop app lays the page out as real HTML: cards, charts, any script or language.
+    if (ctx.printPdf) {
+      const html = pdfHtml({
+        title: args.title,
+        subtitle: isText(args.subtitle) ? args.subtitle : undefined,
+        palette: pal,
+        sections: sections as RichSection[],
+        images,
+        refs,
+        date: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
+      });
+      const printed = await ctx.printPdf(html).catch(() => undefined); // the drawn version below still works
+      if (printed) {
+        const count = (await PDFDocument.load(printed)).getPageCount();
+        const saved = saveNew(ctx.outDir, args.title, 'pdf', printed, ctx.versions);
+        const summary = `${count} page${count === 1 ? '' : 's'}`;
+        const note = skipped.length ? ` Skipped ${skipped.length} image(s) that could not be loaded.` : '';
+        return {
+          content: `Saved ${saved.name} (${summary}). Checked: the file opens.${note}`,
+          file: { ...saved, kind: 'pdf' as const, summary, preview: saved.path },
+        };
+      }
+    }
 
     const lost = new Set<string>();
     const t = (s: string) => {

@@ -23,6 +23,7 @@ import {
   type Provider,
   type Route,
   type Tier,
+  NOTES_TAG,
 } from './config.js';
 
 // OpenAI-compatible chat message, the format Gemini, Groq and OpenRouter all accept.
@@ -147,8 +148,9 @@ export function shrink(messages: ChatMessage[]): ChatMessage[] | undefined {
     t.length > max ? `${t.slice(0, max)}\n…[trimmed to fit the model]` : t;
   let changed = false;
   const out = messages.map((m, i) => {
-    if (i === 0 || i >= messages.length - keep) return m;
-    const max = m.role === 'tool' ? 300 : 1_500;
+    const notes = typeof m.content === 'string' && m.content.startsWith(NOTES_TAG);
+    if (i === 0 || (i >= messages.length - keep && !notes)) return m;
+    const max = m.role === 'tool' ? 300 : notes ? 3_000 : 1_500;
     const content = typeof m.content === 'string' ? cut(m.content, max) : m.content;
     const tool_calls = m.tool_calls?.map((c) => {
       if (c.function.arguments.length <= 600) return c;
@@ -538,7 +540,7 @@ export function createRouter(opts: {
         race?: Race,
       ): Promise<RouterReply | undefined> => {
         const { provider, model, key, id } = c;
-        const effort = quick ? 'low' : c.effort;
+        const effort = c.effort;
         const dead = key !== undefined && rejected.has(`${provider}:${key}`);
         const why = ignoreCooldown && !dead ? undefined : blocked(c);
         if (why) {
@@ -643,7 +645,7 @@ export function createRouter(opts: {
                 max_tokens: provider === 'gemini' && tier !== 'fast' ? GEMINI_MAX_TOKENS : allowance,
                 ...(effort && provider === 'groq' ? { reasoning_effort: effort } : {}),
                 ...(effort && provider === 'openrouter' ? { reasoning: { effort } } : {}),
-                ...(quick && provider === 'gemini' ? { reasoning_effort: 'low' } : {}),
+                ...(tier === 'fast' && provider === 'gemini' ? { reasoning_effort: 'low' } : {}),
                 ...(stream ? { stream: true } : {}),
               }),
             });

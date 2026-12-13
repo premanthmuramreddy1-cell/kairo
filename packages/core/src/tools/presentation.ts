@@ -136,8 +136,7 @@ const LAYOUTS = [
   'quote',
   'timeline',
   'chart',
-  'sources',
-] as const;
+  'sources', 'kpi'] as const;
 const CHART_TYPES = ['bar', 'pie', 'line', 'doughnut'] as const;
 type Layout = (typeof LAYOUTS)[number];
 interface SlideIn {
@@ -150,6 +149,7 @@ interface SlideIn {
   rightHeading?: string;
   right?: string[];
   stat?: string;
+  kpis?: { value: string; label: string }[];
   caption?: string;
   image?: { url: string; query?: string; caption?: string; credit?: string };
   quote?: string;
@@ -199,6 +199,11 @@ export function checkSlides(
       problems.push(`${n}: two-column needs left and right items`);
     if (s?.layout === 'big-stat' && !isText(s.stat))
       problems.push(`${n}: big-stat needs a stat like "70%"`);
+    if (s?.layout === 'kpi') {
+      const list = Array.isArray(s.kpis) ? s.kpis : [];
+      if (list.length < 2 || list.length > 4 || list.some((k) => !isText(k?.value) || !isText(k?.label) || k.value.length > 12 || k.label.length > 60))
+        problems.push(`${n}: kpi needs 2-4 entries, each a short value and label`);
+    }
     if (s?.layout === 'image') {
       if (!/^https?:\/\//.test(s.image?.url ?? ''))
         problems.push(
@@ -319,6 +324,8 @@ export function slidesPreviewHtml(
         return `<div class="mid"><h1>${esc(s.title)}</h1></div>`;
       case 'two-column':
         return `${t}<div class="cols two"><div><h3>${esc(s.leftHeading ?? '')}</h3>${list(s.left)}</div><div><h3>${esc(s.rightHeading ?? '')}</h3>${list(s.right)}</div></div>`;
+      case 'kpi':
+        return `${t}<div class="kpis">${(s.kpis ?? []).map((k) => `<div><b>${esc(k.value)}</b><span>${esc(k.label)}</span></div>`).join('')}</div>`;
       case 'big-stat':
         return `${t}<div class="mid"><div class="stat">${esc(s.stat)}</div>${isText(s.caption) ? `<p class="sub">${esc(s.caption)}</p>` : ''}</div>`;
       case 'image':
@@ -347,22 +354,42 @@ export function slidesPreviewHtml(
       }
     }
   };
-  const css = `*{box-sizing:border-box}body{margin:0;padding:24px;background:#888;display:flex;flex-direction:column;align-items:center;gap:24px;font-family:${c.body},sans-serif}
-section{width:min(960px,100%);aspect-ratio:16/9;background:#${c.bg};color:#${c.text};padding:5% 6%;position:relative;overflow:hidden;container-type:inline-size;box-shadow:0 4px 20px #0006}
-h1,h2,h3{font-family:${c.head},serif;margin:0}h1{font-size:6cqw;color:#${c.text}}h2{font-size:3.6cqw;margin-bottom:3cqw;border-left:.6cqw solid #${c.accent};padding-left:1.6cqw}h3{font-size:2.2cqw;color:#${c.accent2};margin-bottom:1cqw}
-ul{margin:0;padding-left:2.4cqw;font-size:2.4cqw;line-height:1.5}li::marker{color:#${c.accent}}.sub{font-size:2.6cqw;color:#${c.muted}}.mid{height:100%;display:flex;flex-direction:column;justify-content:center}
-.mid h1{border-bottom:.5cqw solid #${c.accent};padding-bottom:1.5cqw;width:fit-content;max-width:100%}.cols{display:flex;gap:4cqw}.cols>*{flex:1}figure{margin:0}img,.ph{width:100%;max-height:48cqw;object-fit:contain;display:block;background:#${c.surface}}.ph{height:24cqw}figcaption{font-size:1.6cqw;color:#${c.muted};margin-top:.8cqw}
-.stat{font-size:14cqw;font-weight:700;color:#${c.accent};font-family:${c.head},serif}blockquote{margin:0;font-size:3.6cqw;font-style:italic;font-family:${c.head},serif}.tl{font-size:2.3cqw;line-height:1.6;padding-left:2.4cqw}.tl b{color:#${c.accent}}
-.bar{display:flex;align-items:center;gap:1.5cqw;font-size:2cqw;margin:.8cqw 0}.bar span{flex:none;width:16cqw;color:#${c.muted}}.bar i{font-style:normal;background:#${c.accent};color:#${c.bg};padding:.4cqw 1cqw;border-radius:.4cqw;white-space:nowrap}.bar i+i{background:#${c.accent2}}
-.n{position:absolute;right:2.5%;bottom:3%;font-size:1.6cqw;color:#${c.muted}}
+  const vars = (t: Theme) => `--bg:#${t.bg};--text:#${t.text};--accent:#${t.accent};--accent2:#${t.accent2};--muted:#${t.muted};--surface:#${t.surface}`;
+  const css = `:root{${vars(c)}}
+*{box-sizing:border-box}body{margin:0;padding:24px;background:#888;display:flex;flex-direction:column;align-items:center;gap:24px;font-family:${c.body},sans-serif}
+section{width:min(960px,100%);aspect-ratio:16/9;background:var(--bg);color:var(--text);padding:5% 6%;position:relative;overflow:hidden;container-type:inline-size;box-shadow:0 4px 20px #0006}
+h1,h2,h3{font-family:${c.head},serif;margin:0}h1{font-size:6cqw;color:var(--text)}h2{font-size:3.6cqw;margin-bottom:3cqw;border-left:.6cqw solid var(--accent);padding-left:1.6cqw}h3{font-size:2.2cqw;color:var(--accent2);margin-bottom:1cqw}
+ul{margin:0;padding-left:2.4cqw;font-size:2.4cqw;line-height:1.5}li::marker{color:var(--accent)}.sub{font-size:2.6cqw;color:var(--muted)}.mid{height:100%;display:flex;flex-direction:column;justify-content:center}
+.mid h1{border-bottom:.5cqw solid var(--accent);padding-bottom:1.5cqw;width:fit-content;max-width:100%}.cols{display:flex;gap:4cqw}.cols>*{flex:1}figure{margin:0}img,.ph{width:100%;max-height:48cqw;object-fit:contain;display:block;background:var(--surface)}.ph{height:24cqw}figcaption{font-size:1.6cqw;color:var(--muted);margin-top:.8cqw}
+.stat{font-size:14cqw;font-weight:700;color:var(--accent);font-family:${c.head},serif}blockquote{margin:0;font-size:3.6cqw;font-style:italic;font-family:${c.head},serif}.tl{font-size:2.3cqw;line-height:1.6;padding-left:2.4cqw}.tl b{color:var(--accent)}
+.bar{display:flex;align-items:center;gap:1.5cqw;font-size:2cqw;margin:.8cqw 0}.bar span{flex:none;width:16cqw;color:var(--muted)}.bar i{font-style:normal;background:var(--accent);color:var(--bg);padding:.4cqw 1cqw;border-radius:.4cqw;white-space:nowrap}.bar i+i{background:var(--accent2)}
+.n{position:absolute;right:2.5%;bottom:3%;font-size:1.6cqw;color:var(--muted)}
 .cards{list-style:none;padding:0;display:grid;gap:1.6cqw;counter-reset:card}.cards.wide{grid-template-columns:1fr 1fr}
-.cards li{counter-increment:card;display:flex;align-items:center;gap:2cqw;min-height:11.5cqw;padding:1.4cqw 2cqw;background:#${c.surface};border-left:.6cqw solid #${c.accent};border-radius:.8cqw;font-size:2.3cqw;line-height:1.4}
-.cards li:nth-child(even){border-color:#${c.accent2}}.cards li::before{content:counter(card,decimal-leading-zero);font-weight:700;font-size:2.8cqw;font-family:${c.head},serif;color:#${c.accent}}.cards li:nth-child(even)::before{color:#${c.accent2}}
-.two>div{background:#${c.surface};border-top:.6cqw solid #${c.accent};border-radius:.8cqw;padding:2.4cqw;min-height:34cqw}.two>div+div{border-color:#${c.accent2}}
-.tl{list-style:none;padding:0;display:flex;gap:1.4cqw;margin-top:6cqw}.tl li{flex:1;border-top:.5cqw solid #${c.accent};padding-top:2cqw;position:relative;line-height:1.4}.tl li::before{content:"";position:absolute;top:-1.15cqw;left:0;width:1.8cqw;height:1.8cqw;border-radius:50%;background:#${c.accent}}.tl b{display:block;font-size:2.8cqw}`;
+.cards li{counter-increment:card;display:flex;align-items:center;gap:2cqw;min-height:11.5cqw;padding:1.4cqw 2cqw;background:var(--surface);border-left:.6cqw solid var(--accent);border-radius:.8cqw;font-size:2.3cqw;line-height:1.4}
+.cards li:nth-child(even){border-color:var(--accent2)}.cards li::before{content:counter(card,decimal-leading-zero);font-weight:700;font-size:2.8cqw;font-family:${c.head},serif;color:var(--accent)}.cards li:nth-child(even)::before{color:var(--accent2)}
+.two>div{background:var(--surface);border-top:.6cqw solid var(--accent);border-radius:.8cqw;padding:2.4cqw;min-height:34cqw}.two>div+div{border-color:var(--accent2)}
+.tl{list-style:none;padding:0;display:flex;gap:1.4cqw;margin-top:6cqw}.tl li{flex:1;border-top:.5cqw solid var(--accent);padding-top:2cqw;position:relative;line-height:1.4}.tl li::before{content:"";position:absolute;top:-1.15cqw;left:0;width:1.8cqw;height:1.8cqw;border-radius:50%;background:var(--accent)}.tl b{display:block;font-size:2.8cqw}
+body.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));align-content:start}body.grid section{cursor:pointer}
+section:fullscreen{width:100vw;border:0}
+.kpis{display:flex;gap:2cqw;margin-top:5cqw}.kpis div{flex:1;text-align:center;background:var(--surface);border-top:.6cqw solid var(--accent);border-radius:.8cqw;padding:5cqw 1cqw}.kpis b{display:block;font-size:6cqw;color:var(--accent)}.kpis span{font-size:2cqw;color:var(--muted)}
+.bar-hint{position:fixed;left:8px;bottom:6px;font:12px sans-serif;color:#fff;background:#0009;border-radius:6px;padding:3px 8px}`;
+  // Theme switching reuses the deck's own variables, so every slide changes at once.
+  const themes = JSON.stringify([vars(c), ...Object.values(THEMES).map(vars)]);
+  const controls = `<div class="bar-hint">← → move · G grid · F fullscreen · T theme</div><script>
+const s=[...document.querySelectorAll('section')],t=${themes};let i=0,k=0;
+const go=n=>{i=Math.max(0,Math.min(s.length-1,n));s[i].scrollIntoView({block:'center',behavior:'smooth'})};
+addEventListener('keydown',e=>{const key=e.key.toLowerCase();
+if(key==='arrowright'||key==='arrowdown'||key===' '){e.preventDefault();go(i+1)}
+else if(key==='arrowleft'||key==='arrowup'){e.preventDefault();go(i-1)}
+else if(key==='g')document.body.classList.toggle('grid')
+else if(key==='f')document.fullscreenElement?document.exitFullscreen():s[i].requestFullscreen()
+else if(key==='t')document.documentElement.style.cssText=t[k=(k+1)%t.length]});
+s.forEach((el,n)=>el.addEventListener('click',()=>{const was=document.body.classList.remove('grid');i=n;el.scrollIntoView({block:'center'})}));
+document.addEventListener('fullscreenchange',()=>document.fullscreenElement||go(i));
+</script>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${css}</style></head><body>${slides
     .map((s, i) => `<section aria-label="Slide ${i + 1}">${body(s, i)}<span class="n">${i + 1}</span></section>`)
-    .join('')}</body></html>`;
+    .join('')}${controls}</body></html>`;
 }
 
 // Sources lists paginate at 8 per slide; a top-level sources list appends one Sources slide.
@@ -617,6 +644,18 @@ function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, P
           bulletsAt(slide, textList(items), (x as number) + 0.45, 2.7, 5.2, 3.85, 19);
         });
         break;
+      case 'kpi': {
+        heading(slide, s.title);
+        const list = s.kpis ?? [];
+        const w = (W - 1.2 - 0.25 * (list.length - 1)) / list.length;
+        list.forEach((k, n) => {
+          const x = 0.6 + n * (w + 0.25);
+          panel(slide, x, 2.4, w, 3.2, n % 2 ? c.accent2 : c.accent);
+          slide.addText(k.value, { ...base, ...headFont, x, y: 2.8, w, h: 1.4, fontSize: list.length > 3 ? 40 : 54, color: n % 2 ? c.accent2 : c.accent, align: 'center' });
+          slide.addText(k.label, { ...base, x: x + 0.2, y: 4.3, w: w - 0.4, h: 1.0, fontSize: 16, color: c.muted, align: 'center', valign: 'top' });
+        });
+        break;
+      }
       case 'big-stat':
         slide.addText(s.title, {
           ...base,
@@ -844,6 +883,19 @@ function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, P
   return pptx;
 }
 
+// The one fault worth another model call: most slides carry next to nothing. Empty when the deck passes.
+export function deckGaps(slides: SlideIn[]): string[] {
+  const bullets = slides.filter((s) => s.layout === 'bullets');
+  const thin = bullets.filter((s) => textList(s.bullets).length < 3).length;
+  return slides.length >= 5 && thin > bullets.length / 2 ? [`${thin} of ${bullets.length} bullet slides have under 3 points`] : [];
+}
+
+// Speaker notes come from the slide's own words when the model left them out: no second call for them.
+function withNotes(s: SlideIn): SlideIn {
+  const points = [...textList(s.bullets), ...textList(s.left), ...textList(s.right)];
+  return isText(s.notes) || !points.length ? s : { ...s, notes: points.join('. ') };
+}
+
 // A slide that would be refused becomes plain ones holding all the same words.
 export function repairSlide(s: SlideIn): SlideIn[] {
   if (!checkSlides([s]).problems.length) return [s];
@@ -874,7 +926,7 @@ async function addPictures(slides: unknown, ctx: Pick<ToolContext, 'fetch' | 'si
 export const presentationTool: Tool = {
   name: 'make_presentation',
   description:
-    'Create a designed .pptx from your slide text. Themes: midnight, ocean, forest, sunset, paper, royal, mono, candy, dark, light; accent optional hex. Layouts: title(title,subtitle); section(title); bullets(title,bullets<=6); two-column(title,leftHeading,left,rightHeading,right); big-stat(title,stat,caption); image(title,image:{query: what to show, caption},bullets<=4); quote(quote,attribution); timeline(title,events:[{label,text}]<=6); chart(title,chart:{type bar|pie|line|doughnut,labels,series:[{name,values}]}); sources(title,sources[]). Top-level sources[] appends a Sources slide. Notes: one short sentence, on content slides.',
+    'Create a designed .pptx from your slide text. Themes: midnight, ocean, forest, sunset, paper, royal, mono, candy, dark, light; accent optional hex. Layouts: title(title,subtitle); section(title); bullets(title,bullets<=6); two-column(title,leftHeading,left,rightHeading,right); big-stat(title,stat,caption); kpi(title,kpis:[{value,label}] 2-4); image(title,image:{query: what to show, caption},bullets<=4); quote(quote,attribution); timeline(title,events:[{label,text}]<=6); chart(title,chart:{type bar|pie|line|doughnut,labels,series:[{name,values}]}); sources(title,sources[]). Top-level sources[] appends a Sources slide. Add speaker notes (2-3 sentences) to content slides.',
   parameters: {
     type: 'object',
     properties: {
@@ -903,6 +955,7 @@ export const presentationTool: Tool = {
             rightHeading: { type: 'string' },
             right: { type: 'array', items: { type: 'string' } },
             stat: { type: 'string' },
+            kpis: { type: 'array', items: { type: 'object', properties: { value: { type: 'string' }, label: { type: 'string' } } } },
             caption: { type: 'string' },
             image: {
               type: 'object',
@@ -964,8 +1017,15 @@ export const presentationTool: Tool = {
     await addPictures(args.slides, ctx);
     const wanted = ctx.hurry && Array.isArray(args.slides) ? args.slides.flatMap(repairSlide).slice(0, 20) : args.slides;
     const { slides: checked, problems } = checkSlides(wanted, args.sources);
+    if (ctx.strict && !ctx.gated && !problems.length) {
+      const gaps = deckGaps(checked);
+      if (gaps.length) {
+        ctx.gated = true; // once: a second try is accepted as it comes
+        need(false, `Make the deck stronger and call again: ${gaps.join('; ')}`);
+      }
+    }
     need(!problems.length, `Fix these and call again: ${problems.join('; ')}`);
-    const slides = expandSlides(checked, args.sources);
+    const slides = expandSlides(checked, args.sources).map(withNotes);
 
     // Fetch pictures first. A picture that fails falls back to bullets and is named in the result.
     const images = new Map<number, Picture>();

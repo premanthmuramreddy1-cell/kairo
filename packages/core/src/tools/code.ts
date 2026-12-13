@@ -1,3 +1,4 @@
+import { checkWeb } from './webcheck.js';
 import { randomUUID } from 'node:crypto';
 import {
   existsSync,
@@ -206,8 +207,15 @@ export const writeProjectTool: Tool = {
     }
     const folder = basename(dir);
     const web = existsSync(join(dir, 'index.html'));
+    const problems = checkWeb(all);
+    const next = problems.length
+      ? `The automatic check found problems, fix them with edit_code now:\n- ${problems.join('\n- ')}`
+      : web
+        ? 'Checked automatically: scripts parse and the element ids they use exist. Use run_code to prove logic that could be wrong.'
+        : 'Next: run_code with mode "lint", then add tests and run mode "test"; fix with edit_code until they pass.';
     return {
-      content: `Created "${folder}" with ${all.length} files: ${all.map((f) => f.path).join(', ')}.${web ? ' The user can open the live preview from the card.' : ''}\nUse "${folder}/<file>" as the path in other tools. Next: run_code with mode "lint", then add tests and run mode "test"; fix with edit_code until they pass.`,
+      needsFix: problems.length > 0,
+      content: `Created "${folder}" with ${all.length} files: ${all.map((f) => f.path).join(', ')}.${web ? ' The user can open the live preview from the card.' : ''}\nUse "${folder}/<file>" as the path in other tools. ${next}`,
       file: {
         name: folder,
         path: dir,

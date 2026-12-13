@@ -61,6 +61,9 @@ export interface ToolContext {
   radar?: Pick<Radar, 'addReminder' | 'addWatch'>;
   whatsapp?: Pick<WhatsApp, 'inbox' | 'status'>;
   see?: (data: Buffer, mime: string) => Promise<string>; // reads an image attachment with a vision model
+  printPdf?: (html: string) => Promise<Buffer>; // renders print HTML; without it PDFs are drawn with pdf-lib
+  strict?: boolean; // hold a new deck to the quality bar once before accepting it
+  gated?: boolean; // that one refusal has been used
   draw?: (
     prompt: string,
     ratio: Ratio,
@@ -84,6 +87,7 @@ export interface ToolResult {
   content: string; // what the model sees
   file?: FileCard;
   endTurn?: boolean; // stop the loop and wait for the user (ask_user)
+  needsFix?: boolean; // the result has faults the model should repair before the task ends
 }
 // Adding a tool = adding one of these to the registry; the agent loop never changes.
 export interface Tool {

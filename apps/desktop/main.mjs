@@ -1,3 +1,4 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import {
   app,
   BrowserWindow,
@@ -19,6 +20,27 @@ import { APP_NAME, createKairo } from '@kairo/core';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 
+// PDFs are laid out as HTML and printed by the app's own engine, in a hidden window that runs no scripts.
+async function printPdf(html) {
+  const dir = await mkdtemp(join(os.tmpdir(), 'kairo-pdf-'));
+  const win = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true, contextIsolation: true } });
+  try {
+    const file = join(dir, 'page.html');
+    await writeFile(file, html);
+    await win.loadFile(file);
+    return await win.webContents.printToPDF({
+      printBackground: true,
+      preferCSSPageSize: true,
+      displayHeaderFooter: true,
+      headerTemplate: '<span></span>',
+      footerTemplate: '<div style="width:100%;text-align:right;font-size:8px;color:#888;padding-right:16mm"><span class="pageNumber"></span> / <span class="totalPages"></span></div>',
+    });
+  } finally {
+    win.destroy();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 // Desktop side of KairoAPI: data encrypted with the OS keychain via safeStorage, calls over IPC.
 async function setupKairo(win) {
   if (!(await safeStorage.isAsyncEncryptionAvailable()))
@@ -27,6 +49,7 @@ async function setupKairo(win) {
     version: app.getVersion(),
     dataDir: app.getPath('userData'),
     outRoot: join(app.getPath('documents'), APP_NAME),
+    printPdf,
     systemAccess: true, // open apps, files and links on this Mac or PC when asked
     // The owner's control server (allow, restrict, ban), only when an address is set.
     control: { url: process.env.KAIRO_CONTROL_URL || undefined, name: os.hostname().split('.')[0] },

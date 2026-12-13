@@ -136,6 +136,7 @@ export interface Application {
 }
 
 export function createKairo(opts: {
+  printPdf?: (html: string) => Promise<Buffer>; // desktop: render PDFs with the app's own browser engine
   dataDir: string;
   outRoot: string;
   cipher: Cipher;
@@ -567,6 +568,7 @@ export function createKairo(opts: {
             radar,
             whatsapp,
             see: runSee,
+            printPdf: opts.printPdf,
             draw: (prompt, ratio) =>
               drawImage(prompt, ratio, {
                 getKey: keystore.getKey,
@@ -599,6 +601,7 @@ export function createKairo(opts: {
           usedTools,
           hasProject,
           secondOpinion: secondOpinion !== false,
+          factsFirst: !opts.fetch, // only on the real network, like the connection warm-up
           skills: savedSkills,
           memories: notes.slice(0, 60).map((n) => n.text),
           profileFields: Object.keys(savedProfile),

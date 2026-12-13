@@ -42,3 +42,7 @@ export { classifyWith, createWhatsApp, validDue, TASK_KINDS, type WaItem, type W
 export { gatherDeadlines, planTasks, DEADLINE_DAYS, type Deadline, type CalendarEvent } from './deadlines.js';
 export { createControl, type Access, type AccessInfo, type AccessStatus } from './control.js';
 export { prewarm } from './tools/prewarm.js';
+export { deckGaps } from './tools/presentation.js';
+export { pdfHtml } from './tools/pdf-html.js';
+export { checkWeb } from './tools/webcheck.js';
+export { THEMES } from './tools/document.js';

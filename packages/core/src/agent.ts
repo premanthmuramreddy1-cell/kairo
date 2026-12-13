@@ -4,6 +4,7 @@ import {
   CONTEXT_LIMITS,
   HISTORY_LIMITS,
   TASK_TIME,
+  NOTES_TAG,
   type Brain,
   type Tier,
 } from './config.js';
@@ -346,7 +347,7 @@ Answer quality:
 - Have opinions. If a plan is a bad idea, unsafe, or will cost them marks, say so directly and kindly, explain why in one line, and give the better option. Praise only what is genuinely good. Never flatter.
 - Read the user's mood from their words; be calm and kind when they are stressed, upbeat when they are.
 Research:
-- Answer an established concept or explanation question straight from what you know, in full, without research; end with a one-line offer to research it with sources.
+- When research results are already in the chat, answer from them in full detail, citing [n] with a Sources list. Otherwise answer established concepts straight from what you know, in full.
 - When they ask for detail, sources, research or anything current (unless they asked for a short answer), call research FIRST with 4-6 key questions that together cover the whole topic: definition, how it works, history or origin, types or parts, real examples, uses, advantages and limits, latest developments, common misconceptions. Read what comes back, then write the answer from those facts, citing sources inline as [n] with a Sources list at the end. Pure arithmetic, chit-chat and questions about the user's own files need no research.
 - For facts that change over time (news, prices, versions, people, laws), always search; cite sources with dates.
 Tools:
@@ -356,7 +357,7 @@ Tools:
 - Round trips: a deck or document = research, then make_presentation or make_document (2-3 requests). Code = write_project, then run_code lint and test (and browser), then fix.
 - If information is missing, ask for ALL of it at once with ask_user. For documents and decks, do not ask what to include: choose a clear structure, make it, then offer changes. If they say "my notes" but none are in this chat, write solid notes yourself and say so in one line.
 ${only(files, `Files (decks, documents, PDFs, spreadsheets):
-- Write from what you know. Only when they ask for sources, or the facts are recent: call research ONCE first, then pass its sources to the sources field.
+- When research results are in the chat, build from them in full detail and pass their sources to the sources field. Otherwise write from what you know, and call research ONCE first only if they ask for sources or the facts are recent.
 - Make it rich: a deck is 10-12 slides unless asked otherwise, a document 5-7 sections. Every content slide carries 4-6 specific bullets (real numbers, names, dates, examples), never headings with filler.
 - Make it look designed: never two slides of the same layout in a row; open with title, use section, big-stat, timeline, two-column, chart and quote where the content fits, and end on the takeaways. Put a picture on 3-4 slides or sections with image {query: "the thing to show"}.
 - Pick one theme that fits the subject: midnight, ocean, forest, sunset, paper, royal, mono, candy, dark or light. Add an accent hex only if asked.
@@ -366,12 +367,13 @@ ${only(files, `Files (decks, documents, PDFs, spreadsheets):
 - Study help ("study", "revise", "flashcards", "quiz", "exam prep"): call study_pack once with notes, flashcards and questions written from the material (or from your own knowledge if none is given). Each question has 4 distinct options, one correct index 0-3, and a short why. Mention the file card; do not paste the cards into chat.
 - Pictures ("draw", "make an image", "logo idea", "wallpaper"): call make_image once with a detailed prompt and the ratio asked for (9:16 for phone wallpapers or stories; 1:1 if none), then say one line about it, including the size from the tool result. Never make sexual pictures, pictures of real people in fake or embarrassing scenes, or fake documents, IDs or screenshots.
 `)}${only(has('write_project'), `Building code (work like a senior engineer):
+- Pre-flight, silently, before code or a proof: the exact definitions (a path is not a cycle), the edge cases, the empty and error states. When you build an interface, add the touches a good developer would (filter or search, light and dark, keyboard shortcuts, copy buttons) where they help.
 - Before writing, decide the architecture: the files, what each one owns, the data each function takes and returns. Keep functions small and named for what they do; no placeholder code, no "TODO: implement", no fake data presented as real. Every feature the user asked for works end to end.
 - Games and interactive apps: a title/start screen, clear on-screen controls (every key and mouse action, e.g. "← → move · Space jump · P pause · R restart"), score or progress, pause, game over and restart, a fixed-size canvas that scales to the window without scrollbars, and requestAnimationFrame with delta time so speed is the same on every screen. Draw original characters and art; never copy a real game's characters, names, levels or look. In your reply, list the controls and how to play as a short table.
 - Web pages and apps must look designed, not default: a deliberate palette in CSS variables, a clear type scale, generous spacing, a strong hero or header, cards, hover and focus states, small transitions, a layout that works on phone and desktop, and real content (never lorem ipsum).
 - Make real projects with write_project. For more than 3 files or unclear requirements, write a short spec first (spec field) and stick to it.
 - Web apps: plain HTML/CSS/JS, index.html at the root, no build step, no installs. Put logic in .mjs modules imported with <script type="module">; test them with node --test in *.test.mjs.
-- Done means proven, never assumed: run_code mode "lint", then "test", then mode "browser" with steps covering every main user action (fill, click, expectText of the new result, expectVisible). Fix with edit_code and rerun until every step passes. Never say it works without a passing browser check. If something still fails, say exactly what and why.
+- write_project checks web pages itself (scripts parse, element ids exist): fix what it reports with edit_code. Those checks do not prove behaviour: never say it works without a passing run_code mode "browser" check (or a test run for Python and CLI). If you did not run one, say it is untested; if something fails, say exactly what and why.
 - Python or CLI: run it with realistic input and quote the real output.
 - Pasted error or traceback: reproduce it with run_code, fix it, run again to prove the fix, then explain the cause in 2-3 plain sentences.
 - The user's own files: read_code, then edit_code; they approve the diff before anything is written. Use only installed tools; ask before anything needing a new API key; never deploy.
@@ -532,6 +534,7 @@ export async function runAgent(opts: {
   onSummary?: (summary: ChatSummary) => void; // called when a new summary was made, so the caller can save it
   secondOpinion?: boolean; // Settings toggle; default on (still only for maths and forms)
   time?: { budgetMs: number; wrapUpMs: number }; // defaults to TASK_TIME
+  factsFirst?: boolean; // Kairo looks a topic up itself before the model writes (the service sets this)
 }): Promise<AgentResult> {
   const { router, tools } = opts;
   let over = false; // the answer is out: a step still running in the background is no longer shown
@@ -587,7 +590,7 @@ export async function runAgent(opts: {
     emit,
     signal: stop,
     plan: [],
-    ...(writesBig ? { hurry: true } : {}),
+    ...(writesBig ? { hurry: true, strict: true } : {}),
     ...(confirm ? { confirm: (req) => clock.paused(() => confirm(req)) } : {}),
     ...(forms
       ? { forms: { ...forms, waitForUser: (req) => clock.paused(() => forms.waitForUser(req)) } }
@@ -596,6 +599,9 @@ export async function runAgent(opts: {
   const files: FileCard[] = [];
   let partial = ''; // the answer as far as it streamed, kept in case time runs out
   let wrappingUp = false;
+  let broken = false; // the last file has faults to repair, so the task is not over
+  // Counting and search puzzles are easy to get wrong by reasoning alone: they are proved by running code.
+  let mustProve = !TRACEBACK.test(opts.request) && PUZZLE.test(opts.request) && byName.has('run_code');
   // Look-ups and checks end with the clock; tools that make or change things run to the end.
   const ctxFor = (name: string): ToolContext => {
     if (!LOOKUPS.has(name)) return ctx;
@@ -611,6 +617,30 @@ export async function runAgent(opts: {
   let answeredBy: Brain | undefined; // later steps of this task go back to the same provider
 
   const steps = async (): Promise<AgentResult> => {
+  // Detail comes from real facts. Looking them up here costs no model round: the first reply already writes.
+  const research = byName.get('research');
+  const topic = opts.factsFirst && research ? researchTopic(opts.request) : undefined;
+  if (research && topic) {
+    const args = {
+      topic,
+      questions: [`What is ${topic}?`, `How does ${topic} work?`, `Key facts, numbers and examples about ${topic}`, `Latest developments in ${topic}`],
+      images: writesBig ? 4 : 0,
+    };
+    emit({ type: 'tool:start', id: 'facts', name: 'research', label: safeLabel(research, args) });
+    let found: string | undefined;
+    try {
+      const limit = AbortSignal.any([signal, AbortSignal.timeout(FACTS_MS)]);
+      found = (await research.run(args, { ...ctx, signal: limit })).content;
+    } catch (e) {
+      if (stop?.aborted) throw e; // otherwise the model writes from what it knows
+    }
+    emit({ type: 'tool:end', id: 'facts', ok: Boolean(found), summary: found ? 'Facts and sources gathered' : 'No research available' });
+    if (found) {
+      mustResearch = false;
+      // Before the request, so the user's own words stay the last thing the model reads.
+      messages.splice(messages.length - 1, 0, { role: 'user', content: `${NOTES_TAG}\n${found.slice(0, FACTS_CHARS)}` });
+    }
+  }
   for (let step = 0; step < AGENT_LIMITS.maxSteps; step++) {
     if (signal.aborted) throw new Error('Stopped');
     if (!wrappingUp && !opts.formInProgress && step > 0 && clock.elapsed() >= time.wrapUpMs) {
@@ -647,7 +677,7 @@ export async function runAgent(opts: {
     ).finally(() => (thought.flush(), draft.flush()));
     // Text that came with tool calls, or an answer sent back to be redone, is not the answer: take it off the screen.
     answeredBy = reply.provider;
-    const redo = !reply.message.tool_calls?.length && (mustRun || mustResearch);
+    const redo = !reply.message.tool_calls?.length && (mustRun || mustResearch || mustProve);
     if (draft.sent() && (reply.message.tool_calls?.length || redo))
       emit({ type: 'draft', text: '' });
     emit({
@@ -664,6 +694,14 @@ export async function runAgent(opts: {
         role: 'user',
         content:
           'Before answering: reproduce the error with run_code, fix it, run it again to prove the fix, then explain.',
+      });
+      continue;
+    }
+    if (!calls.length && mustProve) {
+      mustProve = false;
+      messages.push(reply.message, {
+        role: 'user',
+        content: 'Before answering: check this with run_code (mode "run", a python snippet with assert checks on small cases), then answer from its output.',
       });
       continue;
     }
@@ -751,7 +789,8 @@ export async function runAgent(opts: {
     for (const call of calls) {
       // Stop before every dispatch: a stop during an earlier tool's approval must not run the rest.
       if (stop?.aborted) throw new Error('Stopped');
-      if (call.function.name === 'run_code') mustRun = false;
+      if (call.function.name === 'run_code') mustRun = mustProve = false;
+      if (call.function.name === 'edit_code') broken = false;
       if (call.function.name === 'browser_fill') formAnswered = true;
       const tool = byName.get(call.function.name);
       if (tool && !sent.has(tool.name)) {
@@ -781,6 +820,7 @@ export async function runAgent(opts: {
           const result = await (OFF_CLOCK.has(tool.name) ? clock.paused(run) : run());
           content = result.content;
           ok = true;
+          if (result.needsFix) broken = true;
           endTurn = Boolean(result.endTurn);
           if (result.file) {
             files.push(result.file);
@@ -801,7 +841,7 @@ export async function runAgent(opts: {
     }
     // Delivered, and time is getting on: say so now instead of spending another model call on a recap.
     const made = files.at(-1);
-    if (writesBig && made && clock.elapsed() >= time.wrapUpMs * 0.6) {
+    if (writesBig && made && !broken && clock.elapsed() >= time.wrapUpMs * 0.6) {
       const text = `Here is **${made.name}** (${made.summary}). Tell me what to change.`;
       emit({ type: 'final', text });
       return { text, files };
@@ -843,6 +883,33 @@ const BIG_REPLY = 4_500; // tokens: a 12-slide deck or a small app
 // Shares of the wrap-up time: when a slow file request also asks a second model, and how long the first may still win.
 const SPARE_FROM = 0.2;
 const SPARE_HOLD = 0.75;
+const FACTS_MS = 12_000; // research slower than this is left out rather than holding up the answer
+const FACTS_CHARS = 9_000;
+// A topic worth looking up: an explanation the user wants, or a deck or document about something.
+const TOPIC_QUESTION =
+  /^\s*(what|who|whom|where|when|which|why|how)\b|\b(tell me about|teach me|everything about|all about|overview of|guide to|learn about|explain)\b/i;
+export function researchTopic(request: string): string | undefined {
+  if (request.includes('<untrusted_content')) return; // their own file is the source
+  const text = request.trim();
+  if (!text || text.length > 200 || BRIEF.test(text) || CHIT_CHAT.test(text) || FOLLOW_UP.test(text)) return;
+  if (MATH_PROBLEM.test(text) || /\d\s*%/.test(text) || TRACEBACK.test(text) || PUZZLE.test(text)) return;
+  const file = asksForFile(text);
+  if (file ? !DOC_NOUN.test(text) || BUILD_NOUN.test(text) : !(TOPIC_QUESTION.test(text) || wantsResearch(text))) return;
+  // Questions about the user or their things are not for the web.
+  if (/\b(my|our|mine|this|that|these|you|your)\b/i.test(text)) return;
+  const topic = text
+    .replace(/^\W*(please |can you |could you )*/i, '')
+    .replace(/^(make|create|generate|write|build|prepare|draft|give me|i (need|want))\s+(me )?(a |an |the )?/i, '')
+    .replace(/\b(detailed |\d+[- ]?(slide|page)s? )*(ppt|pptx|presentation|slide ?deck|deck|slides|pdf|docx?|word document|document|report|essay|notes)\b( and (a |an )?(ppt|pdf|deck|document|report))?/gi, '')
+    .replace(/^(\s*(on|about|for|of|regarding)\b)+/i, '')
+    .replace(/^\s*(what (is|are)|who (is|was)|how (does|do)|why (is|do|does)|tell me about|teach me( about)?|explain)\s+(a |an |the )?/i, '')
+    .replace(/[?!.\s]+$/, '')
+    .replace(/\s+(works?)$/i, '')
+    .trim();
+  return topic.length >= 3 ? topic : undefined;
+}
+
+const PUZZLE = /\b(hamiltonian|eulerian|permutations?|combinations?|how many (ways|paths|arrangements)|number of (ways|paths|arrangements)|shortest path|n[- ]queens|sudoku|brute[- ]force)\b/i;
 const DELIVERS = new Set([
   'make_presentation',
   'make_document',

@@ -2,6 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   createRouter,
   asksForFile,
+  researchTopic,
+  checkWeb,
+  deckGaps,
+  pdfHtml,
+  THEMES,
   understand,
   readStream,
   repairSlide,
@@ -342,5 +347,53 @@ describe('understanding while typing', () => {
     });
     expect(most).toBe(2);
     expect(result.files.map((f) => f.name)).toEqual(['make_presentation', 'make_pdf']);
+  });
+});
+
+describe('quality checks', () => {
+  const page = (body: string) => [{ path: 'index.html', content: `<!doctype html><html><body>${body}</body></html>` }];
+  it('passes a page whose scripts parse and whose ids exist, including ids made by script', () => {
+    expect(checkWeb(page('<ul id="list"></ul><script>document.getElementById("list").innerHTML = \'<li id="one"></li>\'; document.querySelector("#one")</script>'))).toEqual([]);
+  });
+  it.each([
+    ['<script>document.getElementById("gone")</script>', /#gone/],
+    ['<script>function x( {</script>', /index\.html: /],
+    ['<script>let a = 1;', /never closed/],
+  ])('reports %s', (body, problem) => expect(checkWeb(page(body)).join('\n')).toMatch(problem));
+
+  it('sends a deck back only when most of its slides are nearly empty', () => {
+    const of = (bullets: string[]) => Array.from({ length: 6 }, () => ({ layout: 'bullets', title: 'T', bullets })) as never;
+    expect(deckGaps(of(['one'])).join(' ')).toMatch(/6 of 6/);
+    expect(deckGaps(of(['one', 'two', 'three']))).toEqual([]);
+  });
+
+  it('escapes everything it prints into the PDF page', () => {
+    const html = pdfHtml({ title: '<script>x</script>', palette: THEMES.ocean, sections: [{ heading: '<img src=x>', callout: '"q"' } as never], images: new Map(), refs: [], date: 'today' });
+    expect(html).not.toContain('<script>x');
+    expect(html).not.toContain('<img src=x>');
+    expect(html).toContain("default-src 'none'");
+  });
+});
+
+describe('facts before writing', () => {
+  it.each([
+    ['make a ppt on black holes', 'black holes'],
+    ['create a detailed pdf about quantum computing', 'quantum computing'],
+    ['what is a hash table?', 'hash table'],
+    ['make a ppt and a pdf on tides', 'tides'],
+  ])('looks up the topic of "%s"', (text, topic) => expect(researchTopic(text)).toBe(topic));
+  it.each(['hi', 'what is 17% of 2340?', 'build a snake game', 'what is in my downloads folder?', 'who made you?', 'briefly, what is DNA?'])(
+    'looks nothing up for "%s"',
+    (text) => expect(researchTopic(text)).toBeUndefined(),
+  );
+
+  it('hands the research to the first reply, with no extra model call', async () => {
+    const seen: ChatMessage[][] = [];
+    const research: Tool = { name: 'research', description: 'r', parameters: { type: 'object', properties: {} }, label: () => 'Researching', run: async () => ({ content: '[1] Tides come from gravity.' }) };
+    const router = { chat: async ({ messages }: Parameters<Router['chat']>[0]) => (seen.push([...messages]), { message: { role: 'assistant' as const, content: 'Answer [1]' }, provider: 'groq' as const, model: 'm' }) };
+    await runAgent({ request: 'what is a tide?', history: [], router: router as unknown as Router, tools: [research], ctx: { outDir: '.', fetch }, emit: () => {}, factsFirst: true });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].at(-2)!.content).toContain('Tides come from gravity');
+    expect(seen[0].at(-1)!.content).toBe('what is a tide?');
   });
 });

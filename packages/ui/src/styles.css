@@ -492,6 +492,11 @@ a {
 }
 
 /* Thought Stream */
+.md-widths { display: flex; gap: 6px; padding: 6px 8px; }
+.md-widths button { font-size: 0.75rem; padding: 3px 10px; }
+.md-widths button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); }
+.md-preview { display: flex; flex-direction: column; align-items: center; }
+.md-preview iframe { max-width: 100%; height: 420px; border: 1px solid var(--border); background: #fff; }
 .understood {
   flex-basis: 100%;
   margin: 0;

@@ -56,14 +56,35 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
       },
       () => undefined,
     );
+  // HTML written in the chat can be seen at once, in a frame that cannot reach Kairo.
+  const isPage = /^html?$/i.test(lang) || /^\s*<!doctype html/i.test(code);
+  const [width, setWidth] = useState<number | null>(null); // null: preview closed; 0: full width
+  const page = /<html[\s>]|<!doctype/i.test(code) ? code : `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body>${code}`;
   return (
     <figure className="md-code">
       <figcaption className="md-code-head">
         <span>{lang || 'text'}</span>
+        {isPage && (
+          <button type="button" className="md-copy" aria-expanded={width !== null} onClick={() => setWidth(width === null ? 0 : null)}>
+            {width === null ? '▶ Preview' : 'Hide preview'}
+          </button>
+        )}
         <button type="button" className="md-copy" onClick={copy} aria-live="polite">
           {copied ? 'Copied' : 'Copy'}
         </button>
       </figcaption>
+      {width !== null && (
+        <div className="md-preview">
+          <div className="md-widths">
+            {([['Desktop', 0], ['Tablet', 768], ['Mobile', 390]] as const).map(([name, w]) => (
+              <button type="button" key={name} aria-pressed={width === w} onClick={() => setWidth(w)}>
+                {name}
+              </button>
+            ))}
+          </div>
+          <iframe title="HTML preview" sandbox="allow-scripts" srcDoc={page} style={{ width: width || '100%' }} />
+        </div>
+      )}
       <pre>
         <code>{code}</code>
       </pre>
