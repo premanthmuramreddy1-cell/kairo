@@ -645,6 +645,20 @@ export function createKairo(opts: {
       await threads
         .save(thread)
         .catch((e) => emit({ type: 'error', message: `Could not save this chat: ${e.message}` }));
+      // A chat takes the name of the first thing it makes (the site, deck or PDF), unless the user named it.
+      // Done after the save: there the stored name wins, so that a rename during a run is kept.
+      const made = reply.files?.[0]?.name.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/ \(\d+\)$/, '').trim().slice(0, 80);
+      if (made && !thread.messages.slice(0, -1).some((m) => m.files?.length)) {
+        const flat = (t: string) => t.replace(/\s+/g, ' ').replace(/(…|\.\.\.)$/, '').trim();
+        const opening = flat(thread.messages.find((m) => m.role === 'user')?.text ?? '');
+        await threads
+          .patch(thread.id, (t) => {
+            if (!opening.startsWith(flat(t.title))) return;
+            t.folder ??= folderName(t); // its files stay where they were written
+            t.title = made;
+          })
+          .catch(() => {});
+      }
       unreserve(thread.id, runId);
       active.delete(runId);
       settle(failure ?? (controller.signal.aborted ? 'Stopped.' : undefined));
