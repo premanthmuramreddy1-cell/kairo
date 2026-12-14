@@ -80,6 +80,16 @@ header.cover .scrim{position:absolute;inset:0;background:linear-gradient(transpa
 h2 em{font-style:normal;margin-right:12px;opacity:.45}
 section>p:first-of-type{font-size:11.5pt}
 header h1{font:700 26pt/1.2 ${p.heading},Georgia,serif;margin:0}header p{margin:6px 0 0;opacity:.9}
+/* magazine styling: each section opens with a numbered band, its key points are boxed, the takeaway is a pull quote */
+h2{background:linear-gradient(100deg,${colour(p.accent)},${colour(p.ink)});color:#fff!important;border-radius:12px;padding:16px 20px!important;margin:30px 0 8px!important;border:0!important;break-inside:avoid;break-after:avoid}
+h2+h3{break-after:avoid}
+h2 em{display:inline-block;font-size:24pt;line-height:1;opacity:.6;margin-right:14px;vertical-align:-3px}
+h2+h3{margin-top:6px}
+section>p:first-of-type::first-letter{float:left;font:700 36pt/0.95 ${p.heading},Georgia,serif;color:${colour(p.accent)};padding:3px 8px 0 0}
+section ul{background:${colour(p.tint)};border-radius:12px;padding:14px 18px 14px 34px!important;margin:12px 0!important;break-inside:avoid}
+section ul::before{content:"KEY POINTS";display:block;margin-left:-16px;margin-bottom:6px;font:700 8.5pt/1 -apple-system,sans-serif;letter-spacing:.14em;color:${colour(p.accent)}}
+aside{font:italic 13.5pt/1.45 ${p.heading},Georgia,serif;border-left-width:6px!important;padding:16px 20px 16px 22px!important;margin:16px 0!important}
+table{border-radius:10px;overflow:hidden}
 h2{font:700 15pt/1.3 ${p.heading},Georgia,serif;color:${colour(p.accent)};border-bottom:2px solid ${colour(p.tint)};padding-bottom:4px;margin:22px 0 8px}
 h3{font-size:11.5pt;color:${colour(p.muted)};margin:0 0 8px}h2,h3{break-after:avoid}
 p{margin:0 0 8px;orphans:3;widows:3}ul{margin:0 0 10px;padding-left:18px}li{margin-bottom:3px}li::marker{color:${colour(p.accent)}}
