@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
@@ -57,6 +57,24 @@ export function macProfile(dir: string, tmp: string, home = homedir()) {
   ].join('');
 }
 
+// A Mac's /usr/bin/cc and c++ are stubs that run xcrun, which writes a lookup cache outside the sandbox and
+// prints errors when it cannot. So the real compiler is looked up once, out here, and run directly. (Letting
+// the sandbox write that cache instead would let generated code change which programs run later.)
+let clang: { cc: string; cxx: string; sdk: string } | null | undefined;
+function realCompiler(cmd: string, args: string[]): string[] {
+  if (cmd !== 'cc' && cmd !== 'c++') return [cmd, ...args];
+  if (clang === undefined) {
+    try {
+      const find = (...what: string[]) =>
+        execFileSync('/usr/bin/xcrun', what, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).trim();
+      clang = { cc: find('--find', 'clang'), cxx: find('--find', 'clang++'), sdk: find('--show-sdk-path') };
+    } catch {
+      clang = null; // no developer tools: the stub's own message says how to install them
+    }
+  }
+  return clang ? [cmd === 'cc' ? clang.cc : clang.cxx, '-isysroot', clang.sdk, ...args] : [cmd, ...args];
+}
+
 // Runs one program in `cwd` with no secrets in its environment, a hard timeout and capped output.
 export function runSandboxed(
   cmd: string,
@@ -84,7 +102,7 @@ export function runSandboxed(
   // A temp folder for this run only, so programs cannot touch other apps' temp files; removed when it ends.
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'kairo-run-')));
   const cleanup = () => rmSync(tmp, { recursive: true, force: true });
-  const [bin, argv] = ['/usr/bin/sandbox-exec', ['-p', macProfile(cwd, tmp), cmd, ...args]];
+  const [bin, argv] = ['/usr/bin/sandbox-exec', ['-p', macProfile(cwd, tmp), ...realCompiler(cmd, args)]];
   return new Promise((resolve) => {
     let child: ChildProcess | undefined;
     let stdout = '';
