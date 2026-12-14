@@ -49,7 +49,7 @@ async function write(
   router: Router,
   system: string,
   user: string,
-  opts: { lane: number; signal?: AbortSignal; json?: boolean; onText?: (t: string) => void; best?: boolean; ms?: number },
+  opts: { lane: number; signal?: AbortSignal; json?: boolean; onText?: (t: string) => void; best?: boolean; ms?: number; tier?: 'smart' },
 ): Promise<string> {
   // `best`: they were not satisfied, so the strongest model thinks harder and gets longer.
   const limit = AbortSignal.timeout(opts.ms ?? WRITER_MS);
@@ -61,10 +61,10 @@ async function write(
     const reply = await router.chat({
       messages,
       // Every other try goes to the quick models: their own limits, and much faster at long replies.
-      tier: opts.lane % 2 ? 'fast' : 'smart',
+      // Repairs and second versions ask for 'smart': a quick model must not rewrite a better one's work.
+      tier: opts.tier ?? (opts.lane % 2 ? 'fast' : 'smart'),
       lane: opts.lane,
-      // Little deliberation: it is what made replies too long for the free limits and too slow.
-      effort: 'low',
+      effort: opts.json ? 'low' : 'medium',
       maxTokens: opts.json ? (opts.best ? 4_500 : 3_200) : 9_000,
       // Asking for less room lets the fastest provider take it; a longer reply is still allowed.
       minReply: opts.json ? 2_500 : 3_500,
@@ -248,7 +248,7 @@ export async function buildWeb(opts: {
         router,
         kind === 'game' ? GAME_SYSTEM : appSystem,
         `${request}\n\nYour previous reply:\n${source}\n\nRunning it gave these errors:\n${problems.join('\n')}\nReply again in the same format with the whole corrected code.`,
-        { lane: 1, signal, onText: stream },
+        { lane: 1, tier: 'smart', signal, onText: stream },
       ),
     );
     if (fixed) {
@@ -265,7 +265,7 @@ export async function buildWeb(opts: {
   if (!problems.length && site && extra.length) {
     const polish = steps.push({ title: 'Adding the best ideas', lines: [], done: false }) - 1;
     show();
-    const got = parseJson(await write(router, SITE_SYSTEM, `${request}\n\nCurrent content:\n${JSON.stringify(site)}\nReturn the same JSON shape, richer and more specific, keeping each picture's "url" and "credit".${advice(extra)}`, { lane: 1, signal, json: true, onText: stream })) as Site | undefined;
+    const got = parseJson(await write(router, SITE_SYSTEM, `${request}\n\nCurrent content:\n${JSON.stringify(site)}\nReturn the same JSON shape, richer and more specific, keeping each picture's "url" and "credit".${advice(extra)}`, { lane: 1, tier: 'smart', signal, json: true, onText: stream })) as Site | undefined;
     // Kept only if it is whole and nothing was lost.
     if (got?.hero?.headline && got.hero.sub && got.brand && JSON.stringify(got).length >= JSON.stringify(site).length * 0.9) {
       const was = site;
@@ -288,7 +288,7 @@ export async function buildWeb(opts: {
     const firstFiles = files!;
     const firstSize = firstFiles.at(-1)!.content.length;
     const better = assemble(
-      await write(router, kind === 'game' ? GAME_SYSTEM : appSystem, `${request}\n\nHere is a working first version:\n${source}\n\nNow make it exceptional: ${kind === 'game' ? 'more variety (new enemy or obstacle types, a power-up, levels that change), better art and animation, combo or bonus scoring, a clear goal' : 'the features a great app of this kind has, richer visuals and motion, helpful empty states, keyboard shortcuts'}. Keep everything that works. Keep it smooth at 60 frames a second. Reply in the same format with the whole code.${advice(extra)}`, { lane: 1, signal, onText: stream, ms: BETTER_MS }),
+      await write(router, kind === 'game' ? GAME_SYSTEM : appSystem, `${request}\n\nHere is a working first version:\n${source}\n\nNow make it exceptional: ${kind === 'game' ? 'more variety (new enemy or obstacle types, a power-up, levels that change), better art and animation, combo or bonus scoring, a clear goal' : 'the features a great app of this kind has, richer visuals and motion, helpful empty states, keyboard shortcuts'}. Keep everything that works. Keep it smooth at 60 frames a second. Reply in the same format with the whole code.${advice(extra)}`, { lane: 1, tier: 'smart', signal, onText: stream, ms: BETTER_MS }),
     );
     if (better && (files!.find((f) => f.path === (kind === 'game' ? 'game.js' : 'app.js')) ?? files!.at(-1)!).content.length >= firstSize * 0.8) {
       result = await save();
