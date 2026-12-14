@@ -22,3 +22,15 @@ describe('asked to do better', () => {
     expect(out!.slides[2]).toEqual(args.slides[2]);
   });
 });
+
+describe('when no model answers a rebuild', () => {
+  it('gives up after one quick try instead of three long ones', async () => {
+    const chat = vi.fn(async () => {
+      throw new Error('limit');
+    });
+    const out = await recompose({ kind: 'deck', args, request: 'this is mid', router: { chat } as unknown as Router, emit: () => {} });
+    expect(out).toBeUndefined();
+    // two writers-worth of tries for the one group, then a single whole-file attempt
+    expect(chat).toHaveBeenCalledTimes(3);
+  });
+});

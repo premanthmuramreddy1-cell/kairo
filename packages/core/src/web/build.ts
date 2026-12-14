@@ -40,7 +40,7 @@ async function write(
   opts: { lane: number; signal?: AbortSignal; json?: boolean; onText?: (t: string) => void; best?: boolean },
 ): Promise<string> {
   // `best`: they were not satisfied, so the strongest model thinks harder and gets longer.
-  const limit = AbortSignal.timeout(opts.best ? WRITER_MS * 1.5 : WRITER_MS);
+  const limit = AbortSignal.timeout(WRITER_MS);
   const messages: ChatMessage[] = [
     { role: 'system', content: system },
     { role: 'user', content: user },
@@ -48,10 +48,10 @@ async function write(
   try {
     const reply = await router.chat({
       messages,
-      tier: opts.best ? 'deep' : 'smart',
+      tier: 'smart',
       lane: opts.lane,
-      effort: opts.json ? (opts.best ? 'medium' : 'low') : opts.best ? 'high' : 'medium',
-      maxTokens: opts.json ? (opts.best ? 6_000 : 3_200) : opts.best ? 12_000 : 9_000,
+      effort: opts.json ? 'low' : 'medium',
+      maxTokens: opts.json ? (opts.best ? 4_500 : 3_200) : 9_000,
       minReply: opts.json ? 2_500 : 5_000,
       json: opts.json,
       signal: opts.signal ? AbortSignal.any([opts.signal, limit]) : limit,
@@ -305,7 +305,9 @@ export async function reviseWeb(opts: {
   };
   show();
   const bold = wantsMore(request);
-  const list = bold ? await ideas(router, recipe.kind, `${recipe.name}: ${request}`, signal) : [];
+  // Ideas are welcome, never waited on for long.
+  const quick = AbortSignal.timeout(5_000);
+  const list = bold ? await ideas(router, recipe.kind, `${recipe.name}: ${request}`, signal ? AbortSignal.any([signal, quick]) : quick) : [];
   if (list.length) {
     items.splice(0, 0, { title: 'Thinking how to make it far better', lines: list.slice(0, 4), done: true });
     show();

@@ -615,7 +615,7 @@ export async function runAgent(opts: {
     ...recent,
     { role: 'user', content: opts.request },
   ];
-  let tier = opts.tier ?? (working || letDown ? 'deep' : pickTier(opts.request));
+  let tier = opts.tier ?? (working ? 'deep' : letDown ? 'smart' : pickTier(opts.request));
   // A file or an app arrives in one reply: it needs a model with room for all of it, and must arrive in time.
   const writesBig = !opts.hasProject && !opts.formInProgress && asksForFile(opts.request);
   const { confirm, forms } = opts.ctx;
@@ -691,6 +691,12 @@ export async function runAgent(opts: {
   } else if (recipe) {
     const builder = byName.get(STUDIO_TOOL[recipe.kind]);
     const args = builder && (await recompose({ kind: recipe.kind, args: recipe.args, request: opts.request, router, emit, signal, notes: freshNotes(String(recipe.args.title ?? '')) }));
+    // Clearly asked to improve it and nothing answered: say so now, not after another long attempt.
+    if (builder && !args && disappointed(opts.request)) {
+      const text = 'I could not improve it just now: the AI models are busy or their free limit is used up. Your file is unchanged. Ask again in a minute, or add a paid key in Settings.';
+      emit({ type: 'final', text });
+      return { text, files };
+    }
     if (builder && args) {
       try {
         const result = await builder.run(args, { ...ctx, hurry: true, strict: false });
@@ -773,7 +779,7 @@ export async function runAgent(opts: {
       tier,
       signal,
       prefer: answeredBy,
-      ...(working || letDown ? { effort: 'high' as const } : {}),
+      ...(working ? { effort: 'high' as const } : {}),
       // Documents are mostly writing, so little deliberation is needed; code keeps its full thinking.
       ...(writesBig ? { minReply: BIG_REPLY, quick: DOC_NOUN.test(opts.request) && !BUILD_NOUN.test(opts.request) } : {}),
       onWait: (ms) => emit({ type: 'busy', seconds: Math.ceil(ms / 1000) }),
