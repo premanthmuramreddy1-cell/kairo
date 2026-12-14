@@ -134,8 +134,8 @@ export function preview(x: Json): string[] {
   ].slice(0, 4);
 }
 
-const WRITER_MS = 25_000;
-const COMPOSE_MS = 75_000;
+const WRITER_MS = 15_000;
+const COMPOSE_MS = 35_000;
 const UPGRADE_MS = 30_000;
 const chunk = <T>(list: T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
@@ -156,7 +156,7 @@ export async function compose(opts: {
     `You are the leading expert on this subject, advising its writer. List what separates an excellent ${deck ? 'presentation' : 'document'} on it from an ordinary one: specific mechanisms, real examples and case studies, comparisons, common misconceptions, open problems and practical advice. JSON: {"angles":[12 short, specific lines]}`,
     request,
     // Advice is welcome, never waited on for long.
-    { tier: 'fast', lane: 2, signal: AbortSignal.any([AbortSignal.timeout(12_000), ...(signal ? [signal] : [])]), effort: 'low', maxTokens: 900 },
+    { tier: 'fast', lane: 2, signal: AbortSignal.any([AbortSignal.timeout(6_000), ...(signal ? [signal] : [])]), effort: 'low', maxTokens: 900 },
   ).then(
     (j) => (Array.isArray(j?.angles) ? j.angles.filter((a: unknown): a is string => typeof a === 'string').slice(0, 12) : []),
     () => [] as string[],
@@ -242,7 +242,8 @@ JSON: {"title","subtitle","theme" (the one that best fits the mood of the subjec
   plan.forEach((s, i) => (s.status = results[i] ? 'done' : 'todo'));
   show();
   const items = results.filter((x): x is Json => Boolean(x));
-  if (items.length < Math.ceil(plan.length / 2)) return;
+  // What is written by the deadline ships: falling back to one model writing it all is far slower.
+  if (items.length < Math.min(4, plan.length)) return;
 
   const sources = relevant([...(notes ?? '').matchAll(/^\[\d+\]\s+(.{5,190}?https?:\/\/\S+)/gm)].map((m) => m[1]), String(outline.title)).slice(0, 6);
   // The layout numbers sections itself.

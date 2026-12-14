@@ -84,7 +84,7 @@ export const GROQ_MIN_REPLY = 2_500;
 export const HEDGE_MS: Record<Tier, number> = { fast: 1_200, smart: 2_500, deep: 4_000 };
 export const SLOW_MS = 5 * 60_000;
 // A free model still only thinking after this long is dropped for another one.
-export const THINK_LIMIT_MS = 40_000;
+export const THINK_LIMIT_MS = 20_000;
 // Thinking this long and then running out of room also sends a model to the back of the line.
 export const SLOW_THINK_MS = 20_000;
 

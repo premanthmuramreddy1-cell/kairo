@@ -716,7 +716,7 @@ export function createRouter(opts: {
             let finish: string | undefined;
             // A provider that ignores stream: true answers plain JSON; read either.
             if (stream && res.body && /event-stream/i.test(res.headers.get('content-type') ?? '')) {
-              const s = await readStream(res.body, arm, stream, race?.onByte, think, () => clearTimeout(patience));
+              const s = await readStream(res.body, arm, stream, json ? undefined : race?.onByte, think, () => (clearTimeout(patience), json && race?.onByte()));
               meter(provider).tokens += s.tokens;
               ({ message, finish } = s);
             } else {

@@ -49,3 +49,28 @@ describe('a model that only thinks', () => {
     expect(asked[2]).not.toBe(asked[0]);
   });
 });
+
+describe('a race between models for a background answer', () => {
+  it('goes to the one that answers, not the one that only starts thinking', async () => {
+    const enc = new TextEncoder();
+    const line = (delta: object) => enc.encode(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`);
+    let calls = 0;
+    const fetch = vi.fn(async (_url: unknown, init: RequestInit) => {
+      const first = ++calls === 1;
+      return new Response(
+        new ReadableStream({
+          start(c) {
+            init.signal!.addEventListener('abort', () => { try { c.error(init.signal!.reason); } catch {} });
+            // The first model is silent for a while; the backup thinks at once and never answers.
+            if (first) setTimeout(() => { try { c.enqueue(line({ content: '{"ok":true}' })); c.close(); } catch {} }, 3_200);
+            else c.enqueue(line({ reasoning: 'hmm' }));
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
+    });
+    const router = createRouter({ getKey: async (p) => (p === 'groq' || p === 'gemini' ? 'k' : undefined), fetch: fetch as never });
+    const reply = await router.chat({ messages: [{ role: 'user', content: 'x' }], tier: 'smart', json: true, onText: () => {} });
+    expect(reply.message.content).toBe('{"ok":true}');
+  }, 15_000);
+});
