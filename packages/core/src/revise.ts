@@ -36,10 +36,19 @@ const FRESH = /\b(another|a new|brand new|from scratch)\b|\b(ppt|presentation|de
 const OTHER = /^\s*(thanks?( you)?|thank u|ok(ay)?|cool|nice|great|good|awesome|hi|hello|hey)[\s.!]*$|\b(remind me|send (it|this|that)|whatsapp|e-?mail|watch (this|the) (page|site)|calendar)\b/i;
 const ASKING = /\?\s*$|^\s*(is|are|was|were|does|do|did|which|who|can you (tell|explain)|could you (tell|explain))\b/i;
 
+// "make a super mario game" right after a deck asks for a new thing, not a different deck.
+const THING = '(ppt|pptx|presentation|deck|pdf|document|doc|report|spreadsheet|website|web ?site|web ?page|landing page|portfolio|site|game|app|dashboard|calculator|tracker)s?\\b';
+const NEW_THING = new RegExp(
+  `\\b(make|create|build|generate|write|design|code|develop|give|want|need)\\b(\\s+(me|us))?\\s+(a|an|one more|some)\\s+([\\w'-]+\\s+){0,5}?${THING}|^\\s*((now|also|and|then)\\s+)*(a|an)\\s+([\\w'-]+\\s+){0,4}?${THING}`,
+  'i',
+);
+
 // `justMade`: the reply right before this one made the thing, so any short instruction is about it.
 export function isChange(request: string, justMade = false): boolean {
   const text = request.trim();
   if (text.length > 600 || text.includes('<untrusted_content') || FRESH.test(text) || OTHER.test(text)) return false;
+  // "make a better ppt" is still about the one just made.
+  if (NEW_THING.test(text) && !disappointed(text)) return false;
   return CHANGE.test(text) || (justMade && text.length <= 300 && !ASKING.test(text));
 }
 

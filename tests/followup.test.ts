@@ -21,3 +21,14 @@ describe('follow-ups', () => {
     expect(text).not.toContain('y.jpg');
   });
 });
+
+describe('a new thing asked for right after a file', () => {
+  it('is made new, never written over the old one', () => {
+    for (const s of ['make a super mario game', 'make me a snake game', 'create a website for my coffee shop', 'build an app to track water', 'now a pdf on tides', 'i want a ppt on volcanoes', 'make a super mario game.']) {
+      expect(isChange(s, true), s).toBe(false);
+    }
+    for (const s of ['make it blue', 'make the game harder', 'add a slide on tides', 'make a better ppt', 'make the title bigger']) {
+      expect(isChange(s, true), s).toBe(true);
+    }
+  });
+});
