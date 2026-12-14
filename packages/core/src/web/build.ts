@@ -11,13 +11,21 @@ import { findImage } from '../tools/web.js';
 import { parseJson } from '../studio.js';
 import { GAME_API, GAME_KIT } from './gamekit.js';
 import { siteFiles, type Pic, type Site } from './sitekit.js';
+import { AUTH_KIT } from './authkit.js';
 
 export type WebKind = 'game' | 'site' | 'app';
 const GAME = /\b(game|snake|tetris|pong|platformer|runner|shooter|breakout|flappy|2048|chess|racing|arcade|maze|mario|pac[- ]?man|sonic|zelda)\b/i;
 const SITE = /\b(web ?site|landing page|portfolio|web ?page|home ?page|site)\b/i;
-const APP = /\b(app|tool|calculator|dashboard|tracker|to[- ]?do|timer|converter|planner|widget|quiz|editor)\b/i;
+const APP = /\b(log ?in|sign ?(in|up)) (page|screen|system|form)|\b(app|tool|calculator|dashboard|tracker|to[- ]?do|timer|converter|planner|widget|quiz|editor)\b/i;
 const NOT_WEB = /\b(python|java(?!script)|c\+\+|rust|golang|cli|command[- ]line|terminal|server|api|bot|extension|android|ios|react|next\.?js|flutter)\b/i;
 const FRANCHISE = /\b(mario|sonic|zelda|pok[eé]mon|pac[- ]?man|flappy bird|tetris|angry birds|minecraft|fortnite|subway surfers)\b/i;
+
+// Asked for accounts: the static website builder cannot sign anyone in, so it is built as an app with
+// the shipped log-in.
+export const NEEDS_LOGIN = /\b(log[ -]?[io]n|sign[ -]?(in|up)|authentication|user accounts?|register(ation)?|password)\b/i;
+const LOGIN_RULES = `
+
+Sign-up and log-in are already built and tested in auth.js, which loads before your script. Do NOT write any login or sign-up form, password field or account code. When the page loads call Kairo.auth({ title: '<app name>', onIn(user) { /* user is {name, email}: show the app and load that person's data, saved under a key containing user.email */ }, onOut() { /* clear it */ } }) once. A log-out button calls Kairo.logout(). If they asked for a website, the signed-in page is that website, with every section they asked for.`;
 
 export function webKind(request: string): WebKind | undefined {
   if (request.includes('<untrusted_content') || NOT_WEB.test(request)) return;
@@ -74,7 +82,7 @@ const APP_SYSTEM = `You are a senior front-end developer. Build a complete, beau
 Requirements: a modern dark design with CSS variables, gradients, rounded cards, smooth transitions and hover and focus states; works on a phone; empty states; keyboard support; data kept in localStorage; every button does something.
 Reply with exactly: one line "NAME: <app name>", then three code blocks: \`\`\`html (only what goes inside <body>, no script tags), \`\`\`css, \`\`\`js. Use only ids that exist in your html. No external files or libraries.`;
 
-const SITE_SYSTEM = `You are a world-class web designer and copywriter. Write the content of a stunning one-page website.
+const SITE_SYSTEM = `You are a world-class web designer and copywriter. Write the content of a stunning one-page website. The page has no accounts, so never promise signing up or logging in.
 JSON only: {"brand","theme" (the one that best fits the mood of the business or subject): one of midnight|ocean|forest|sunset|royal|candy|paper|mono|coffee|light|aurora|sakura|neon|noir|lavender|emerald|sandstone|arctic,
 "hero":{"kicker","headline" (3-8 words),"sub" (1-2 sentences),"cta","image":{"query":"2-4 words naming a striking photo"}},
 "features":{"title","items":[6 of {"icon": one emoji,"title","text" (18-30 words)}]},
@@ -120,7 +128,10 @@ export async function buildWeb(opts: {
   emit: Emit;
   signal?: AbortSignal;
 }): Promise<Built | undefined> {
-  const { kind, request, router, ctx, emit, signal } = opts;
+  const { request, router, ctx, emit, signal } = opts;
+  const login = opts.kind !== 'game' && NEEDS_LOGIN.test(request);
+  const kind: WebKind = login ? 'app' : opts.kind;
+  const appSystem = login ? APP_SYSTEM + LOGIN_RULES : APP_SYSTEM;
   const steps: LiveItem[] = [
     { title: kind === 'site' ? 'Writing the words' : 'Writing the code', lines: [], done: false },
     { title: kind === 'site' ? 'Finding pictures and designing' : 'Building the project', lines: [], done: false },
@@ -165,9 +176,10 @@ export async function buildWeb(opts: {
     const body = fenced(reply, 'html');
     if (!body) return false;
     files = [
-      { path: 'index.html', content: `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${name.replace(/[<>&]/g, '')}</title><link rel="stylesheet" href="style.css"></head>\n<body>\n${body.replace(/<\/?(html|head|body)[^>]*>|<script[\s\S]*?<\/script>/gi, '')}\n<script src="app.js"></script>\n</body></html>\n` },
+      { path: 'index.html', content: `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${name.replace(/[<>&]/g, '')}</title><link rel="stylesheet" href="style.css"></head>\n<body>\n${body.replace(/<\/?(html|head|body)[^>]*>|<script[\s\S]*?<\/script>/gi, '')}\n${login ? '<script src="auth.js"></script>\n' : ''}<script src="app.js"></script>\n</body></html>\n` },
       { path: 'style.css', content: fenced(reply, 'css') ?? '' },
       { path: 'app.js', content: js },
+      ...(login ? [{ path: 'auth.js', content: AUTH_KIT }] : []),
     ];
     return true;
   };
@@ -186,12 +198,12 @@ export async function buildWeb(opts: {
     name = site.brand;
     files = siteFiles(site);
   } else {
-    const system = kind === 'game' ? GAME_SYSTEM : APP_SYSTEM;
+    const system = kind === 'game' ? GAME_SYSTEM : appSystem;
     const user = FRANCHISE.test(request) ? `${request}\n(Make an original game in that style, with your own hero, names and look.)` : request;
     let ok = false;
     for (let lane = 0; lane < 3 && !ok; lane++) ok = assemble(await write(router, system, user, { lane, signal, onText: stream }));
     if (!ok) return;
-    done(0, `${files!.at(-1)!.content.split('\n').length} lines written`);
+    done(0, `${(files!.find((f) => f.path === (kind === 'game' ? 'game.js' : 'app.js')) ?? files!.at(-1)!).content.split('\n').length} lines written`);
   }
 
   const save = async () => writeProjectTool.run({ name, files: files! }, ctx);
@@ -213,7 +225,7 @@ export async function buildWeb(opts: {
     const fixed = assemble(
       await write(
         router,
-        kind === 'game' ? GAME_SYSTEM : APP_SYSTEM,
+        kind === 'game' ? GAME_SYSTEM : appSystem,
         `${request}\n\nYour previous reply:\n${source}\n\nRunning it gave these errors:\n${problems.join('\n')}\nReply again in the same format with the whole corrected code.`,
         { lane: 1, signal, onText: stream },
       ),
@@ -249,9 +261,9 @@ export async function buildWeb(opts: {
     const firstFiles = files!;
     const firstSize = firstFiles.at(-1)!.content.length;
     const better = assemble(
-      await write(router, kind === 'game' ? GAME_SYSTEM : APP_SYSTEM, `${request}\n\nHere is a working first version:\n${source}\n\nNow make it exceptional: ${kind === 'game' ? 'more variety (new enemy or obstacle types, a power-up, levels that change), better art and animation, combo or bonus scoring, a clear goal' : 'the features a great app of this kind has, richer visuals and motion, helpful empty states, keyboard shortcuts'}. Keep everything that works. Keep it smooth at 60 frames a second. Reply in the same format with the whole code.${advice(extra)}`, { lane: 1, signal, onText: stream }),
+      await write(router, kind === 'game' ? GAME_SYSTEM : appSystem, `${request}\n\nHere is a working first version:\n${source}\n\nNow make it exceptional: ${kind === 'game' ? 'more variety (new enemy or obstacle types, a power-up, levels that change), better art and animation, combo or bonus scoring, a clear goal' : 'the features a great app of this kind has, richer visuals and motion, helpful empty states, keyboard shortcuts'}. Keep everything that works. Keep it smooth at 60 frames a second. Reply in the same format with the whole code.${advice(extra)}`, { lane: 1, signal, onText: stream }),
     );
-    if (better && files!.at(-1)!.content.length >= firstSize * 0.8) {
+    if (better && (files!.find((f) => f.path === (kind === 'game' ? 'game.js' : 'app.js')) ?? files!.at(-1)!).content.length >= firstSize * 0.8) {
       const before = result;
       result = await save();
       const after = await check();
@@ -273,7 +285,8 @@ export async function buildWeb(opts: {
       : kind === 'site'
         ? 'Press **Preview** to see it at desktop, tablet and phone widths.'
         : 'Press **Preview** to use it.';
-  const note = `**${name}** is ready. ${made}${how}${problems.length ? `\n\nIt still reports: ${problems[0]}. Say "fix it" and I will.` : ''}`;
+  const accounts = login ? ' Sign-up and log-in work; accounts are kept in this browser only, so logging in from other devices would need a server.' : '';
+  const note = `**${name}** is ready. ${made}${how}${accounts}${problems.length ? `\n\nIt still reports: ${problems[0]}. Say "fix it" and I will.` : ''}`;
   return { result, note };
 }
 

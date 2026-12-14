@@ -1044,7 +1044,7 @@ export function studioKind(request: string): StudioKind | undefined {
   return kinds.length === 1 ? kinds[0] : undefined;
 }
 
-const PUZZLE = /\b(hamiltonian|eulerian|permutations?|combinations?|how many (ways|paths|arrangements)|number of (ways|paths|arrangements)|shortest path|n[- ]queens|sudoku|brute[- ]force)\b/i;
+const PUZZLE = /\b(hamiltonian|eulerian|permutations?|combinations?|how many (ways|paths|arrangements)|number of (ways|paths|arrangements)|shortest path|n[- ]queens|sudoku|brute[- ]force|(minimum|fewest|least) (number of )?(moves|steps|operations))\b/i;
 const DELIVERS = new Set([
   'make_presentation',
   'make_document',
