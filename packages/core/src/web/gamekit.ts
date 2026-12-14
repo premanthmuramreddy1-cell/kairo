@@ -113,6 +113,10 @@ window.Kit = {
     requestAnimationFrame(frame);
     window.__kairoGame = g;
     // Kairo's own check: plays 600 frames with random input, so a fault is found before the player finds it.
+    // Models often write Kit.sound() or Kit.key() for what lives on g. Both work, so one wrong word
+    // never freezes a game.
+    for (const name of ['key', 'pressed', 'sound', 'burst', 'float', 'shake', 'add', 'hurt', 'over', 'win'])
+      if (!(name in window.Kit)) window.Kit[name] = (...args) => g[name](...args);
     window.__kairoTest = () => {
       const names = ['left', 'right', 'jump', 'up', 'down', 'action'];
       try {
