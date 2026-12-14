@@ -524,7 +524,8 @@ async function wikipedia(ctx: ToolContext, topic: string) {
 }
 
 type ImageRow = { url: string; caption: string; credit: string; page: string };
-const FILLER = new Set(['the', 'and', 'for', 'with', 'from', 'photo', 'image', 'picture', 'showing', 'view']);
+// Words about the kind of shot, not its subject: matching on them put a kitchen fridge on a "dilution refrigerator interior" slide.
+const FILLER = new Set(['the', 'and', 'for', 'with', 'from', 'photo', 'image', 'picture', 'showing', 'view', 'interior', 'exterior', 'inside', 'diagram', 'illustration', 'closeup', 'background', 'concept']);
 // One licensed photo of a subject, from Commons' own search, so a file gets pictures without a research
 // round. It must be about what was asked, and `taken` keeps one file from using a picture twice. Undefined when nothing suitable turns up quickly: the file is made without it.
 async function searchImage(
@@ -577,7 +578,7 @@ export async function findImage(
 ): Promise<{ url: string; credit: string } | undefined> {
   const found = await searchImage(ctx, query, taken, photoOnly);
   // A very specific phrase often matches nothing: its first or last two words still name the thing.
-  const words = query.trim().split(/\s+/);
+  const words = query.trim().split(/\s+/).filter((w) => !FILLER.has(w.toLowerCase()));
   if (found || words.length <= 2) return found;
   return (await searchImage(ctx, words.slice(-2).join(' '), taken, photoOnly)) ?? searchImage(ctx, words.slice(0, 2).join(' '), taken, photoOnly);
 }

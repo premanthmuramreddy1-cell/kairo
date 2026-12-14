@@ -28,3 +28,10 @@ describe('a very specific picture request', () => {
     expect(hit!.url).toContain('Coral_reef.jpg');
   });
 });
+
+describe('a picture of something else', () => {
+  it('is not used because it shares the kind of shot', async () => {
+    const fetch = (async () => new Response(JSON.stringify({ query: { pages: { a: page(1, 'Refrigerator interior with food') } } }))) as unknown as typeof globalThis.fetch;
+    expect(await findImage({ fetch }, 'dilution refrigerator interior')).toBeUndefined();
+  });
+});
