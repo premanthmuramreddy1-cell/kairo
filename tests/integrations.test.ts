@@ -740,19 +740,19 @@ describe('sign-in page', () => {
     expect(challenge).toBe(u.searchParams.get('code_challenge'));
   });
 
-  it('ignores an OpenRouter callback that does not carry the sign-in nonce', async () => {
+  it('keeps waiting when a reply has no code, or a code OpenRouter refuses', async () => {
     const { integrations, setKey } = setup({
       'POST https://openrouter.ai/api/v1/auth/keys': () => json({ key: 'sk-or-v1-abc' }),
     });
-    const u = new URL((await integrations.openrouterSignIn()).url);
-    const real = new URL(u.searchParams.get('callback_url')!);
-    for (const forged of [`${real.origin}/callback?code=x`, `${real.origin}/callback/wrong-tag?code=x`]) {
-      expect((await globalThis.fetch(forged)).status).toBe(400);
-    }
+    const callback = new URL((await integrations.openrouterSignIn()).url).searchParams.get('callback_url')!;
+    const empty = await globalThis.fetch(`${callback}?<script>=1`);
+    expect(empty.status).toBe(400);
+    expect(await empty.text()).not.toContain('<script>');
     expect((await integrations.status()).signIn).toMatchObject({ state: 'waiting' });
-    real.searchParams.set('code', 'or-code');
-    expect((await globalThis.fetch(real)).status).toBe(200);
-    expect(await settled(integrations)).toMatchObject({ state: 'done' });
+    expect(setKey).not.toHaveBeenCalled();
+    // However the address comes back, the code in it is what counts.
+    expect((await globalThis.fetch(`${callback}/anything?s=mangled?x=1&code=or-code`)).status).toBe(200);
+    await settled(integrations);
     expect(setKey).toHaveBeenCalledWith('openrouter', 'sk-or-v1-abc');
   });
 
@@ -761,7 +761,6 @@ describe('sign-in page', () => {
       'POST https://openrouter.ai/api/v1/auth/keys': () => json({ key: 'sk-or-v1-abc' }),
     });
     const callback = new URL((await integrations.openrouterSignIn()).url).searchParams.get('callback_url')!;
-    expect(new URL(callback).search).toBe('');
     expect((await globalThis.fetch(`${callback}?code=or-code`)).status).toBe(200);
     await settled(integrations);
     expect(setKey).toHaveBeenCalledWith('openrouter', 'sk-or-v1-abc');

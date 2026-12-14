@@ -327,18 +327,21 @@ export function createIntegrations(opts: {
       const setKey = opts.setKey;
       const myEra = era;
       const verifier = b64url(randomBytes(32));
-      // Carried in the path: OpenRouter appends its own query to the callback address, and one already
-      // there did not come back as it was sent.
-      const nonce = b64url(randomBytes(16));
       const report = reporter();
+      // No tag of our own in the return address: OpenRouter does not send it back unchanged. PKCE is
+      // what protects this step: a code can only be exchanged with the verifier made here, so a code
+      // from anyone else is refused, and the wait for the real one goes on.
       const redirect = await listen(async (u, reply) => {
-        if (u.pathname !== `/callback/${nonce}`)
-          return reply(400, 'This sign-in link is not the one Kairo started. Start again from Kairo.');
-        stopPending();
         const code = u.searchParams.get('code');
         if (!code) {
-          report({ provider: 'openrouter', state: 'failed', message: 'OpenRouter sign-in was cancelled.' });
-          return reply(400, 'OpenRouter sign-in was cancelled. You can close this tab.');
+          if (u.searchParams.has('error') || !u.search) {
+            stopPending();
+            report({ provider: 'openrouter', state: 'failed', message: 'OpenRouter sign-in was cancelled.' });
+            return reply(400, 'OpenRouter sign-in was cancelled. You can close this tab.');
+          }
+          // Names only, never values: enough to see what arrived if OpenRouter changes its reply.
+          const got = `${u.pathname} ${[...u.searchParams.keys()].join(', ')}`.replace(/[^\w/.,\- ]/g, '').slice(0, 120);
+          return reply(400, `No sign-in code arrived (received: ${got}). Start again from Kairo.`);
         }
         try {
           const res = await doFetch(`${OPENROUTER}/api/v1/auth/keys`, {
@@ -350,6 +353,7 @@ export function createIntegrations(opts: {
           if (!res.ok || !j.key) throw new Error(`OpenRouter did not give a key (${res.status}). Try again.`);
           stillWanted(myEra);
           await setKey('openrouter', j.key);
+          stopPending();
           report({ provider: 'openrouter', state: 'done', message: 'Your OpenRouter key is ready.' });
           reply(200, 'Kairo has your OpenRouter key. You can close this tab.');
         } catch (e) {
@@ -359,7 +363,7 @@ export function createIntegrations(opts: {
       });
       report({ provider: 'openrouter', state: 'waiting' });
       const url = new URL(`${OPENROUTER}/auth`);
-      url.searchParams.set('callback_url', `${redirect}/${nonce}`);
+      url.searchParams.set('callback_url', redirect);
       url.searchParams.set('code_challenge', b64url(createHash('sha256').update(verifier).digest()));
       url.searchParams.set('code_challenge_method', 'S256');
       return { url: url.toString() };
