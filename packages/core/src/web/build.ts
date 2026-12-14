@@ -79,7 +79,7 @@ async function write(
   }
 }
 
-const GAME_SYSTEM = `You are a brilliant game developer. Write a complete, polished, genuinely fun browser game on the Kairo engine.
+const GAME_SYSTEM = `You are a brilliant game developer. Write a complete, polished, genuinely fun browser game on the Kairo engine. Never a plain copy of its genre: give it one signature mechanic of its own (such as gravity flip, time slow, a grappling hook or a clone), three or more kinds of enemy or obstacle behaviour, levels that change, and a boss at level 3.
 ${GAME_API}
 Requirements: draw() starts with Kit.backdrop(ctx, g.time, scrollX, [top, middle, bottom]); jump on g.pressed('jump'); moving enemies that patrol or chase, not only still hazards; keep the first five seconds safe; smooth movement with acceleration, forgiving collisions, difficulty that rises by level, at least three kinds of things (player, hazards, rewards), a win or endless goal, sound and particle feedback on every event, screen shake on damage, and rich art drawn with gradients, glow and shapes (eyes, outlines, shadows, animation from g.time). Nothing may spawn on the player. The player must be able to finish the first level.
 Never copy an existing game's characters, names, levels or art: invent your own.

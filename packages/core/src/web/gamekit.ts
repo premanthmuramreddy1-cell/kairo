@@ -68,6 +68,33 @@ window.Kit = {
     let particles = [], texts = [], shake = 0, state = 'title', screen, last = 0, hudText = '';
     const store = 'best:' + (def.title || document.title);
     let clock = 0, safeUntil = 0;
+    // Feel, added to every game: music, glow, hit-stop, combos, level banners.
+    let flash = 0, freeze = 0, fade = 0, combo = 0, lastAdd = -9, comboAge = 9, bannerAge = 9, shownLevel = 1, nextNote = 0, step = 0, muted = false;
+    const glow = document.createElement('canvas'); glow.width = 240; glow.height = 135; const gx = glow.getContext('2d');
+    const seed = [...(def.title || 'game')].reduce((n, c) => n + c.charCodeAt(0), 0);
+    const root = [110, 123.47, 130.81, 146.83][seed % 4], tempo = .17 + (seed % 3) * .02;
+    const music = () => {
+      if (muted || clock < nextNote) return;
+      nextNote = clock + tempo;
+      const chord = [0, -4, -9, -2][Math.floor(step / 8) % 4];
+      const note = (semi) => root * Math.pow(2, (chord + semi) / 12);
+      if (step % 4 === 0) tone(note(0), tempo * 3, 'triangle', .035);
+      tone(note([12, 19, 24, 27, 24, 19, 15, 19][(step + seed) % 8]), tempo * .9, 'sine', .016);
+      step++;
+    };
+    function feel(dt) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // bright things bleed light
+      gx.clearRect(0, 0, 240, 135); gx.filter = 'brightness(.75) contrast(1.8) blur(3px)'; gx.drawImage(canvas, 0, 0, 240, 135);
+      ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = .28; ctx.drawImage(glow, 0, 0, W, H);
+      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+      const edge = ctx.createRadialGradient(W / 2, H / 2, H * .45, W / 2, H / 2, W * .65); edge.addColorStop(0, 'rgba(0,0,0,0)'); edge.addColorStop(1, 'rgba(0,0,0,.38)');
+      ctx.fillStyle = edge; ctx.fillRect(0, 0, W, H);
+      if (flash > 0) { ctx.fillStyle = 'rgba(255,40,80,' + flash * .35 + ')'; ctx.fillRect(0, 0, W, H); flash -= dt * 3.5; }
+      if (combo >= 3 && comboAge < 1.2) { comboAge += dt; ctx.globalAlpha = Math.max(0, 1 - comboAge / 1.2); Kit.text(ctx, 'COMBO ×' + combo, W / 2, 92, 30 + Math.min(combo, 10) * 2 - Math.min(comboAge, .15) * 40, '#ffd76a'); ctx.globalAlpha = 1; }
+      if (bannerAge < 1.6) { bannerAge += dt; const slide = Math.max(0, 1 - bannerAge * 4); ctx.globalAlpha = Math.max(0, Math.min(1, (1.6 - bannerAge) * 2)); ctx.fillStyle = 'rgba(8,6,24,.6)'; ctx.fillRect(0, H / 2 - 48, W, 96); Kit.text(ctx, 'LEVEL ' + shownLevel, W / 2 + slide * W, H / 2, 54, '#6ee7ff'); ctx.globalAlpha = 1; }
+      if (fade > 0) { ctx.fillStyle = 'rgba(5,6,15,' + fade + ')'; ctx.fillRect(0, 0, W, H); fade -= dt * 2.5; }
+    }
     const g = {
       W, H, ctx, time: 0, score: 0, lives: def.lives ?? 3, level: 1, camera: 0, mouse: { x: W / 2, y: H / 2, down: false },
       best: Number(localStorage.getItem(store) || 0),
@@ -77,8 +104,12 @@ window.Kit = {
       shake: (n = 8) => { shake = Math.max(shake, n); },
       burst(x, y, color = '#ffd76a', n = 16, speed = 220) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, v = speed * (.3 + Math.random()); particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, life: .5 + Math.random() * .4, age: 0, color, r: 2 + Math.random() * 4 }); } },
       float(x, y, str, color = '#fff') { texts.push({ x, y, str, color, age: 0 }); },
-      add(points) { this.score += points; },
-      hurt() { if (clock < safeUntil) return true; safeUntil = clock + 1.2; this.lives--; this.sound('hit'); this.shake(14); if (this.lives <= 0) this.over(); return this.lives > 0; },
+      add(points) {
+        this.score += points;
+        combo = clock - lastAdd < 2 ? combo + 1 : 1; lastAdd = clock;
+        if (combo >= 3) { comboAge = 0; tone(440 + Math.min(combo, 12) * 70, .08, 'triangle', .05); }
+      },
+      hurt() { if (clock < safeUntil) return true; safeUntil = clock + 1.2; flash = 1; freeze = .09; combo = 0; this.lives--; this.sound('hit'); this.shake(14); if (this.lives <= 0) this.over(); return this.lives > 0; },
       over(message = 'Game over') { finish('over', message); },
       win(message = 'You win!') { finish('win', message); },
     };
@@ -87,13 +118,13 @@ window.Kit = {
       screen?.remove(); screen = document.createElement('div'); screen.className = 'screen'; screen.innerHTML = html + '<button>' + button + '</button>'; wrap.append(screen);
       screen.querySelector('button').onclick = run; screen.querySelector('button').focus();
     }
-    function start() { safeUntil = 0; Object.assign(g, { score: 0, lives: def.lives ?? 3, level: 1, time: 0, camera: 0 }); particles = []; texts = []; shake = 0; def.setup?.(g); screen?.remove(); screen = null; state = 'play'; g.sound('click'); }
+    function start() { safeUntil = 0; flash = freeze = combo = 0; fade = 1; shownLevel = 1; comboAge = bannerAge = 9; lastAdd = -9; Object.assign(g, { score: 0, lives: def.lives ?? 3, level: 1, time: 0, camera: 0 }); particles = []; texts = []; shake = 0; def.setup?.(g); screen?.remove(); screen = null; state = 'play'; g.sound('click'); }
     function finish(kind, message) { if (state !== 'play') return; state = kind; save(); g.sound(kind === 'win' ? 'win' : 'lose'); if (kind === 'win') for (let i = 0; i < 6; i++) g.burst(Math.random() * W, Math.random() * H * .6, Kit.pick(['#ffd76a','#ff6ec7','#6ee7ff']), 30, 300);
       setTimeout(() => show('<h1>' + message + '</h1><p>Score <b>' + g.score + '</b> · Best <b>' + g.best + '</b></p>', 'Play again', start), 500); }
     function pause() { if (state === 'play') { state = 'pause'; show('<h1>Paused</h1><p><kbd>P</kbd> resume · <kbd>R</kbd> restart</p>', 'Resume', resume); } else if (state === 'pause') resume(); }
     function resume() { screen?.remove(); screen = null; state = 'play'; }
     const down = (name) => { if (!held.has(name)) tapped.add(name); held.add(name); };
-    addEventListener('keydown', (e) => { const k = e.key.length === 1 ? e.key.toLowerCase() : e.key; if (KEYS[k] || k === ' ') e.preventDefault(); if (k === 'p' || k === 'Escape') return pause(); if (k === 'r' && state !== 'title') return start(); if ((k === 'Enter' || k === ' ') && (state === 'title' || state === 'over' || state === 'win')) { e.preventDefault(); return start(); } if (KEYS[k]) { down(KEYS[k]); if (k === 'ArrowUp' || k === 'w') down('jump'); if (k === ' ') down('up'); } });
+    addEventListener('keydown', (e) => { const k = e.key.length === 1 ? e.key.toLowerCase() : e.key; if (KEYS[k] || k === ' ') e.preventDefault(); if (k === 'm') { muted = !muted; return; } if (k === 'p' || k === 'Escape') return pause(); if (k === 'r' && state !== 'title') return start(); if ((k === 'Enter' || k === ' ') && (state === 'title' || state === 'over' || state === 'win')) { e.preventDefault(); return start(); } if (KEYS[k]) { down(KEYS[k]); if (k === 'ArrowUp' || k === 'w') down('jump'); if (k === ' ') down('up'); } });
     addEventListener('keyup', (e) => { const k = e.key.length === 1 ? e.key.toLowerCase() : e.key; if (KEYS[k]) { held.delete(KEYS[k]); if (k === 'ArrowUp' || k === 'w') held.delete('jump'); if (k === ' ') held.delete('up'); } });
     addEventListener('blur', () => { held.clear(); if (state === 'play') pause(); });
     const point = (e) => { const r = canvas.getBoundingClientRect(); g.mouse.x = (e.clientX - r.left) / r.width * W; g.mouse.y = (e.clientY - r.top) / r.height * H; };
@@ -102,11 +133,15 @@ window.Kit = {
     const pad = (side, buttons) => { const el = document.createElement('div'); el.className = 'pad ' + side; buttons.forEach(([label, name]) => { const b = document.createElement('button'); b.textContent = label; b.onpointerdown = (e) => { e.preventDefault(); down(name); }; b.onpointerup = b.onpointerleave = () => held.delete(name); el.append(b); }); wrap.append(el); };
     pad('l', [['◀','left'],['▶','right']]); pad('r', [['▲','jump'],['●','action']]);
     def.setup?.(g);
-    show('<h1>' + (def.title || 'Game') + '</h1><p>' + (def.instructions || '') + '</p><p><kbd>←</kbd> <kbd>→</kbd> move · <kbd>Space</kbd> jump · <kbd>P</kbd> pause · <kbd>R</kbd> restart' + (g.best ? '<br>Best: ' + g.best : '') + '</p>', 'Start', start);
+    show('<h1>' + (def.title || 'Game') + '</h1><p>' + (def.instructions || '') + '</p><p><kbd>←</kbd> <kbd>→</kbd> move · <kbd>Space</kbd> jump · <kbd>P</kbd> pause · <kbd>R</kbd> restart · <kbd>M</kbd> music' + (g.best ? '<br>Best: ' + g.best : '') + '</p>', 'Start', start);
     function frame(now) {
       const dt = Math.min(.033, (now - last) / 1000 || .016); last = now;
-      if (state === 'play') { clock += dt; g.time += dt; def.update?.(g, dt); save(); }
-      tapped.clear();
+      if (state === 'play') {
+        music();
+        if (freeze > 0) freeze -= dt;
+        else { clock += dt; g.time += dt; def.update?.(g, dt); save(); tapped.clear(); }
+        if (g.level > shownLevel) { shownLevel = g.level; bannerAge = 0; g.burst(W / 2, H / 2, '#6ee7ff', 40, 340); g.sound('win'); }
+      } else tapped.clear();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.save();
       if (shake > 0) { ctx.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake); shake = Math.max(0, shake - dt * 40); }
       def.draw?.(g, ctx);
@@ -115,6 +150,7 @@ window.Kit = {
       texts = texts.filter((t) => (t.age += dt) < .9);
       for (const t of texts) { ctx.globalAlpha = 1 - t.age / .9; Kit.text(ctx, t.str, t.x, t.y - t.age * 60, 22, t.color); }
       ctx.globalAlpha = 1; ctx.restore();
+      feel(dt);
       const line = '<span>★ ' + g.score + '</span><span>Level ' + g.level + '</span><span>' + '❤'.repeat(Math.max(0, g.lives)) + '</span>';
       if (line !== hudText) hud.innerHTML = hudText = line;
       requestAnimationFrame(frame);
