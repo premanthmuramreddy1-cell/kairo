@@ -137,6 +137,18 @@ html.js body.grid .slide{position:static;transform:none;zoom:.2;opacity:1;filter
 .hud{position:fixed;left:0;right:0;bottom:0;z-index:9;display:flex;justify-content:center;gap:6px;padding:8px;opacity:0;transition:opacity .3s}body:hover .hud{opacity:1}
 .hud button{font:13px -apple-system,sans-serif;color:#fff;background:#000a;border:1px solid #ffffff33;border-radius:8px;padding:5px 11px;cursor:pointer}
 .progress{position:fixed;left:0;top:0;height:4px;z-index:9;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .4s}
+/* neighbouring slides differ; a faded number sits behind */
+.slide:nth-of-type(3n+2){background:radial-gradient(1000px 640px at 4% -8%,color-mix(in srgb,var(--accent) 30%,transparent),transparent 62%),radial-gradient(880px 560px at 104% 108%,color-mix(in srgb,var(--accent2) 26%,transparent),transparent 60%),linear-gradient(200deg,var(--bg),color-mix(in srgb,var(--bg) 80%,var(--surface)))}
+.slide:nth-of-type(3n){background:radial-gradient(1200px 500px at 55% -22%,color-mix(in srgb,var(--accent2) 30%,transparent),transparent 65%),radial-gradient(700px 500px at 96% 92%,color-mix(in srgb,var(--accent) 24%,transparent),transparent 60%),var(--bg)}
+.slide:nth-of-type(3n)::before{display:none}
+.slide:not(.l-title):not(.l-image)::after{content:attr(data-no);position:absolute;right:24px;bottom:-34px;font:800 230px/1 ${c.head},Georgia,serif;color:var(--accent);opacity:.08;pointer-events:none}
+/* a photo down the whole left side */
+.slide.l-image:has(figure){padding-left:620px;justify-content:center}.slide.l-image:has(figure) header{margin-bottom:26px}
+.slide.l-image:has(figure) .split{flex:0 0 auto}.slide.l-image>.split{position:static}.slide.l-image .split figure{position:absolute;left:0;top:0;bottom:0;width:560px;border-radius:0;z-index:1}
+.slide.l-big-stat{text-align:center}.slide.l-big-stat header h2::after{margin-inline:auto}.slide.l-big-stat .take{margin-inline:auto}
+.giant{position:relative;text-align:center}.giant b{font-size:220px;filter:drop-shadow(0 0 50px color-mix(in srgb,var(--accent) 55%,transparent))}.giant p{margin-inline:auto}
+.giant::before{content:"";position:absolute;left:50%;top:40%;width:460px;height:460px;transform:translate(-50%,-50%);border-radius:50%;border:2px solid color-mix(in srgb,var(--accent) 35%,transparent);box-shadow:0 0 0 60px color-mix(in srgb,var(--accent2) 8%,transparent)}
+.tl li{background:linear-gradient(180deg,color-mix(in srgb,var(--surface) 92%,#fff),var(--surface));border-radius:18px;padding:52px 20px 24px;min-height:250px;box-shadow:0 18px 40px #0004}.tl li::before{top:-2px;left:20px}.tl b{font-size:40px}.tl span{font-size:20px}
 @keyframes rise{from{opacity:0;transform:translateY(34px) scale(.97)}to{opacity:1;transform:none}}
 @keyframes grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @keyframes sweep{from{stroke-dasharray:0 100}}
@@ -144,6 +156,8 @@ html.js body.grid .slide{position:static;transform:none;zoom:.2;opacity:1;filter
 @keyframes float{to{transform:translate(-60px,50px) scale(1.08)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}`;
   const script = `<div class="progress"></div><div class="hud"><button data-k="ArrowLeft">←</button><button data-k="ArrowRight">→</button><button data-k="g">Grid</button><button data-k="f">Full screen</button><button data-k="t">Theme</button><button data-k="p">Play</button></div><script>
+// Anything taller than its slide is scaled down until it fits.
+for(const el of document.querySelectorAll('.slide')){const box=el.querySelector('.cards,.duo,.points,.tl,.kpis,.bars,.giant');if(!box)continue;const low=()=>{const r=el.getBoundingClientRect();return(Math.max(box.getBoundingClientRect().bottom,...[...box.querySelectorAll('article,li,p')].map(n=>n.getBoundingClientRect().bottom))-r.top)/r.height*720};for(let z=.95;z>.6&&low()>690;z-=.05)box.style.zoom=z}
 document.documentElement.classList.add('js');
 const s=[...document.querySelectorAll('.slide')],T=${JSON.stringify(themes.map(vars))};let i=0,k=0,timer=0;
 const fit=()=>document.documentElement.style.setProperty('--z',Math.min(innerWidth/1280,innerHeight/720));
@@ -157,6 +171,6 @@ s.forEach((el,n)=>el.addEventListener('click',e=>{if(document.body.classList.con
 addEventListener('resize',fit);fit();show(0);
 </script>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${css}</style></head><body>${slides
-    .map((s, i) => `<section class="slide" aria-label="Slide ${i + 1}">${body(s, i)}<span class="n">${i + 1} / ${slides.length}</span></section>`)
+    .map((s, i) => `<section class="slide l-${esc(s.layout)}" data-no="${String(i + 1).padStart(2, '0')}" aria-label="Slide ${i + 1}">${body(s, i)}<span class="n">${i + 1} / ${slides.length}</span></section>`)
     .join('')}${script}</body></html>`;
 }

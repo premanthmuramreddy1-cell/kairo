@@ -266,7 +266,7 @@ export function checkSlides(
     if (!LAYOUTS.includes(s?.layout))
       problems.push(`${n}: layout must be one of ${LAYOUTS.join(', ')}`);
     if (!isText(s?.title)) problems.push(`${n}: needs a title`);
-    else if (s.title.length > 70) problems.push(`${n}: title over 70 characters`);
+    else if (s.title.length > 90) problems.push(`${n}: title over 90 characters`);
     for (const [key, list] of [
       ['bullets', s?.bullets],
       ['left', s?.left],
@@ -285,7 +285,7 @@ export function checkSlides(
       problems.push(`${n}: big-stat needs a stat like "70%"`);
     if (s?.layout === 'cards') {
       const list = Array.isArray(s.cards) ? s.cards : [];
-      if (list.length < 2 || list.length > 4 || list.some((k) => !isText(k?.heading) || !isText(k?.detail) || k.heading.length > 48 || k.detail.length > 230))
+      if (list.length < 2 || list.length > 4 || list.some((k) => !isText(k?.heading) || !isText(k?.detail) || k.heading.length > 48 || k.detail.length > 360))
         problems.push(`${n}: cards needs 2-4 entries, each a short heading and a detail under 230 characters`);
     }
     if (s?.layout === 'kpi') {
@@ -374,6 +374,32 @@ export function pictureFallback(s: SlideIn): { kind: string; items: string[] } {
   return { kind: 'a text note', items: ['The picture could not be loaded.'] };
 }
 
+// `amount` of the second colour laid over the first, both "rrggbb".
+const mix = (under: string, over: string, amount: number) =>
+  [0, 2, 4].map((i) => Math.round(parseInt(under.slice(i, i + 2), 16) * (1 - amount) + parseInt(over.slice(i, i + 2), 16) * amount).toString(16).padStart(2, '0')).join('');
+
+// The largest size at which the text fits its box: a character is about half an em, a line 1.25 em.
+export function fitSize(text: string, w: number, h: number, max: number, min = 10): number {
+  for (let size = max; size > min; size--) {
+    const perLine = Math.max(1, Math.floor((w * 72) / (size * 0.52)));
+    const lines = text.split('\n').reduce((n, part) => n + Math.max(1, Math.ceil(part.length / perLine)), 0);
+    if ((lines * size * 1.25) / 72 <= h) return size;
+  }
+  return min;
+}
+
+// A model sometimes splits one sentence across two points: the second half starts small.
+export function rejoin(points: unknown): string[] {
+  const out: string[] = [];
+  for (const point of textList(points)) {
+    const last = out.at(-1);
+    // Only a clear case: it starts small and closes a sentence the one before left open.
+    if (last && /^[a-z]{2,}\s.*[.!?]$/.test(point) && !/[.!?:;]$/.test(last)) out[out.length - 1] = `${last} ${point}`;
+    else out.push(point);
+  }
+  return out;
+}
+
 // Cut text to max chars at a word boundary, ending with an ellipsis.
 function capText(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -421,15 +447,17 @@ const tinySlice = (values: number[]) => {
 const asCards = (items: string[]) => items.length <= 6 && items.every((t) => t.length <= 150);
 
 // A soft diagonal wash with an accent glow, as a small PNG the slide stretches to fill.
-function backdrop(c: Theme): string {
+function backdrop(c: Theme, variant = 0): string {
+  // Where the two glows sit, so neighbouring slides do not look alike.
+  const [tx, ty, lx, ly] = [[0.9, -0.1, 0, 1.1], [0.05, -0.05, 1, 1.05], [0.55, -0.35, 0.95, 0.85]][variant % 3];
   const w = 160, h = 90;
   const rgb = (hex: string) => [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
   const base = rgb(c.bg), glow = rgb(c.accent), low = rgb(c.accent2);
   const rows = Buffer.alloc(h * (w * 3 + 1));
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
-      const top = Math.max(0, 1 - Math.hypot((x - w * 0.9) / (w * 0.6), (y + h * 0.1) / (h * 0.8))) * 0.24;
-      const bottom = Math.max(0, 1 - Math.hypot(x / (w * 0.55), (y - h * 1.1) / (h * 0.75))) * 0.18;
+      const top = Math.max(0, 1 - Math.hypot((x - w * tx) / (w * 0.6), (y - h * ty) / (h * 0.8))) * 0.3;
+      const bottom = Math.max(0, 1 - Math.hypot((x - w * lx) / (w * 0.55), (y - h * ly) / (h * 0.75))) * 0.22;
       for (let k = 0; k < 3; k++)
         rows[y * (w * 3 + 1) + 1 + x * 3 + k] = Math.round(base[k] + (glow[k] - base[k]) * top + (low[k] - base[k]) * bottom);
     }
@@ -472,7 +500,7 @@ function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, P
         text,
         options: { bullet: { indent: 18 }, breakLine: true, color: c.text },
       })), // bullet dot takes the run colour
-      { ...base, x, y, w, h, fontSize: size, valign: 'top', paraSpaceAfter: 10 },
+      { ...base, x, y, w, h, fontSize: fitSize(items.join('\n'), w - 0.3, h - items.length * 0.14, size), valign: 'top', paraSpaceAfter: 10 },
     );
   const panel = (slide: Slide, x: number, y: number, w: number, h: number, edge = c.accent) => {
     // pptxgenjs rewrites the shadow it is given, so each shape gets its own.
@@ -496,11 +524,11 @@ function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, P
       slide.addText(String(k + 1).padStart(2, '0'), {
         ...base, ...headFont, x: x + 0.25, y, w: 0.8, h, fontSize: 24, color: k % 2 ? c.accent2 : c.accent, valign: 'middle',
       });
-      slide.addText(text, { ...base, x: x + 1.1, y, w: w - 1.25, h, fontSize: cols === 1 ? 22 : 17, valign: 'middle' });
+      slide.addText(text, { ...base, x: x + 1.1, y, w: w - 1.25, h, fontSize: fitSize(text, w - 1.35, h - 0.1, cols === 1 ? 22 : 17), valign: 'middle' });
     });
   };
   const takeaway = (slide: Slide, text: string) =>
-    slide.addText(text, { ...base, x: 0.6, y: 1.2, w: W - 1.2, h: 0.42, fontSize: 15, color: c.muted, italic: true });
+    slide.addText(text, { ...base, x: 0.6, y: 1.31, w: W - 1.2, h: 0.42, fontSize: fitSize(text, W - 1.4, 0.4, 15, 10), color: c.muted, italic: true });
   const heading = (slide: Slide, text: string) => {
     slide.addText(text, {
       ...base,
@@ -510,9 +538,9 @@ function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, P
       w: W - 1.2,
       h: 0.9,
       // One line only: a 32pt heading wraps past ~50 characters and runs into the accent rule.
-      fontSize: text.length <= 50 ? 32 : text.length <= 60 ? 26 : 22,
+      fontSize: text.length <= 50 ? 32 : text.length <= 60 ? 26 : text.length <= 78 ? 22 : 19,
     });
-    rule(slide, 0.6, 1.35, 1.1);
+    rule(slide, 0.6, 1.23, 1.1);
   };
   const chartTo = (
     slide: Slide,
@@ -556,12 +584,17 @@ function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, P
   const footerTitle = title.length > 60 ? `${title.slice(0, 57)}...` : title;
   let sectionNo = 0;
 
-  const wash = backdrop(c);
+  const washes = [0, 1, 2].map((v) => backdrop(c, v));
   slides.forEach((s, i) => {
     const slide = pptx.addSlide();
-    slide.background = { data: wash };
+    slide.background = { data: washes[i % 3] };
+    const bleed = s.layout === 'image' ? images.get(i) : undefined; // a photo down the whole left side
+    if (s.layout !== 'title' && !bleed)
+      slide.addText(String(i + 1).padStart(2, '0'), { ...base, fontFace: c.head, bold: true, x: W - 4.2, y: 5.55, w: 4, h: 1.9, fontSize: 120, color: mix(c.bg, c.accent, 0.13), align: 'right' });
     const cover = s.layout === 'title' ? images.get(i) : undefined;
-    if (isText(s.takeaway) && s.layout !== 'title') takeaway(slide, s.takeaway);
+    // The big-figure slide is centred, so its line goes centred underneath.
+    if (isText(s.takeaway) && s.layout === 'big-stat') slide.addText(s.takeaway, { ...base, x: 1.5, y: 6.35, w: W - 3, h: 0.5, fontSize: fitSize(s.takeaway, W - 3.2, 0.45, 15, 10), color: c.muted, italic: true, align: 'center' });
+    else if (isText(s.takeaway) && s.layout !== 'title' && !bleed) takeaway(slide, s.takeaway);
     switch (s.layout) {
       case 'cards': {
         heading(slide, s.title);
@@ -572,8 +605,8 @@ function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, P
           const tone = n % 2 ? c.accent2 : c.accent;
           panel(slide, x, 1.95, w, 4.75, tone);
           slide.addText(String(n + 1).padStart(2, '0'), { ...base, ...headFont, x: x + 0.25, y: 2.2, w: w - 0.4, h: 0.8, fontSize: 30, color: tone });
-          slide.addText(card.heading, { ...base, ...headFont, x: x + 0.25, y: 3.05, w: w - 0.4, h: 0.9, fontSize: list.length > 3 ? 17 : 20, valign: 'top' });
-          slide.addText(card.detail, { ...base, x: x + 0.25, y: 4.0, w: w - 0.42, h: 2.55, fontSize: list.length > 3 ? 13 : 15, color: c.text, valign: 'top', lineSpacingMultiple: 1.15 });
+          slide.addText(card.heading, { ...base, ...headFont, x: x + 0.25, y: 3.05, w: w - 0.4, h: 0.9, fontSize: fitSize(card.heading, w - 0.5, 0.85, list.length > 3 ? 17 : 20), valign: 'top' });
+          slide.addText(card.detail, { ...base, x: x + 0.25, y: 4.0, w: w - 0.42, h: 2.55, fontSize: fitSize(card.detail, w - 0.55, 2.3, list.length > 3 ? 14 : 17), color: c.text, valign: 'top', lineSpacingMultiple: 1.15 });
         });
         break;
       }
@@ -706,6 +739,7 @@ function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, P
         break;
       }
       case 'big-stat':
+        [3.9, 3.1].forEach((d, n) => slide.addShape(pptx.ShapeType.ellipse, { x: W / 2 - d / 2, y: 3.15 - d / 2, w: d, h: d, fill: { type: 'none' } as any, line: { color: n ? c.accent : c.accent2, width: n ? 2.5 : 1, transparency: n ? 45 : 65 } }));
         slide.addText(s.title, {
           ...base,
           x: 0.6,
@@ -731,17 +765,17 @@ function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, P
           slide.addText(s.caption, {
             ...base,
             x: 1.5,
-            y: 4.5,
+            y: 5.2,
             w: W - 3,
-            h: 1.4,
-            fontSize: 26,
+            h: 1.1,
+            fontSize: fitSize(s.caption, W - 3.4, 1.0, 26, 14),
             align: 'center',
           });
         break;
       case 'image': {
-        heading(slide, s.title);
         const pic = images.get(i);
         if (!pic) {
+          heading(slide, s.title);
           // Picture unavailable: show real text instead, and the tool result names what was shown.
           const fb = pictureFallback(s);
           if (fb.kind === 'bullets') bulletsAt(slide, fb.items, 0.6, 1.75, W - 1.2, 5.0);
@@ -759,30 +793,18 @@ function build(title: string, slides: SlideIn[], c: Theme, images: Map<number, P
           }
           break;
         }
-        const bx = 0.6,
-          by = 1.7,
-          bw = 7.4,
-          bh = 4.65;
-        const k = Math.min(bw / pic.width, bh / pic.height);
-        const dw = pic.width * k,
-          dh = pic.height * k;
-        slide.addImage({
-          data: `data:${pic.mime};base64,${pic.data.toString('base64')}`,
-          x: bx + (bw - dw) / 2,
-          y: by + (bh - dh) / 2,
-          w: dw,
-          h: dh,
-        });
-        const cap = [s.image?.caption, s.image?.credit && `Image: ${s.image.credit}`].filter(
-          isText,
-        );
-        if (cap.length)
-          slide.addText(
-            cap.map((t, j) => ({ text: t, options: { breakLine: j < cap.length - 1 } })),
-            { ...base, x: bx, y: 6.42, w: bw, h: 0.45, fontSize: 11, color: c.muted, italic: true },
-          );
-        if (textList(s.bullets).length)
-          bulletsAt(slide, textList(s.bullets), 8.4, 1.8, 4.3, 4.6, 19);
+        const side = 5.7;
+        slide.addImage({ data: `data:${pic.mime};base64,${pic.data.toString('base64')}`, x: 0, y: 0, w: pic.width / 100, h: pic.height / 100, sizing: { type: 'cover', w: side, h: 7.5 } });
+        const cap = [s.image?.caption, s.image?.credit && `Image: ${s.image.credit}`].filter(isText).join('  ·  ');
+        if (cap) {
+          slide.addShape(pptx.ShapeType.rect, { x: 0, y: 6.85, w: side, h: 0.65, fill: { color: '000000', transparency: 35 }, line: { type: 'none' } });
+          slide.addText(cap, { ...base, x: 0.2, y: 6.88, w: side - 0.3, h: 0.58, fontSize: fitSize(cap, side - 0.45, 0.55, 11, 8), color: 'FFFFFF', italic: true });
+        }
+        const x = side + 0.5, w = W - side - 1;
+        slide.addText(s.title, { ...base, ...headFont, x, y: 0.55, w, h: 1.55, fontSize: fitSize(s.title, w - 0.2, 1.45, 32, 20), valign: 'bottom' });
+        rule(slide, x + 0.1, 2.2, 1.1);
+        if (isText(s.takeaway)) slide.addText(s.takeaway, { ...base, x, y: 2.4, w, h: 0.9, fontSize: fitSize(s.takeaway, w - 0.2, 0.85, 16, 11), color: c.muted, italic: true, valign: 'top' });
+        if (textList(s.bullets).length) bulletsAt(slide, textList(s.bullets), x, 3.45, w, 3.6, 19);
         break;
       }
       case 'quote':
@@ -948,7 +970,8 @@ function withNotes(s: SlideIn): SlideIn {
 // A slide that would be refused becomes plain ones holding all the same words.
 export function repairSlide(s: SlideIn): SlideIn[] {
   if (!checkSlides([s]).problems.length) return [s];
-  const title = capText(isText(s?.title) ? s.title : '', 70);
+  const title = capText(isText(s?.title) ? s.title : '', 90);
+  if (s) for (const key of ['bullets', 'left', 'right'] as const) if (Array.isArray(s[key])) s = { ...s, [key]: rejoin(s[key]) };
   const events = Array.isArray(s?.events) ? s.events.map((e) => `${e?.label ?? ''}: ${e?.text ?? ''}`) : [];
   events.push(...(Array.isArray(s?.cards) ? s.cards.map((c) => `${c?.heading ?? ''}: ${c?.detail ?? ''}`) : []));
   const items = [...textList(s?.bullets), ...textList(s?.left), ...textList(s?.right), ...events]

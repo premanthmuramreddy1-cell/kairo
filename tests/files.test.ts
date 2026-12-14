@@ -65,12 +65,12 @@ describe('make_presentation', () => {
   it('rejects overflowing slides with every problem listed at once', async () => {
     const { problems } = checkSlides([
       { layout: 'bullets', title: 'Too much', bullets: Array(8).fill('point') },
-      { layout: 'big-stat', title: 'x'.repeat(80) },
+      { layout: 'big-stat', title: 'x'.repeat(100) },
       { layout: 'nope', title: 'Bad' },
     ]);
     expect(problems).toEqual([
       'slide 1: bullets has 8 items, keep it to 6',
-      'slide 2: title over 70 characters',
+      'slide 2: title over 90 characters',
       'slide 2: big-stat needs a stat like "70%"',
       'slide 3: layout must be one of title, section, bullets, two-column, big-stat, image, quote, timeline, chart, sources, kpi, cards',
     ]);
