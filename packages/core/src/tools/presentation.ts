@@ -6,6 +6,7 @@ import { isText, need, saveNew, textList } from './util.js';
 import type { fetchImage } from './media.js';
 import { loadImages } from './document.js';
 import { findImage } from './web.js';
+import { animate } from './deck-motion.js';
 import { deckHtml } from './deck-html.js';
 import { crc32, deflateSync } from 'node:zlib';
 
@@ -1154,8 +1155,10 @@ export const presentationTool: Tool = {
       `file check failed: ${slideFiles.length} of ${slides.length} slides written`,
     );
     // pptxgenjs has no bullet colour option; Keynote then draws bullets black. Set accent bullets explicitly.
+    const size = /<p:sldSz cx="(\d+)" cy="(\d+)"/.exec(await zip.file('ppt/presentation.xml')!.async('string'));
     for (const f of slideFiles) {
-      const xml = (await zip.file(f)!.async('string')).replace('</p:clrMapOvr>', '</p:clrMapOvr><p:transition spd="med"><p:fade/></p:transition>');
+      const faded = (await zip.file(f)!.async('string')).replace('</p:clrMapOvr>', '</p:clrMapOvr><p:transition spd="med"><p:fade/></p:transition>');
+      const xml = animate(faded, Number(size?.[1] ?? 12_192_000), Number(size?.[2] ?? 6_858_000));
       zip.file(
         f,
         xml.replaceAll(
