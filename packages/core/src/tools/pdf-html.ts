@@ -43,6 +43,11 @@ export function pdfHtml(opts: {
 }): string {
   const p = opts.palette;
   const long = opts.sections.length >= 3;
+  // The contents page also carries each section's one takeaway: the whole document in a minute.
+  const glance = (sections: RichSection[]) => {
+    const points = textList(sections.map((s) => s.callout)).slice(0, 6);
+    return points.length >= 3 ? `<div class="glance"><h2>At a glance</h2><ul>${points.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>` : '';
+  };
   const section = (s: RichSection, n: number) => {
     const pic = opts.images.get(s);
     const rows = Array.isArray(s.table) ? s.table.filter((r) => Array.isArray(r) && r.length) : [];
@@ -68,8 +73,10 @@ header{background:linear-gradient(135deg,${colour(p.accent)},${colour(p.ink)});c
 header::after{content:"";position:absolute;width:260px;height:260px;border-radius:50%;right:-80px;top:-120px;box-shadow:0 0 0 30px #ffffff14,0 0 0 70px #ffffff0c}
 header.cover{height:262mm;margin:0;border-radius:18px;display:flex;flex-direction:column;justify-content:flex-end;break-after:page;padding:48px}
 header.cover img{position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:cover;border-radius:0;opacity:.55}
-header.cover h1{font-size:40pt;position:relative}header.cover p{font-size:13pt;position:relative;margin-top:14px}
-.toc{break-after:page}.toc ol{list-style:none;padding:0;counter-reset:t}.toc li{counter-increment:t;display:flex;gap:18px;align-items:baseline;padding:13px 0;border-bottom:1px solid ${colour(p.tint)};font-size:14pt}.toc li::before{content:counter(t,decimal-leading-zero);font:700 18pt ${p.heading},Georgia,serif;color:${colour(p.accent)}}
+header.cover h1{font-size:40pt;position:relative;z-index:1;}header.cover p{font-size:13pt;position:relative;z-index:1;margin-top:14px}
+header.cover .scrim{position:absolute;inset:0;background:linear-gradient(transparent 35%,rgba(0,0,0,.85))}
+.glance{margin-top:26px}.glance ul{list-style:none;padding:0}.glance li{padding:6px 12px;margin:5px 0;font-size:10.5pt;border-left:4px solid ${colour(p.accent)};background:${colour(p.tint)};border-radius:6px;break-inside:avoid}
+.toc{break-after:page}.toc ol{list-style:none;padding:0;counter-reset:t}.toc ol li{counter-increment:t;display:flex;gap:18px;align-items:baseline;padding:13px 0;border-bottom:1px solid ${colour(p.tint)};font-size:14pt}.toc ol li::before{content:counter(t,decimal-leading-zero);font:700 18pt ${p.heading},Georgia,serif;color:${colour(p.accent)}}
 h2 em{font-style:normal;margin-right:12px;opacity:.45}
 section>p:first-of-type{font-size:11.5pt}
 header h1{font:700 26pt/1.2 ${p.heading},Georgia,serif;margin:0}header p{margin:6px 0 0;opacity:.9}
@@ -85,8 +92,8 @@ svg text{font-size:13px;fill:${colour(p.ink)}}svg rect{fill:${colour(p.accent)}}
 aside,.kpis,table tr,figure{break-inside:avoid}
 .refs{font-size:9pt}
 </style></head><body>
-<header${long ? ' class="cover"' : ''}>${long && opts.cover ? `<img src="data:${opts.cover.mime};base64,${opts.cover.data.toString('base64')}" alt="">` : ''}<h1>${esc(opts.title)}</h1><p>${[opts.subtitle, opts.date].filter(isText).map(esc).join(' · ')}</p></header>
-${long ? `<nav class="toc"><h2>Contents</h2><ol>${opts.sections.filter((s) => isText(s.heading)).map((s) => `<li>${esc(s.heading)}</li>`).join('')}</ol></nav>` : ''}
+<header${long ? ' class="cover"' : ''}>${long && opts.cover ? `<img src="data:${opts.cover.mime};base64,${opts.cover.data.toString('base64')}" alt=""><i class="scrim"></i>` : ''}<h1>${esc(opts.title)}</h1><p>${[opts.subtitle, opts.date].filter(isText).map(esc).join(' · ')}</p></header>
+${long ? `<nav class="toc"><h2>Contents</h2><ol>${opts.sections.filter((s) => isText(s.heading)).map((s) => `<li>${esc(s.heading)}</li>`).join('')}</ol>${glance(opts.sections)}</nav>` : ''}
 ${opts.sections.map(section).join('')}
 ${opts.refs.length ? `<section class="refs"><h2>References</h2><ol>${opts.refs.map((r) => `<li>${esc(r)}</li>`).join('')}</ol></section>` : ''}
 </body></html>`;

@@ -527,10 +527,10 @@ type ImageRow = { url: string; caption: string; credit: string; page: string };
 const FILLER = new Set(['the', 'and', 'for', 'with', 'from', 'photo', 'image', 'picture', 'showing', 'view']);
 // One licensed photo of a subject, from Commons' own search, so a file gets pictures without a research
 // round. It must be about what was asked, and `taken` keeps one file from using a picture twice. Undefined when nothing suitable turns up quickly: the file is made without it.
-export async function findImage(
+async function searchImage(
   ctx: Pick<ToolContext, 'fetch' | 'signal'>,
   query: string,
-  taken: Set<string> = new Set(),
+  taken: Set<string>,
 ): Promise<{ url: string; credit: string } | undefined> {
   try {
     const signal = AbortSignal.any([AbortSignal.timeout(4_000), ...(ctx.signal ? [ctx.signal] : [])]);
@@ -547,9 +547,10 @@ export async function findImage(
       const text = `${page.title} ${plain(meta.ObjectName?.value)} ${plain(meta.ImageDescription?.value)}`.toLowerCase();
       return words.filter((w) => text.includes(w)).length;
     };
-    // The closest match first; one that shares no word with the subject is not used at all.
-    for (const page of pages.sort((a, b) => about(b) - about(a) || a.index - b.index)) {
-      if (words.length && !about(page)) continue;
+    const photo = (page: any) => Number(/\.jpe?g$/i.test(page.title ?? ''));
+    // The closest match first; one that shares too little with the subject is not used at all.
+    for (const page of pages.sort((a, b) => photo(b) - photo(a) || about(b) - about(a) || a.index - b.index)) {
+      if (about(page) < Math.min(2, words.length)) continue; // one shared word is how wrong pictures get in
       const info = page.imageinfo?.[0];
       const url: string = info?.thumburl ?? '';
       const license = plain(info?.extmetadata?.LicenseShortName?.value);
@@ -562,6 +563,17 @@ export async function findImage(
     // a picture is never worth failing the file for
   }
   return undefined;
+}
+
+export async function findImage(
+  ctx: Pick<ToolContext, 'fetch' | 'signal'>,
+  query: string,
+  taken: Set<string> = new Set(),
+): Promise<{ url: string; credit: string } | undefined> {
+  const found = await searchImage(ctx, query, taken);
+  // A very specific phrase often matches nothing: its last two words name the thing itself.
+  const words = query.trim().split(/\s+/);
+  return found ?? (words.length > 2 ? searchImage(ctx, words.slice(-2).join(' '), taken) : undefined);
 }
 
 // Only Commons files with a license survive. The article's lead image always stays; any other file must contain

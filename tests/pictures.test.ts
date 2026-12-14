@@ -19,3 +19,12 @@ describe('pictures for a file', () => {
     expect(await findImage(ctx, 'coral reef', taken)).toBeUndefined();
   });
 });
+
+describe('a very specific picture request', () => {
+  it('falls back to the thing itself, and prefers a photograph', async () => {
+    const png = { ...page(1, 'Coral reef diagram'), title: 'File:Coral reef diagram.png', imageinfo: [{ thumburl: 'https://upload.wikimedia.org/d.png', extmetadata: { LicenseShortName: { value: 'CC0' } } }] };
+    const fetch = (async (url: string) => new Response(JSON.stringify({ query: { pages: url.includes('bleached') ? {} : { a: png, b: page(2, 'Coral reef') } } }))) as unknown as typeof globalThis.fetch;
+    const hit = await findImage({ fetch }, 'bleached shallow coral reef');
+    expect(hit!.url).toContain('Coral_reef.jpg');
+  });
+});
