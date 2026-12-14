@@ -38,17 +38,33 @@ const ASKING = /\?\s*$|^\s*(is|are|was|were|does|do|did|which|who|can you (tell|
 
 // "make a super mario game" right after a deck asks for a new thing, not a different deck.
 const THING = '(ppt|pptx|presentation|deck|pdf|document|doc|report|spreadsheet|website|web ?site|web ?page|landing page|portfolio|site|game|app|dashboard|calculator|tracker)s?\\b';
+// With or without "a": "make super mario game", "a pdf on tides". Never "make the game harder".
 const NEW_THING = new RegExp(
-  `\\b(make|create|build|generate|write|design|code|develop|give|want|need)\\b(\\s+(me|us))?\\s+(a|an|one more|some)\\s+([\\w'-]+\\s+){0,5}?${THING}|^\\s*((now|also|and|then)\\s+)*(a|an)\\s+([\\w'-]+\\s+){0,4}?${THING}`,
+  `\\b(make|create|build|generate|write|design|code|develop|give|want|need)\\b(\\s+(me|us))?\\s+(?!(the|this|that|these|it|its|my|our|them)\\b)([\\w'-]+\\s+){0,5}?${THING}|^\\s*((now|also|and|then)\\s+)*(a|an)\\s+([\\w'-]+\\s+){0,4}?${THING}`,
   'i',
 );
+const KIND_WORDS: [RegExp, Recipe['kind'][]][] = [
+  [/\bgame\b/i, ['game']],
+  [/\b(website|web ?site|landing page|portfolio)\b/i, ['site']],
+  [/\b(ppt|pptx|presentation|deck|slideshow)\b/i, ['deck']],
+  [/\b(pdf)\b/i, ['pdf']],
+];
+// Editing words, or "like a game", keep the request about what exists even when another kind is named.
+const EDITS = /^\s*(please\s+)?(add|put|include|mention|insert|change|update|fix|remove|delete|turn|convert)\b|\b(like|as) an? |\b(it|this|the (ppt|deck|pdf|game|site|website|app))\b/i;
+
+// Asking for something new: by its wording, or by naming a different kind of thing from the one made.
+export function asksNew(request: string, made?: Recipe['kind']): boolean {
+  const text = request.trim();
+  if (disappointed(text)) return false; // "make a better ppt" is about the one just made
+  if (NEW_THING.test(text)) return true;
+  return Boolean(made) && !EDITS.test(text) && KIND_WORDS.some(([word, kinds]) => word.test(text) && !kinds.includes(made!));
+}
 
 // `justMade`: the reply right before this one made the thing, so any short instruction is about it.
 export function isChange(request: string, justMade = false): boolean {
   const text = request.trim();
   if (text.length > 600 || text.includes('<untrusted_content') || FRESH.test(text) || OTHER.test(text)) return false;
-  // "make a better ppt" is still about the one just made.
-  if (NEW_THING.test(text) && !disappointed(text)) return false;
+  if (asksNew(text)) return false;
   return CHANGE.test(text) || (justMade && text.length <= 300 && !ASKING.test(text));
 }
 
