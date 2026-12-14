@@ -1,5 +1,6 @@
 import { WatchUpdates } from './WatchUpdates';
 import { Swatches } from './Swatches';
+import { KeySetup } from './KeySetup';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AccessInfo,
@@ -200,6 +201,7 @@ export function Settings(props: {
                 strongest one you have a key for, and switches silently if one fails. Keys stay
                 encrypted on this device; leave a box empty and save to remove a key.
               </p>
+              <KeySetup onChange={() => void api.listKeys().then(setStatus, () => {})} />
               {status.map(({ provider, set }) => (
                 <form
                   key={provider}

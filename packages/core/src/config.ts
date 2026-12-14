@@ -44,6 +44,8 @@ const STRONG_FREE: Route[] = [
   { provider: 'nvidia', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
   // Last: the 550B models often take 20-60s, longer than a whole task may.
   { provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b' }, // largest free model with tool calls
+  // Someone signed in with OpenRouter alone has only these, so a quicker one comes before the 550B.
+  { provider: 'openrouter', model: 'z-ai/glm-5.3:free' },
   { provider: 'openrouter', model: 'nvidia/nemotron-3-ultra-550b-a55b:free' },
 ];
 
