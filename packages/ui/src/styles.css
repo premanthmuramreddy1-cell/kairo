@@ -3073,3 +3073,17 @@ input:focus, textarea:focus, select:focus { border-color: color-mix(in srgb, var
 .key-signin { justify-self: start; padding: 10px 18px; font-weight: 700; }
 .key-paste { display: flex; gap: 8px; }
 .key-paste input { flex: 1; min-width: 0; }
+
+/* matrices, cases and aligned steps */
+.math-env { display: inline-block; vertical-align: middle; margin: 0 2px; padding: 0 6px; }
+.math-env table { width: auto; margin: 0; border-collapse: collapse; }
+.math-env td { border: 0; padding: 2px 8px; text-align: center; background: none; }
+.env-pmatrix { border-left: 1.5px solid; border-right: 1.5px solid; border-radius: 14px / 50%; }
+.env-bmatrix, .env-Bmatrix, .env-vmatrix, .env-Vmatrix { border-left: 1.5px solid; border-right: 1.5px solid; }
+.env-Bmatrix { border-radius: 10px; }
+.env-Vmatrix { border-left-style: double; border-right-style: double; border-left-width: 4px; border-right-width: 4px; }
+.env-cases { border-left: 2px solid; border-radius: 10px 0 0 10px; }
+.env-cases td, .env-aligned td, .env-align td, .env-split td { text-align: left; }
+.env-aligned td:first-child, .env-align td:first-child, .env-split td:first-child { text-align: right; padding-right: 2px; }
+.math-overline { border-top: 1px solid; }
+.math-underline { border-bottom: 1px solid; }

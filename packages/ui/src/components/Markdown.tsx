@@ -114,8 +114,28 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
       const body: string[] = [];
       for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) body.push(lines[i]);
       i++; // closing fence, or end of text if the model never closed it
-      blocks.push(<CodeBlock key={k} lang={fence[1]} code={body.join('\n')} />);
+      const code = body.join('\n');
+      // A ```math or ```latex block is shown as maths; a whole LaTeX document stays as source.
+      if (/^(math|latex|tex|katex)$/i.test(fence[1]) && !/\\(documentclass|usepackage|section)/.test(code)) {
+        const tex = code.replace(/\$\$|\\\[|\\\]/g, '').trim();
+        const parts = tex.includes('\\begin') ? [tex] : tex.split('\n').filter((l) => l.trim());
+        parts.forEach((p, n) => blocks.push(<div key={`${k}-${n}`} className="md-math-block" dangerouslySetInnerHTML={{ __html: texToHtml(p) }} />));
+        continue;
+      }
+      blocks.push(<CodeBlock key={k} lang={fence[1]} code={code} />);
       continue;
+    }
+
+    // An environment written without $$ around it.
+    const env = line.trim().match(/^\\begin\{([a-zA-Z]+\*?)\}/);
+    if (env) {
+      const end = lines.findIndex((l, j) => j >= i && l.includes(`\\end{${env[1]}}`));
+      if (end >= 0) {
+        const tex = lines.slice(i, end + 1).join('\n');
+        blocks.push(<div key={k} className="md-math-block" dangerouslySetInnerHTML={{ __html: texToHtml(tex) }} />);
+        i = end + 1;
+        continue;
+      }
     }
 
     // Display math: $$…$$ or \[…\], each on one line or across lines. Unclosed markers stay text.

@@ -122,3 +122,17 @@ describe('markdown lists', () => {
     expect(html('- a\n- b')).toBe('<ul><li>a</li><li>b</li></ul>');
   });
 });
+
+describe('larger maths', () => {
+  it('draws matrices and cases instead of showing their source', () => {
+    const m = texToHtml('A = \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}');
+    expect(m).toContain('env-pmatrix');
+    expect(m.match(/<tr>/g)).toHaveLength(2);
+    expect(m.match(/<td>/g)).toHaveLength(4);
+    expect(m).not.toContain('begin');
+    const c = texToHtml('f(x) = \\begin{cases} x & x \\ge 0 \\\\ -x & x < 0 \\end{cases}, x \\in \\mathbb{R}');
+    expect(c).toContain('env-cases');
+    expect(c).toContain('∈ ℝ');
+    expect(c).not.toContain('mathbb');
+  });
+});
