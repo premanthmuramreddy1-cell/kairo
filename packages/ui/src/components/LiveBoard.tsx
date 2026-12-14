@@ -1,14 +1,20 @@
 import type { KairoEvent, LiveItem } from '@kairo/core';
 
-// Any other work gets the same cards: one for each step, filled in when it finishes.
-export function stepCards(steps: KairoEvent[]): { title: string; items: LiveItem[] } | undefined {
-  const items = steps.flatMap((s) => {
+// Every request gets the same cards from the moment it is sent: reading it, one for each step, then the
+// answer being written.
+export function stepCards(steps: KairoEvent[], writing = false): { title: string; items: LiveItem[] } {
+  const tools = steps.flatMap((s) => {
     if (s.type !== 'tool:start') return [];
     const end = steps.find((e) => e.type === 'tool:end' && e.id === s.id);
     const summary = end?.type === 'tool:end' ? end.summary : '';
     return [{ title: s.label, lines: summary ? [summary] : [], done: Boolean(end) }];
   });
-  return items.length ? { title: 'Working on it', items } : undefined;
+  const model = steps.find((s) => s.type === 'model');
+  const understood = writing || tools.length > 0 || Boolean(model);
+  const read = { title: 'Reading your request', lines: model?.type === 'model' ? [`Answering with ${model.model.split('/').pop()}`] : [], done: understood };
+  // While a tool runs, its own card is the one in progress.
+  const answer = understood && tools.every((t) => t.done) ? [{ title: 'Writing the answer', lines: [], done: false }] : [];
+  return { title: 'Working on it', items: [read, ...tools, ...answer] };
 }
 
 // A file taking shape in front of the user: each card fills the moment its writer finishes.

@@ -952,10 +952,7 @@ export function App() {
                   startedAt={activeLive.startedAt}
                   shots={shots.current.get(activeLive.runId)}
                 />
-                {(() => {
-                  const cards = activeLive.board ?? stepCards(activeLive.steps);
-                  return cards && <LiveBoard {...cards} />;
-                })()}
+                <LiveBoard {...(activeLive.board ?? stepCards(activeLive.steps, Boolean(activeLive.thought || activeLive.draft)))} />
                 {activeLive.thought && !activeLive.draft && (
                   <p className="live-thought">
                     <span>Thinking</span> {activeLive.thought}
