@@ -207,7 +207,8 @@ export const pdfTool: Tool = {
     // The desktop app lays the page out as real HTML: cards, charts, any script or language.
     if (ctx.printPdf) {
       // A picture for the cover page, when one can be found quickly.
-      const cover = isText(args.cover?.query) ? await findImage(ctx, args.cover.query) : undefined;
+      const used = new Set<string>(sections.flatMap((s: { image?: { url?: string } }) => (s.image?.url ? [s.image.url] : [])));
+        const cover = isText(args.cover?.query) ? await findImage(ctx, args.cover.query, used) : undefined;
       const coverPic = cover ? (await loadImages([cover.url], ctx)).pics.get(cover.url) : undefined;
       const html = pdfHtml({
         cover: coverPic,

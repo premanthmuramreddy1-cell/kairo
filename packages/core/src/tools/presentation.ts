@@ -963,10 +963,18 @@ export function repairSlide(s: SlideIn): SlideIn[] {
 // Image slides may name what to show instead of a link. One that finds nothing becomes a text slide.
 async function addPictures(slides: unknown, ctx: Pick<ToolContext, 'fetch' | 'signal'>) {
   if (!Array.isArray(slides)) return;
+  // One picture, one slide: a link used again is looked up afresh from that slide's own title.
+  const taken = new Set<string>();
+  for (const s of slides as SlideIn[]) {
+    const url = isText(s?.image?.url) ? s.image!.url!.trim() : '';
+    if (!url) continue;
+    if (taken.has(url)) s.image = { query: isText(s.image!.query) ? s.image!.query : s.title } as SlideIn['image'];
+    else taken.add(url);
+  }
   await Promise.all(
     slides.map(async (s: SlideIn) => {
       if ((s?.layout !== 'image' && s?.layout !== 'title') || !isText(s.image?.query) || isText(s.image?.url)) return;
-      const found = await findImage(ctx, s.image!.query!);
+      const found = await findImage(ctx, s.image!.query!, taken);
       if (found) s.image = { ...s.image, url: found.url, credit: found.credit };
       else if (s.layout === 'title') delete s.image;
       else s.layout = textList(s.bullets).length ? 'bullets' : 'section';

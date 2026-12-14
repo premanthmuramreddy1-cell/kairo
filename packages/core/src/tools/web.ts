@@ -524,11 +524,13 @@ async function wikipedia(ctx: ToolContext, topic: string) {
 }
 
 type ImageRow = { url: string; caption: string; credit: string; page: string };
+const FILLER = new Set(['the', 'and', 'for', 'with', 'from', 'photo', 'image', 'picture', 'showing', 'view']);
 // One licensed photo of a subject, from Commons' own search, so a file gets pictures without a research
-// round. Undefined when nothing suitable turns up quickly: the file is made without it.
+// round. It must be about what was asked, and `taken` keeps one file from using a picture twice. Undefined when nothing suitable turns up quickly: the file is made without it.
 export async function findImage(
   ctx: Pick<ToolContext, 'fetch' | 'signal'>,
   query: string,
+  taken: Set<string> = new Set(),
 ): Promise<{ url: string; credit: string } | undefined> {
   try {
     const signal = AbortSignal.any([AbortSignal.timeout(4_000), ...(ctx.signal ? [ctx.signal] : [])]);
@@ -539,11 +541,20 @@ export async function findImage(
     if (!res.ok) return undefined;
     const data = (await res.json()) as any;
     const pages: any[] = Object.values(data.query?.pages ?? {});
-    for (const page of pages.sort((a, b) => a.index - b.index)) {
+    const words = (query.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter((w) => !FILLER.has(w)).map((w) => w.replace(/s$/, ''));
+    const about = (page: any) => {
+      const meta = page.imageinfo?.[0]?.extmetadata ?? {};
+      const text = `${page.title} ${plain(meta.ObjectName?.value)} ${plain(meta.ImageDescription?.value)}`.toLowerCase();
+      return words.filter((w) => text.includes(w)).length;
+    };
+    // The closest match first; one that shares no word with the subject is not used at all.
+    for (const page of pages.sort((a, b) => about(b) - about(a) || a.index - b.index)) {
+      if (words.length && !about(page)) continue;
       const info = page.imageinfo?.[0];
       const url: string = info?.thumburl ?? '';
       const license = plain(info?.extmetadata?.LicenseShortName?.value);
-      if (!/\.(jpe?g|png)$/i.test(url.split('?')[0]) || !license || BAD_IMAGE.test(page.title)) continue;
+      if (!/\.(jpe?g|png)$/i.test(url.split('?')[0]) || !license || BAD_IMAGE.test(page.title) || taken.has(url)) continue;
+      taken.add(url);
       const artist = plain(info.extmetadata.Artist?.value).slice(0, 60) || 'unknown author';
       return { url, credit: `${artist}, ${license}` };
     }

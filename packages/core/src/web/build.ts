@@ -88,6 +88,29 @@ interface Built {
   note: string;
 }
 
+async function ideas(router: Router, kind: WebKind, request: string, signal?: AbortSignal): Promise<string[]> {
+  const role = kind === 'game' ? 'an award-winning game designer' : kind === 'site' ? 'a world-class web designer and copywriter' : 'a product designer known for delightful apps';
+  const limit = AbortSignal.timeout(15_000);
+  try {
+    const reply = await router.chat({
+      messages: [
+        { role: 'system', content: `You are ${role}. Say what would make this ${kind} excellent: concrete, buildable features, details and content, most important first${kind === 'site' ? '' : ', including what keeps it fast and smooth'}. Reply with JSON only: {"ideas":[8 short lines]}` },
+        { role: 'user', content: request },
+      ],
+      tier: 'fast',
+      lane: 2,
+      effort: 'low',
+      maxTokens: 700,
+      json: true,
+      signal: signal ? AbortSignal.any([signal, limit]) : limit,
+    });
+    const list = parseJson(reply.message.content ?? '')?.ideas;
+    return Array.isArray(list) ? list.filter((x: unknown): x is string => typeof x === 'string').slice(0, 8) : [];
+  } catch {
+    return []; // the build never waits on or fails with the advice
+  }
+}
+
 export async function buildWeb(opts: {
   kind: WebKind;
   request: string;
@@ -112,6 +135,14 @@ export async function buildWeb(opts: {
   const done = (i: number, line: string) => ((steps[i] = { ...steps[i], done: true, lines: [line] }), show());
   show();
   const stream = (text: string) => ((code = text.slice(-900)), show(false));
+  // A second mind works while the first one builds: what would make this one excellent?
+  const card = steps.push({ title: 'Thinking how to make it better', lines: [], done: false }) - 1;
+  const thinking = ideas(router, kind, request, signal).then((list) => {
+    steps[card] = { ...steps[card], done: true, lines: list.slice(0, 4) };
+    show();
+    return list;
+  });
+  const advice = (list: string[]) => (list.length ? `\nIdeas from a second designer; do every one that fits:\n- ${list.join('\n- ')}` : '');
 
   let name = '';
   let files: { path: string; content: string }[] | undefined;
@@ -149,7 +180,8 @@ export async function buildWeb(opts: {
     if (!site) return;
     done(0, `${site.brand}: ${site.hero.headline}`);
     const pics: Pic[] = [site.hero.image, ...(Array.isArray(site.showcase) ? site.showcase.map((s) => s?.image) : [])].filter((p): p is Pic => Boolean(p?.query));
-    await Promise.all(pics.map(async (p) => Object.assign(p, await findImage(ctx, p.query!))));
+    const taken = new Set<string>();
+    await Promise.all(pics.map(async (p) => Object.assign(p, await findImage(ctx, p.query!, taken))));
     name = site.brand;
     files = siteFiles(site);
   } else {
@@ -193,13 +225,30 @@ export async function buildWeb(opts: {
     }
   }
   // A second pass turns "it works" into "it is good"; kept only if it still runs and lost nothing.
+  const extra = await thinking;
+  if (!problems.length && site && extra.length) {
+    const polish = steps.push({ title: 'Adding the best ideas', lines: [], done: false }) - 1;
+    show();
+    const got = parseJson(await write(router, SITE_SYSTEM, `${request}\n\nCurrent content:\n${JSON.stringify(site)}\nReturn the same JSON shape, richer and more specific, keeping each picture's "url" and "credit".${advice(extra)}`, { lane: 1, signal, json: true, onText: stream })) as Site | undefined;
+    // Kept only if it is whole and nothing was lost.
+    if (got?.hero?.headline && got.hero.sub && got.brand && JSON.stringify(got).length >= JSON.stringify(site).length * 0.9) {
+      const [before, was] = [result, site];
+      got.hero.image ??= site.hero.image;
+      if (Array.isArray(got.showcase)) await Promise.all(got.showcase.map((s) => (s?.image?.query && !s.image.url ? findImage(ctx, s.image.query).then((i) => Object.assign(s.image!, i)) : undefined)));
+      site = got;
+      files = siteFiles(site);
+      result = await save();
+      if ((await check()).length) [result, site] = [before, was];
+    }
+    steps[polish] = { ...steps[polish], done: true, lines: ['Done'] };
+  }
   if (!problems.length && kind !== 'site') {
-    steps.push({ title: 'Polishing it', lines: [], done: false });
+    const polish = steps.push({ title: 'Polishing it', lines: [], done: false }) - 1;
     show();
     const firstFiles = files!;
     const firstSize = firstFiles.at(-1)!.content.length;
     const better = assemble(
-      await write(router, kind === 'game' ? GAME_SYSTEM : APP_SYSTEM, `${request}\n\nHere is a working first version:\n${source}\n\nNow make it exceptional: ${kind === 'game' ? 'more variety (new enemy or obstacle types, a power-up, levels that change), better art and animation, combo or bonus scoring, a clear goal' : 'the features a great app of this kind has, richer visuals and motion, helpful empty states, keyboard shortcuts'}. Keep everything that works. Reply in the same format with the whole code.`, { lane: 1, signal, onText: stream }),
+      await write(router, kind === 'game' ? GAME_SYSTEM : APP_SYSTEM, `${request}\n\nHere is a working first version:\n${source}\n\nNow make it exceptional: ${kind === 'game' ? 'more variety (new enemy or obstacle types, a power-up, levels that change), better art and animation, combo or bonus scoring, a clear goal' : 'the features a great app of this kind has, richer visuals and motion, helpful empty states, keyboard shortcuts'}. Keep everything that works. Keep it smooth at 60 frames a second. Reply in the same format with the whole code.${advice(extra)}`, { lane: 1, signal, onText: stream }),
     );
     if (better && files!.at(-1)!.content.length >= firstSize * 0.8) {
       const before = result;
@@ -207,7 +256,7 @@ export async function buildWeb(opts: {
       const after = await check();
       if (after.length) result = before;
     } else files = firstFiles;
-    steps[3] = { ...steps[3], done: true, lines: ['Done'] };
+    steps[polish] = { ...steps[polish], done: true, lines: ['Done'] };
   }
   code = '';
   done(2, problems.length ? `Still has a problem: ${problems[0].slice(0, 80)}` : 'No errors');

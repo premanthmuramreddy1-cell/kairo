@@ -648,7 +648,7 @@ export async function runAgent(opts: {
     if (!research || !topic) return;
     const args = {
       topic,
-      questions: [`What is ${topic}?`, `How does ${topic} work?`, `Key facts, numbers and examples about ${topic}`, `Latest developments in ${topic}`],
+      questions: [`What is ${topic}?`, `How does ${topic} work?`, `Key facts, numbers and examples about ${topic}`, `Latest developments in ${topic}`, `Common misconceptions and surprising facts about ${topic}`, `Real-world examples and case studies of ${topic}`],
       images: writesBig ? 4 : 0,
     };
     emit({ type: 'tool:start', id: 'facts', name: 'research', label: safeLabel(research, args) });

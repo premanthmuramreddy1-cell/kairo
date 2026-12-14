@@ -282,10 +282,18 @@ export async function loadSectionImages(
   sections: SectionIn[],
   ctx: Pick<ToolContext, 'fetch' | 'signal'>,
 ) {
+  // One picture, one place: a link used again is swapped for a picture of that section's own subject.
+  const taken = new Set<string>();
+  for (const s of sections) {
+    const url = isText(s.image?.url) ? s.image!.url.trim() : '';
+    if (!url) continue;
+    if (taken.has(url)) s.image = { query: isText(s.image!.query) ? s.image!.query : s.heading } as typeof s.image;
+    else taken.add(url);
+  }
   await Promise.all(
     sections.map(async (s) => {
       if (!s.image || isText(s.image.url) || !isText(s.image.query)) return;
-      const found = await findImage(ctx, s.image.query);
+      const found = await findImage(ctx, s.image.query, taken);
       if (found) s.image = { ...s.image, url: found.url, credit: found.credit };
     }),
   );

@@ -40,7 +40,8 @@ describe('the shipped engine and design system', () => {
 
 describe('building a game', () => {
   const run = async (replies: string[], testPage?: (f: string) => Promise<string[]>) => {
-    const chat = vi.fn(async () => reply(replies.shift() ?? ''));
+    // The second designer answers beside the builder and takes none of the builder's replies.
+    const chat = vi.fn(async (o: { messages: { content: string }[] }) => reply(o.messages[0].content.includes('"ideas"') ? '{"ideas":["Add a power-up"]}' : (replies.shift() ?? '')));
     const { ctx } = toolCtx({ testPage });
     const built = await buildWeb({ kind: 'game', request: 'make a comet game', router: { chat } as unknown as Router, ctx, emit: () => {} });
     return { built, chat };
@@ -50,19 +51,20 @@ describe('building a game', () => {
     const { built, chat } = await run([game]);
     const dir = built!.result.file!.path;
     expect(['index.html', 'kit.js', 'game.js'].every((f) => existsSync(join(dir, f)))).toBe(true);
-    expect(chat).toHaveBeenCalledTimes(2);
+    expect(chat).toHaveBeenCalledTimes(3); // written, ideas beside it, polished with them
+    expect(chat.mock.calls.some(([o]) => o.messages.at(-1)!.content.includes('Add a power-up'))).toBe(true);
   });
 
   it('asks again when the reply holds no usable game', async () => {
     const { built, chat } = await run(['sorry, no', game]);
     expect(built).toBeDefined();
-    expect(chat).toHaveBeenCalledTimes(3);
+    expect(chat).toHaveBeenCalledTimes(4);
   });
 
   it('runs the game and repairs it once when it throws', async () => {
     const errors = [['ReferenceError: speed is not defined'], []];
     const { built, chat } = await run([game, game.replace('update(g) {}', 'update(g) { g.add(1) }')], async () => errors.shift() ?? []);
-    expect(chat).toHaveBeenCalledTimes(3); // written, repaired, then offered a polish
+    expect(chat).toHaveBeenCalledTimes(4); // written, ideas, repaired, then offered a polish
     expect(readFileSync(join(built!.result.file!.path, 'game.js'), 'utf8')).toContain('g.add(1)');
     expect(built!.note).not.toContain('still reports');
   });

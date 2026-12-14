@@ -15,7 +15,7 @@ timeline: {"layout":"timeline","title","takeaway","events":[{"label","text"}]} 4
 chart: {"layout":"chart","title","takeaway","chart":{"type":"bar"|"line"|"doughnut","labels":[],"series":[{"name","values":[numbers]}]}}
 image: {"layout":"image","title","takeaway","image":{"query":"2-4 words naming a photographable thing","caption"},"bullets":[3-4 items of 8-16 words]}
 bullets: {"layout":"bullets","title","takeaway","bullets":[4-6 items of 8-16 words]}
-"title" up to 60 characters. "takeaway" is one sharp sentence up to 110 characters. Every slide also has "notes": 2 sentences to say aloud.`;
+"title" up to 60 characters. "takeaway" is one sharp sentence up to 110 characters. Every slide also has "notes": 3 or 4 sentences to say aloud that add detail not on the slide.`;
 
 const TRUTH =
   'Use only numbers, dates and names that are in the research notes or that you are certain of. Never invent a figure or a date (a future mission or deadline you are unsure of is left out): with no real number, use cards or two-column instead of kpi, big-stat or chart, whatever layout was planned. A number must measure something real and surprising; never "100%" or "1" as decoration.';
@@ -119,7 +119,7 @@ export function preview(x: Json): string[] {
   ].slice(0, 4);
 }
 
-const WRITER_MS = 18_000;
+const WRITER_MS = 25_000;
 const chunk = <T>(list: T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
 
@@ -133,12 +133,23 @@ export async function compose(opts: {
 }): Promise<Json | undefined> {
   const { kind, request, router, emit, signal } = opts;
   const deck = kind === 'deck';
+  // A second mind, alongside the outline: what would an expert make sure is in there?
+  const expert = ask(
+    router,
+    `You are the leading expert on this subject, advising its writer. List what separates an excellent ${deck ? 'presentation' : 'document'} on it from an ordinary one: specific mechanisms, real examples and case studies, comparisons, common misconceptions, open problems and practical advice. JSON: {"angles":[12 short, specific lines]}`,
+    request,
+    // Advice is welcome, never waited on for long.
+    { tier: 'fast', lane: 2, signal: AbortSignal.any([AbortSignal.timeout(12_000), ...(signal ? [signal] : [])]), effort: 'low', maxTokens: 900 },
+  ).then(
+    (j) => (Array.isArray(j?.angles) ? j.angles.filter((a: unknown): a is string => typeof a === 'string').slice(0, 12) : []),
+    () => [] as string[],
+  );
   const outline = await ask(
     router,
     deck
-      ? `You are a world-class presentation director. Plan a deck that tells a story: hook, fundamentals, how it works, evidence, applications, challenges, what next, takeaways. 10 content slides unless the user asked for a number (title slide not counted). Vary the layouts; never two alike in a row. Exactly 2 or 3 slides use the image layout. Plan kpi, big-stat or chart only where real figures exist. Never plan a divider slide. Every slide title is a specific, punchy claim about this subject (e.g. "Gold mirrors catch 13-billion-year-old light"), never a stage name such as Hook, Fundamentals, Evidence or Takeaways.
+      ? `You are a world-class presentation director. Plan a deck that tells a story: hook, fundamentals, how it works, evidence, applications, challenges, what next, takeaways. 12 content slides unless the user asked for a number (title slide not counted). Vary the layouts; never two alike in a row. Exactly 2 or 3 slides use the image layout. Plan kpi, big-stat or chart only where real figures exist. Never plan a divider slide. Every slide title is a specific, punchy claim about this subject (e.g. "Gold mirrors catch 13-billion-year-old light"), never a stage name such as Hook, Fundamentals, Evidence or Takeaways.
 JSON: {"title" (up to 50 characters),"subtitle" (one vivid line),"theme" (the one that best fits the mood of the subject): one of midnight|ocean|forest|sunset|paper|royal|mono|candy|aurora|sakura|neon|noir|lavender|emerald|sandstone|arctic,"cover": "2-4 words naming a striking photo","slides":[{"title","layout": cards|two-column|kpi|big-stat|timeline|chart|image|bullets,"brief": "what this slide must prove"}]}`
-      : `You are a senior editor. Plan an in-depth, magazine-quality document: 6 sections unless the user asked otherwise, ending with what comes next.
+      : `You are a senior editor. Plan an in-depth, magazine-quality document: 8 sections unless the user asked otherwise, ending with what comes next.
 JSON: {"title","subtitle","theme" (the one that best fits the mood of the subject): one of midnight|ocean|forest|sunset|paper|royal|mono|candy|aurora|sakura|neon|noir|lavender|emerald|sandstone|arctic,"cover": "2-4 words naming a striking photo","sections":[{"heading","brief"}]}`,
     request,
     { tier: 'fast', lane: 0, signal, effort: 'low', maxTokens: 1_500 },
@@ -154,13 +165,18 @@ JSON: {"title","subtitle","theme" (the one that best fits the mood of the subjec
   };
   show();
   const notes = await opts.notes;
+  const angles: string[] = await expert;
+  if (angles.length) {
+    board.push({ title: 'Thinking like an expert', lines: angles.slice(0, 4), done: true });
+    show();
+  }
   const groups = chunk(parts.slice(0, plan.length), deck ? 3 : 2);
   // Every writer reads the overview, then its own stretch of the research: more facts in use, less repeating.
   const facts = (g: number) => {
     if (!notes) return '';
     const rest = notes.slice(1_500);
     const step = Math.floor(rest.length / groups.length);
-    return `\n\nResearch notes:\n${notes.slice(0, 1_500)}\n${rest.slice(g * step, g * step + 2_600)}`;
+    return `\n\nResearch notes:\n${notes.slice(0, 1_500)}\n${rest.slice(g * step, g * step + 3_200)}`;
   };
   const whole = plan.map((s, i) => `${i + 1}. ${s.text}`).join('\n');
 
@@ -169,10 +185,10 @@ JSON: {"title","subtitle","theme" (the one that best fits the mood of the subjec
     groups.map(async (group, g) => {
       const system = deck
         ? `You write presentation slides with real depth: specific, vivid, no filler. Every slide must teach something a well-read person would not already know: a mechanism, a comparison with a familiar scale, a surprising example, or a consequence. Never restate the title. Layouts:\n${DECK_LAYOUTS}\n${TRUTH}\nJSON: {"slides":[...]} with exactly the ${group.length} slides asked for, in order.`
-        : `You write an in-depth document: expert, clear, specific, no filler. Each section: {"heading","subheading" (one line),"paragraphs":[3 paragraphs of 60-90 words],"bullets":[4-5 key points],"callout" (the one thing to remember),"stats":[{"value","label"}] only real numbers, optional,"table":[[header cells],[row cells]] optional,"image":{"query":"2-4 words naming a photographable thing","caption"} optional}.\n${TRUTH}\nJSON: {"sections":[...]} with exactly the ${group.length} sections asked for.`;
-      const user = `The user asked: ${request}\nTitle: ${outline.title}\nWhole outline:\n${whole}\n\nWrite ONLY these, do not repeat what the others cover:\n${JSON.stringify(group)}${facts(g)}`;
+        : `You write an in-depth document: expert, clear, specific, no filler. Each section: {"heading","subheading" (one line),"paragraphs":[4 paragraphs of 70-100 words, with mechanisms, real examples and numbers where known],"bullets":[5-6 key points],"callout" (the one thing to remember),"stats":[{"value","label"}] only real numbers, optional,"table":[[header cells],[row cells]] (include one wherever things can be compared),"image":{"query":"2-4 words naming a concrete, photographable thing that this section is about, different from every other section","caption"} optional}.\n${TRUTH}\nJSON: {"sections":[...]} with exactly the ${group.length} sections asked for.`;
+      const user = `The user asked: ${request}\nTitle: ${outline.title}\nWhole outline:\n${whole}\n\nWrite ONLY these, do not repeat what the others cover:\n${JSON.stringify(group)}${facts(g)}${angles.length ? `\n\nAngles worth working in where they fit (ideas, not a source for figures):\n- ${angles.join('\n- ')}` : ''}`;
       const write = (tier: Tier, lane: number) =>
-        ask(router, system, user, { tier, lane, signal, effort: 'medium', maxTokens: deck ? 3_200 : 4_000 });
+        ask(router, system, user, { tier, lane, signal, effort: 'medium', maxTokens: deck ? 3_600 : 4_500 });
       const has = (j: Json | undefined) => ((deck ? j?.slides : j?.sections)?.length ? j : undefined);
       // One more try on the quick models, which have their own quotas.
       const got = has(await write('smart', g)) ?? has(await write('fast', g)) ?? has(await write('fast', g + 1));
