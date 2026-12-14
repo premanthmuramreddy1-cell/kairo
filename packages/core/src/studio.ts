@@ -68,12 +68,25 @@ async function ask(
 
 // A statistic has to be a number that says something: words or a decorative "100%" become a plain slide.
 export function tidy(slide: Json, subject: string): Json {
+  if (slide.layout === 'image' && !slide.image?.query && !slide.image?.url) return { ...slide, layout: 'bullets' };
   const real = (v: unknown) => typeof v === 'string' && /\d/.test(v) && !/^\s*(100\s*%|0|1)\s*$/.test(v);
   if (slide.layout === 'kpi' && Array.isArray(slide.kpis) && !slide.kpis.every((k: Json) => real(k?.value)))
     return { ...slide, layout: 'cards', cards: slide.kpis.map((k: Json) => ({ heading: String(k?.value ?? ''), detail: String(k?.label ?? '') })) };
   if (slide.layout === 'big-stat' && !real(slide.stat))
     return { layout: 'image', title: slide.title, takeaway: slide.takeaway, notes: slide.notes, image: { query: subject }, bullets: [slide.caption].filter(Boolean) };
   return slide;
+}
+
+// A finished slide or section says something: an echo of the outline, or a heading over nothing, does not.
+export function filled(x: Json): boolean {
+  if (!x || typeof x !== 'object' || 'brief' in x) return false;
+  if (x.layout === 'chart') return Boolean(x.chart?.series?.length);
+  if (x.layout === 'big-stat') return Boolean(x.stat && x.caption);
+  // A line counts when it says something; a card, figure or event needs both its parts.
+  const says = (v: unknown) =>
+    typeof v === 'string' ? v.trim() !== '' : Boolean(v) && Object.values(v as object).filter((w) => String(w ?? '').trim()).length >= 2;
+  const lines = [x.cards, x.bullets, x.left, x.right, x.events, x.kpis, x.table].flatMap((v) => (Array.isArray(v) ? v : [])).filter(says);
+  return lines.length >= 2 || (Array.isArray(x.paragraphs) && x.paragraphs.some(says));
 }
 
 // Dates and statistics are the facts a model most readily invents, so they must appear in the research.
@@ -122,6 +135,7 @@ export function preview(x: Json): string[] {
 }
 
 const WRITER_MS = 25_000;
+const COMPOSE_MS = 75_000;
 const UPGRADE_MS = 30_000;
 const chunk = <T>(list: T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
@@ -173,38 +187,59 @@ JSON: {"title","subtitle","theme" (the one that best fits the mood of the subjec
     board.push({ title: 'Thinking like an expert', lines: angles.slice(0, 4), done: true });
     show();
   }
-  const groups = chunk(parts.slice(0, plan.length), deck ? 3 : 2);
+  const count = Math.ceil(plan.length / (deck ? 3 : 2)); // how many writers share the research
   // Every writer reads the overview, then its own stretch of the research: more facts in use, less repeating.
   const facts = (g: number) => {
     if (!notes) return '';
     const rest = notes.slice(1_500);
-    const step = Math.floor(rest.length / groups.length);
+    const step = Math.floor(rest.length / count);
     return `\n\nResearch notes:\n${notes.slice(0, 1_500)}\n${rest.slice(g * step, g * step + 3_200)}`;
   };
   const whole = plan.map((s, i) => `${i + 1}. ${s.text}`).join('\n');
 
   const size = deck ? 3 : 2;
-  const written = await Promise.all(
-    groups.map(async (group, g) => {
-      const system = deck
-        ? `You write presentation slides with real depth: specific, vivid, no filler. Every slide must teach something a well-read person would not already know: a mechanism, a comparison with a familiar scale, a surprising example, or a consequence. Never restate the title. Layouts:\n${DECK_LAYOUTS}\n${TRUTH}\nJSON: {"slides":[...]} with exactly the ${group.length} slides asked for, in order.`
-        : `You write an in-depth document: expert, clear, specific, no filler. Each section: {"heading","subheading" (one line),"paragraphs":[4 paragraphs of 70-100 words, with mechanisms, real examples and numbers where known],"bullets":[5-6 key points],"callout" (the one thing to remember),"stats":[{"value","label"}] only real numbers, optional,"table":[[header cells],[row cells]] (include one wherever things can be compared),"image":{"query":"2-4 words naming a concrete, photographable thing that this section is about, different from every other section","caption"} optional}.\n${TRUTH}\nJSON: {"sections":[...]} with exactly the ${group.length} sections asked for.`;
-      const user = `The user asked: ${request}\nTitle: ${outline.title}\nWhole outline:\n${whole}\n\nWrite ONLY these, do not repeat what the others cover:\n${JSON.stringify(group)}${facts(g)}${angles.length ? `\n\nAngles worth working in where they fit (ideas, not a source for figures):\n- ${angles.join('\n- ')}` : ''}`;
-      const write = (tier: Tier, lane: number) =>
-        ask(router, system, user, { tier, lane, signal, effort: 'medium', maxTokens: deck ? 3_600 : 4_500 });
-      const has = (j: Json | undefined) => ((deck ? j?.slides : j?.sections)?.length ? j : undefined);
-      // One more try on the quick models, which have their own quotas.
-      const got = has(await write('smart', g)) ?? has(await write('fast', g)) ?? has(await write('fast', g + 1));
-      const items: Json[] = (deck ? got?.slides : got?.sections) ?? [];
-      group.forEach((_, i) => {
-        plan[g * size + i].status = items.length ? 'done' : 'todo';
-        if (items[i]) board[g * size + i] = { title: String(items[i].title ?? items[i].heading ?? plan[g * size + i].text), lines: preview(items[i]), done: true };
-      });
+  const results: (Json | undefined)[] = new Array(plan.length);
+  // Writing has this long in all; a slow model is left behind rather than waited for.
+  const until = AbortSignal.timeout(COMPOSE_MS);
+  const system = (count: number) => deck
+    ? `You write presentation slides with real depth: specific, vivid, no filler. Every slide must teach something a well-read person would not already know: a mechanism, a comparison with a familiar scale, a surprising example, or a consequence. Never restate the title. Layouts:\n${DECK_LAYOUTS}\n${TRUTH}\nJSON: {"slides":[...]} with exactly the ${count} slides asked for, in order.`
+    : `You write an in-depth document: expert, clear, specific, no filler. Each section: {"heading","subheading" (one line),"paragraphs":[4 paragraphs of 70-100 words, with mechanisms, real examples and numbers where known],"bullets":[5-6 key points],"callout" (the one thing to remember),"stats":[{"value","label"}] only real numbers, optional,"table":[[header cells],[row cells]] (include one wherever things can be compared),"image":{"query":"2-4 words naming a concrete, photographable thing that this section is about, different from every other section","caption"} optional}.\n${TRUTH}\nJSON: {"sections":[...]} with exactly the ${count} sections asked for.`;
+  const user = (group: Json[], g: number) => {
+    return `The user asked: ${request}\nTitle: ${outline.title}\nWhole outline:\n${whole}\n\nWrite ONLY these, do not repeat what the others cover:\n${JSON.stringify(group)}${facts(g)}${angles.length ? `\n\nAngles worth working in where they fit (ideas, not a source for figures):\n- ${angles.join('\n- ')}` : ''}`;
+  };
+  // Asks for the parts still missing among `wanted`, and keeps only those that came back with substance:
+  // a weak model can echo the outline, or return headings with nothing under them.
+  const fill = async (wanted: number[], g: number, tier: Tier, lane: number, effort: 'low' | 'medium') => {
+    const missing = wanted.filter((i) => !results[i]);
+    if (!missing.length || until.aborted) return;
+    const group = missing.map((i) => parts[i]);
+    const got = await ask(router, system(group.length), user(group, g), { tier, lane, signal, until, effort, maxTokens: deck ? 3_600 : 4_500 });
+    const items: unknown = deck ? got?.slides : got?.sections;
+    if (!Array.isArray(items)) return;
+    missing.forEach((i, k) => {
+      const item = items[k] as Json | undefined;
+      const sound = item && (deck ? grounded(item, notes) : item);
+      if (!sound || !filled(sound)) return;
+      results[i] = sound;
+      plan[i].status = 'done';
+      board[i] = { title: String(sound.title ?? sound.heading ?? plan[i].text), lines: preview(sound), done: true };
+    });
+  };
+  const groups = chunk(plan.map((_, i) => i), size);
+  await Promise.all(
+    groups.map(async (wanted, g) => {
+      await fill(wanted, g, 'smart', g, 'medium');
+      // Again on the quick models, which have their own limits.
+      await fill(wanted, g, 'fast', g, 'low');
+      await fill(wanted, g, 'fast', g + 1, 'low');
       show();
-      return items;
     }),
   );
-  const items = written.flat().filter((x) => x && typeof x === 'object');
+  // Whatever is still missing gets one more try, a few at a time, now that the other writers are done.
+  for (const wanted of chunk(plan.map((_, i) => i).filter((i) => !results[i]), size)) await fill(wanted, 0, 'smart', 1, 'low');
+  plan.forEach((s, i) => (s.status = results[i] ? 'done' : 'todo'));
+  show();
+  const items = results.filter((x): x is Json => Boolean(x));
   if (items.length < Math.ceil(plan.length / 2)) return;
 
   const sources = relevant([...(notes ?? '').matchAll(/^\[\d+\]\s+(.{5,190}?https?:\/\/\S+)/gm)].map((m) => m[1]), String(outline.title)).slice(0, 6);
@@ -221,7 +256,7 @@ JSON: {"title","subtitle","theme" (the one that best fits the mood of the subjec
         ...head,
         slides: [
           { layout: 'title', title: head.title, subtitle: outline.subtitle, ...(cover ? { image: cover } : {}) },
-          ...items.flatMap((s) => grounded(s, notes) ?? []).map((s) => tidy(s, head.title)),
+          ...items.map((s) => tidy(s, head.title)),
         ],
       }
     : {
