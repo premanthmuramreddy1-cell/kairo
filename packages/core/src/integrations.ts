@@ -113,7 +113,7 @@ export function createIntegrations(opts: {
     const redirect = `http://127.0.0.1:${(server.address() as { port: number }).port}/callback`;
     server.on('request', (req, res) => {
       const u = new URL(req.url ?? '/', redirect);
-      if (u.pathname !== '/callback') return void res.writeHead(404).end();
+      if (u.pathname !== '/callback' && !u.pathname.startsWith('/callback/')) return void res.writeHead(404).end();
       return handle(u, (code, text) =>
         res.writeHead(code, { 'content-type': 'text/html; charset=utf-8' }).end(page(text)),
       );
@@ -327,10 +327,12 @@ export function createIntegrations(opts: {
       const setKey = opts.setKey;
       const myEra = era;
       const verifier = b64url(randomBytes(32));
-      const nonce = b64url(randomBytes(16)); // OpenRouter has no state parameter, so the callback URL carries one
+      // Carried in the path: OpenRouter appends its own query to the callback address, and one already
+      // there did not come back as it was sent.
+      const nonce = b64url(randomBytes(16));
       const report = reporter();
       const redirect = await listen(async (u, reply) => {
-        if (u.searchParams.get('s') !== nonce)
+        if (u.pathname !== `/callback/${nonce}`)
           return reply(400, 'This sign-in link is not the one Kairo started. Start again from Kairo.');
         stopPending();
         const code = u.searchParams.get('code');
@@ -357,7 +359,7 @@ export function createIntegrations(opts: {
       });
       report({ provider: 'openrouter', state: 'waiting' });
       const url = new URL(`${OPENROUTER}/auth`);
-      url.searchParams.set('callback_url', `${redirect}?s=${nonce}`);
+      url.searchParams.set('callback_url', `${redirect}/${nonce}`);
       url.searchParams.set('code_challenge', b64url(createHash('sha256').update(verifier).digest()));
       url.searchParams.set('code_challenge_method', 'S256');
       return { url: url.toString() };

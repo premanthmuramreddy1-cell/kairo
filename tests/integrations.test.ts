@@ -746,12 +746,24 @@ describe('sign-in page', () => {
     });
     const u = new URL((await integrations.openrouterSignIn()).url);
     const real = new URL(u.searchParams.get('callback_url')!);
-    const forged = new URL(real.origin + real.pathname);
-    expect((await globalThis.fetch(forged)).status).toBe(400);
+    for (const forged of [`${real.origin}/callback?code=x`, `${real.origin}/callback/wrong-tag?code=x`]) {
+      expect((await globalThis.fetch(forged)).status).toBe(400);
+    }
     expect((await integrations.status()).signIn).toMatchObject({ state: 'waiting' });
     real.searchParams.set('code', 'or-code');
     expect((await globalThis.fetch(real)).status).toBe(200);
     expect(await settled(integrations)).toMatchObject({ state: 'done' });
+    expect(setKey).toHaveBeenCalledWith('openrouter', 'sk-or-v1-abc');
+  });
+
+  it('accepts the reply when OpenRouter simply adds its query to the end of the address', async () => {
+    const { integrations, setKey } = setup({
+      'POST https://openrouter.ai/api/v1/auth/keys': () => json({ key: 'sk-or-v1-abc' }),
+    });
+    const callback = new URL((await integrations.openrouterSignIn()).url).searchParams.get('callback_url')!;
+    expect(new URL(callback).search).toBe('');
+    expect((await globalThis.fetch(`${callback}?code=or-code`)).status).toBe(200);
+    await settled(integrations);
     expect(setKey).toHaveBeenCalledWith('openrouter', 'sk-or-v1-abc');
   });
 
