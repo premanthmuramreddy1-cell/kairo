@@ -251,9 +251,6 @@ export function createKairo(opts: {
           { role: 'user', content: user },
         ],
         tier: 'smart', // sorting is judged once per burst; accuracy matters more than a second saved
-        // A short verdict each: asking for no more keeps the free limits for what the user is doing.
-        effort: 'low',
-        maxTokens: 1_800,
       });
       return reply.message.content ?? ''; // no profile values: Settings promises they never reach the model
     }),
