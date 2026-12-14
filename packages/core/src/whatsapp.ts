@@ -52,7 +52,7 @@ export type MakeSocket = (auth: { creds: any; keys: any }) => Promise<WaSocket>;
 
 const MAX_ITEMS = 300;
 const MAX_TEXT = 600;
-const BATCH_MS = 1_000;
+const BATCH_MS = 8_000; // a burst is one model call, not one per message: free limits last
 const HISTORY_DAYS = 60; // how far back old messages are searched for dates still to come
 const MAX_FOUND = 80;
 // Never sent to a model, whatever else they say.
