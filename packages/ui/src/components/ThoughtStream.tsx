@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { KairoEvent, PlanStep } from '@kairo/core';
-import type { Shot } from '../timeline';
+import { isTask, type Shot } from '../timeline';
 import { TimeTravel } from './TimeTravel';
 
 type Step = KairoEvent;
@@ -48,12 +48,15 @@ export function ThoughtStream({
     Math.round((running ? now - (startedAt ?? now) : (durationMs ?? 0)) / 1000),
   );
   const count = tools.length + (plan ? 1 : 0);
+  const plain = !isTask(steps) && !errors.length; // a text reply: a quiet line, not a box
   const title = running
-    ? `Working… ${seconds}s`
-    : `Worked for ${seconds} s · ${count} step${count === 1 ? '' : 's'}`;
+    ? `${plain ? 'Thinking' : 'Working'}… ${seconds}s`
+    : count
+      ? `Worked for ${seconds} s · ${count} step${count === 1 ? '' : 's'}`
+      : `Thought for ${seconds} s`;
 
   return (
-    <div className={`thought ${running ? 'running' : ''}`}>
+    <div className={`thought ${running ? 'running' : ''} ${plain ? 'plain' : ''}`}>
       <button className="thought-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className="chev" aria-hidden>
           {open ? '▾' : '▸'}

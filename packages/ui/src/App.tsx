@@ -9,7 +9,7 @@ import type {
   ThreadMessage,
   ThreadSummary,
 } from '@kairo/core';
-import type { Shot } from './timeline';
+import { isTask, type Shot } from './timeline';
 import { api } from './api';
 import { WA_SPEAK_KEY, waAlertSpeech } from './speech';
 import { ActivityPanel, useActivity } from './components/ActivityPanel';
@@ -952,7 +952,9 @@ export function App() {
                   startedAt={activeLive.startedAt}
                   shots={shots.current.get(activeLive.runId)}
                 />
-                <LiveBoard {...(activeLive.board ?? stepCards(activeLive.steps, Boolean(activeLive.thought || activeLive.draft)))} />
+                {(activeLive.board || isTask(activeLive.steps)) && (
+                  <LiveBoard {...(activeLive.board ?? stepCards(activeLive.steps, Boolean(activeLive.thought || activeLive.draft)))} />
+                )}
                 {activeLive.thought && !activeLive.draft && (
                   <p className="live-thought">
                     <span>Thinking</span> {activeLive.thought}

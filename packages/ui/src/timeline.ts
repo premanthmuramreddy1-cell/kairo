@@ -62,3 +62,10 @@ export const elapsed = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
+
+// Small helpers behind an ordinary answer: using one does not turn a chat reply into a task.
+const QUIET_TOOLS = new Set(['calculate', 'remember', 'forget', 'search_chats', 'use_skill']);
+// Cards are for work (a plan, or a tool that does something); plain text replies get none.
+export function isTask(steps: KairoEvent[]): boolean {
+  return steps.some((s) => s.type === 'plan' || (s.type === 'tool:start' && !QUIET_TOOLS.has(s.name)));
+}

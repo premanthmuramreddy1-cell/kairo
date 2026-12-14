@@ -3087,3 +3087,8 @@ input:focus, textarea:focus, select:focus { border-color: color-mix(in srgb, var
 .env-aligned td:first-child, .env-align td:first-child, .env-split td:first-child { text-align: right; padding-right: 2px; }
 .math-overline { border-top: 1px solid; }
 .math-underline { border-bottom: 1px solid; }
+
+/* A plain text reply has no card around its timeline. */
+.thought.plain { border-color: transparent; background: transparent; }
+.thought.plain .thought-head { width: auto; padding: 0; min-height: 28px; }
+.thought.plain .thought-body { padding-left: 0; }
