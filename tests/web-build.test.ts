@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Script } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
@@ -91,5 +91,19 @@ describe('Gemini tool history', () => {
     const [gemini, groq] = fetch.mock.calls.map((c) => JSON.parse(String(c[1]!.body)).messages[1].tool_calls[0]);
     expect(gemini.extra_content.google.thought_signature).toBeTruthy();
     expect(groq.extra_content).toBeUndefined();
+  });
+});
+
+describe('a build with a login, or a second version', () => {
+  const app = 'NAME: Study Hub\n```html\n<main><h1 id="hi">Hub</h1></main>\n```\n```css\nbody{color:#000}\n```\n```js\nKairo.auth({ title: "Study Hub", onIn(u) { document.getElementById("hi").textContent = u.name; } });\n```';
+  it('writes the four files into one folder', async () => {
+    const chat = vi.fn(async (o: { messages: { content: string }[] }) => reply(o.messages[0].content.includes('"ideas"') ? '{"ideas":["x"]}' : app));
+    const { ctx } = toolCtx();
+    const built = await buildWeb({ kind: 'app', request: 'build an app with login for my study group', router: { chat } as unknown as Router, ctx, emit: () => {} });
+    const dir = built!.result.file!.path;
+    expect(['index.html', 'app.js', 'auth.js', 'style.css'].every((f) => existsSync(join(dir, f)))).toBe(true);
+    expect(readFileSync(join(dir, 'index.html'), 'utf8')).toContain('auth.js');
+    // the polish rewrote this folder rather than making another
+    expect(readdirSync(ctx.outDir).filter((f) => !f.startsWith('.'))).toEqual(['Study Hub']);
   });
 });

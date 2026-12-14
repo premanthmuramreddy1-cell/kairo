@@ -4,7 +4,8 @@ import type { Emit, LiveItem } from '../events.js';
 import type { ChatMessage, Router } from '../router.js';
 import type { ToolContext, ToolResult } from '../tools/types.js';
 import { writeProjectTool } from '../tools/code.js';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { checkWeb } from '../tools/webcheck.js';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { saveRecipe, type Recipe, wantsMore } from '../revise.js';
 import { findImage } from '../tools/web.js';
@@ -206,7 +207,19 @@ export async function buildWeb(opts: {
     done(0, `${(files!.find((f) => f.path === (kind === 'game' ? 'game.js' : 'app.js')) ?? files!.at(-1)!).content.split('\n').length} lines written`);
   }
 
-  const save = async () => writeProjectTool.run({ name, files: files! }, ctx);
+  // One folder per build: a repair or a better version is written over the first, not beside it. More
+  // than three files (a login adds one) needs the short spec the project writer asks for.
+  let saved: ToolResult | undefined;
+  const save = async (): Promise<ToolResult> => {
+    if (!saved?.file) return (saved = await writeProjectTool.run({ name, files: files!, ...(files!.length > 3 ? { spec: `Built for: ${request}` } : {}) }, ctx));
+    const dir = saved.file.path;
+    for (const f of files!) {
+      ctx.versions?.before(join(dir, f.path));
+      writeFileSync(join(dir, f.path), f.content);
+    }
+    const faults = checkWeb(files!);
+    return (saved = { ...saved, needsFix: faults.length > 0, content: faults.length ? `The automatic check found problems, fix them with edit_code now:\n- ${faults.join('\n- ')}` : 'updated' });
+  };
   let result = await save();
   done(1, `${files!.length} files`);
 
@@ -221,7 +234,7 @@ export async function buildWeb(opts: {
   if (problems.length && kind !== 'site') {
     steps[2] = { ...steps[2], lines: [`Fixing: ${problems[0].slice(0, 90)}`] };
     show();
-    const before = result;
+    const kept = files!;
     const fixed = assemble(
       await write(
         router,
@@ -233,8 +246,10 @@ export async function buildWeb(opts: {
     if (fixed) {
       result = await save();
       const after = await check();
-      if (after.length > problems.length) result = before;
-      else problems = after;
+      if (after.length > problems.length) {
+        files = kept;
+        result = await save();
+      } else problems = after;
     }
   }
   // A second pass turns "it works" into "it is good"; kept only if it still runs and lost nothing.
@@ -245,13 +260,17 @@ export async function buildWeb(opts: {
     const got = parseJson(await write(router, SITE_SYSTEM, `${request}\n\nCurrent content:\n${JSON.stringify(site)}\nReturn the same JSON shape, richer and more specific, keeping each picture's "url" and "credit".${advice(extra)}`, { lane: 1, signal, json: true, onText: stream })) as Site | undefined;
     // Kept only if it is whole and nothing was lost.
     if (got?.hero?.headline && got.hero.sub && got.brand && JSON.stringify(got).length >= JSON.stringify(site).length * 0.9) {
-      const [before, was] = [result, site];
+      const was = site;
       got.hero.image ??= site.hero.image;
       if (Array.isArray(got.showcase)) await Promise.all(got.showcase.map((s) => (s?.image?.query && !s.image.url ? findImage(ctx, s.image.query).then((i) => Object.assign(s.image!, i)) : undefined)));
       site = got;
       files = siteFiles(site);
       result = await save();
-      if ((await check()).length) [result, site] = [before, was];
+      if ((await check()).length) {
+        site = was;
+        files = siteFiles(was);
+        result = await save();
+      }
     }
     steps[polish] = { ...steps[polish], done: true, lines: ['Done'] };
   }
@@ -264,10 +283,12 @@ export async function buildWeb(opts: {
       await write(router, kind === 'game' ? GAME_SYSTEM : appSystem, `${request}\n\nHere is a working first version:\n${source}\n\nNow make it exceptional: ${kind === 'game' ? 'more variety (new enemy or obstacle types, a power-up, levels that change), better art and animation, combo or bonus scoring, a clear goal' : 'the features a great app of this kind has, richer visuals and motion, helpful empty states, keyboard shortcuts'}. Keep everything that works. Keep it smooth at 60 frames a second. Reply in the same format with the whole code.${advice(extra)}`, { lane: 1, signal, onText: stream }),
     );
     if (better && (files!.find((f) => f.path === (kind === 'game' ? 'game.js' : 'app.js')) ?? files!.at(-1)!).content.length >= firstSize * 0.8) {
-      const before = result;
       result = await save();
       const after = await check();
-      if (after.length) result = before;
+      if (after.length) {
+        files = firstFiles;
+        result = await save();
+      }
     } else files = firstFiles;
     steps[polish] = { ...steps[polish], done: true, lines: ['Done'] };
   }
@@ -350,7 +371,7 @@ export async function reviseWeb(opts: {
       : `\`\`\`html\n${read(recipe.dir, 'index.html').match(/<body>([\s\S]*?)<script/)?.[1] ?? ''}\n\`\`\`\n\`\`\`css\n${read(recipe.dir, 'style.css')}\n\`\`\`\n\`\`\`js\n${read(recipe.dir, script)}\n\`\`\``;
     const user = `The current code of "${recipe.name}":\n${current}\n\nChange requested: ${request}\nReply in the same format with the whole updated code, keeping everything that already works.`;
     for (let lane = 0; lane < 3 && !files.size; lane++) {
-      const reply = await write(router, game ? GAME_SYSTEM : APP_SYSTEM, user + more, { lane, signal, onText: stream, best: bold });
+      const reply = await write(router, game ? GAME_SYSTEM : existsSync(join(recipe.dir, 'auth.js')) ? APP_SYSTEM + LOGIN_RULES : APP_SYSTEM, user + more, { lane, signal, onText: stream, best: bold });
       const js = fenced(reply, 'js|javascript');
       if (!js || (game && !/Kit\.game\s*\(/.test(js))) continue;
       files.set(script, js);
