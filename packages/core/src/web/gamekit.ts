@@ -33,8 +33,17 @@ window.Kit = {
   randInt: (a, b) => Math.floor(a + Math.random() * (b - a + 1)),
   chance: (p) => Math.random() < p,
   angle: (a, b) => Math.atan2(b.y - a.y, b.x - a.x),
-  hsl: (h, s = 80, l = 60, a = 1) => 'hsla(' + h + ',' + s + '%,' + l + '%,' + a + ')',
+  hsl: (h, s = 80, l = 60, a = 1) => 'hsla(' + h + ',' + (s <= 1 ? s * 100 : s) + '%,' + (l <= 1 ? l * 100 : l) + '%,' + a + ')',
   overlap: (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y,
+  // Platform collision, one direction at a time. Hand-written versions treat the floor as a wall and
+  // throw the hero to the end of the level. The 1px margin keeps the floor from counting as one.
+  move(body, solids, dt) {
+    body.onGround = false;
+    body.x += body.vx * dt;
+    for (const s of solids) if (body.vx && this.overlap(body, s) && body.y + body.h - s.y > 1 && s.y + s.h - body.y > 1) { body.x = body.vx > 0 ? s.x - body.w : s.x + s.w; body.vx = 0; }
+    body.y += body.vy * dt;
+    for (const s of solids) if (this.overlap(body, s)) { if (body.vy >= 0) { body.y = s.y - body.h; body.onGround = true; } else body.y = s.y + s.h; body.vy = 0; }
+  },
   dist: (a, b) => Math.hypot(a.x - b.x, a.y - b.y),
   rect(ctx, x, y, w, h, color, r = 8) { ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2)); ctx.fill(); },
   circle(ctx, x, y, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, Math.max(0, r), 0, 7); ctx.fill(); },
@@ -139,5 +148,5 @@ export const GAME_API = `The engine (kit.js, already loaded) gives you everythin
 Call once: Kit.game({ title, instructions, lives, setup(g), update(g, dt), draw(g, ctx) })
 - setup(g): (re)create every entity and variable here; it runs again on restart.
 - update(g, dt): game logic, dt in seconds. draw(g, ctx): draw the whole 960x540 frame, background first.
-g: W=960, H=540, time, score, lives, level, camera (yours to use), mouse{x,y,down}, key('left'|'right'|'up'|'down'|'jump'|'action') held, pressed(name) just now ('click' too), sound('jump'|'coin'|'hit'|'shoot'|'win'|'lose'), shake(n), burst(x,y,color,count), float(x,y,text,color), add(points), hurt() (takes a life, ends the game at 0), over(message), win(message).
-Kit has ONLY these: rand(a,b), randInt(a,b), chance(p), lerp(a,b,t), angle(from,to), hsl(h,s,l,a), pick(list), clamp(v,a,b), overlap(a,b) for {x,y,w,h}, dist(a,b), rect(ctx,x,y,w,h,color,radius), circle(ctx,x,y,r,color), glow(ctx,color,blur,()=>{...}), text(ctx,str,x,y,size,color), gradient(ctx,[colors]), backdrop(ctx,time,camera,[top,middle,bottom]).`;
+g: W=960, H=540, time, score, lives, level, camera (yours to use), mouse{x,y,down}, key('left'|'right'|'up'|'down'|'jump'|'action') held, pressed(name) just now ('click' too), sound('jump'|'coin'|'hit'|'shoot'|'win'|'lose'), shake(n), burst(x,y,color,count), float(x,y,text,color), add(points), hurt() (takes a life and ends the game by itself at 0, so on a hit call ONLY hurt(), never over() after it), over(message) (only for an instant loss such as a timer running out), win(message).
+Kit has ONLY these: rand(a,b), randInt(a,b), chance(p), lerp(a,b,t), angle(from,to), hsl(h,s,l,a), pick(list), clamp(v,a,b), overlap(a,b) for {x,y,w,h}, move(body,solids,dt) (ALWAYS use it for anything that stands on platforms, never your own collision: set body.vx and body.vy, add gravity, then call it; it moves the body, stops it at floors, walls and ceilings and sets body.onGround; body and solids are {x,y,w,h}), dist(a,b), rect(ctx,x,y,w,h,color,radius), circle(ctx,x,y,r,color), glow(ctx,color,blur,()=>{...}), text(ctx,str,x,y,size,color), gradient(ctx,[colors]), backdrop(ctx,time,camera,[top,middle,bottom]).`;

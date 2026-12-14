@@ -135,7 +135,8 @@ export function preview(x: Json): string[] {
 }
 
 const WRITER_MS = 15_000;
-const COMPOSE_MS = 35_000;
+// A document's sections are long, so it is given longer than a deck before what is missing is left out.
+const COMPOSE_MS = { deck: 35_000, pdf: 55_000, word: 55_000 };
 const UPGRADE_MS = 30_000;
 const chunk = <T>(list: T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
@@ -200,7 +201,7 @@ JSON: {"title","subtitle","theme" (the one that best fits the mood of the subjec
   const size = deck ? 3 : 2;
   const results: (Json | undefined)[] = new Array(plan.length);
   // Writing has this long in all; a slow model is left behind rather than waited for.
-  const until = AbortSignal.timeout(COMPOSE_MS);
+  const until = AbortSignal.timeout(COMPOSE_MS[kind]);
   const system = (count: number) => deck
     ? `You write presentation slides with real depth: specific, vivid, no filler. Every slide must teach something a well-read person would not already know: a mechanism, a comparison with a familiar scale, a surprising example, or a consequence. Never restate the title. Layouts:\n${DECK_LAYOUTS}\n${TRUTH}\nJSON: {"slides":[...]} with exactly the ${count} slides asked for, in order.`
     : `You write an in-depth document: expert, clear, specific, no filler. Each section: {"heading","subheading" (one line),"paragraphs":[4 paragraphs of 70-100 words, with mechanisms, real examples and numbers where known],"bullets":[5-6 key points],"callout" (the one thing to remember),"stats":[{"value","label"}] only real numbers, optional,"table":[[header cells],[row cells]] (include one wherever things can be compared),"image":{"query":"2-4 words naming a concrete, photographable thing that this section is about, different from every other section","caption"} optional}.\n${TRUTH}\nJSON: {"sections":[...]} with exactly the ${count} sections asked for.`;
@@ -247,7 +248,7 @@ JSON: {"title","subtitle","theme" (the one that best fits the mood of the subjec
 
   const sources = relevant([...(notes ?? '').matchAll(/^\[\d+\]\s+(.{5,190}?https?:\/\/\S+)/gm)].map((m) => m[1]), String(outline.title)).slice(0, 6);
   // The layout numbers sections itself.
-  const unnumbered = (v: unknown) => (typeof v === 'string' ? v.replace(/^\s*\d{1,2}[.)]\s+/, '') : v);
+  const unnumbered = (v: unknown) => (typeof v === 'string' ? v.replace(/^\s*((section|part|chapter|slide)\s*\d{1,2}\s*[:.\-–]|\d{1,2}[.)])\s*/i, '') : v);
   for (const item of items) {
     if (item.title) item.title = unnumbered(item.title);
     if (item.heading) item.heading = unnumbered(item.heading);

@@ -40,16 +40,19 @@ export function fenced(reply: string, lang: string): string | undefined {
   return reply.match(new RegExp('```(?:' + lang + ')[^\\n]*\\n([\\s\\S]*?)\\n```', 'i'))?.[1];
 }
 
-const WRITER_MS = 60_000;
+// A whole program in one reply: a quick model manages in under half this. A slow one is left for the next.
+const WRITER_MS = 40_000;
+const BETTER_MS = 25_000; // the optional second version
+const BUILD_MS = 100_000; // no new attempt after this, so the task's own limit is never reached
 
 async function write(
   router: Router,
   system: string,
   user: string,
-  opts: { lane: number; signal?: AbortSignal; json?: boolean; onText?: (t: string) => void; best?: boolean },
+  opts: { lane: number; signal?: AbortSignal; json?: boolean; onText?: (t: string) => void; best?: boolean; ms?: number },
 ): Promise<string> {
   // `best`: they were not satisfied, so the strongest model thinks harder and gets longer.
-  const limit = AbortSignal.timeout(WRITER_MS);
+  const limit = AbortSignal.timeout(opts.ms ?? WRITER_MS);
   const messages: ChatMessage[] = [
     { role: 'system', content: system },
     { role: 'user', content: user },
@@ -57,11 +60,14 @@ async function write(
   try {
     const reply = await router.chat({
       messages,
-      tier: 'smart',
+      // Every other try goes to the quick models: their own limits, and much faster at long replies.
+      tier: opts.lane % 2 ? 'fast' : 'smart',
       lane: opts.lane,
-      effort: opts.json ? 'low' : 'medium',
+      // Little deliberation: it is what made replies too long for the free limits and too slow.
+      effort: 'low',
       maxTokens: opts.json ? (opts.best ? 4_500 : 3_200) : 9_000,
-      minReply: opts.json ? 2_500 : 5_000,
+      // Asking for less room lets the fastest provider take it; a longer reply is still allowed.
+      minReply: opts.json ? 2_500 : 3_500,
       json: opts.json,
       signal: opts.signal ? AbortSignal.any([opts.signal, limit]) : limit,
       onText: opts.onText ?? (() => {}),
@@ -110,7 +116,7 @@ async function ideas(router: Router, kind: WebKind, request: string, signal?: Ab
       tier: 'fast',
       lane: 2,
       effort: 'low',
-      maxTokens: 700,
+      maxTokens: 2_000, // thinking models spend most of a small allowance before the first idea
       json: true,
       signal: signal ? AbortSignal.any([signal, limit]) : limit,
     });
@@ -157,6 +163,8 @@ export async function buildWeb(opts: {
   });
   const advice = (list: string[]) => (list.length ? `\nIdeas from a second designer; do every one that fits:\n- ${list.join('\n- ')}` : '');
 
+  const began = Date.now();
+  const late = () => Date.now() - began > BUILD_MS;
   let name = '';
   let files: { path: string; content: string }[] | undefined;
   let source = ''; // what a repair would rewrite
@@ -187,7 +195,7 @@ export async function buildWeb(opts: {
 
   let site: Site | undefined;
   if (kind === 'site') {
-    for (let lane = 0; lane < 3 && !site; lane++) {
+    for (let lane = 0; lane < 3 && !site && !late(); lane++) {
       const got = parseJson(await write(router, SITE_SYSTEM, request, { lane, signal, json: true, onText: stream })) as Site | undefined;
       if (got?.hero?.headline && got.hero.sub && got.brand) site = got;
     }
@@ -202,7 +210,7 @@ export async function buildWeb(opts: {
     const system = kind === 'game' ? GAME_SYSTEM : appSystem;
     const user = FRANCHISE.test(request) ? `${request}\n(Make an original game in that style, with your own hero, names and look.)` : request;
     let ok = false;
-    for (let lane = 0; lane < 3 && !ok; lane++) ok = assemble(await write(router, system, user, { lane, signal, onText: stream }));
+    for (let lane = 0; lane < 3 && !ok && !late(); lane++) ok = assemble(await write(router, system, user, { lane, signal, onText: stream }));
     if (!ok) return;
     done(0, `${(files!.find((f) => f.path === (kind === 'game' ? 'game.js' : 'app.js')) ?? files!.at(-1)!).content.split('\n').length} lines written`);
   }
@@ -274,13 +282,13 @@ export async function buildWeb(opts: {
     }
     steps[polish] = { ...steps[polish], done: true, lines: ['Done'] };
   }
-  if (!problems.length && kind !== 'site') {
+  if (!problems.length && kind !== 'site' && Date.now() - began < WRITER_MS) {
     const polish = steps.push({ title: 'Polishing it', lines: [], done: false }) - 1;
     show();
     const firstFiles = files!;
     const firstSize = firstFiles.at(-1)!.content.length;
     const better = assemble(
-      await write(router, kind === 'game' ? GAME_SYSTEM : appSystem, `${request}\n\nHere is a working first version:\n${source}\n\nNow make it exceptional: ${kind === 'game' ? 'more variety (new enemy or obstacle types, a power-up, levels that change), better art and animation, combo or bonus scoring, a clear goal' : 'the features a great app of this kind has, richer visuals and motion, helpful empty states, keyboard shortcuts'}. Keep everything that works. Keep it smooth at 60 frames a second. Reply in the same format with the whole code.${advice(extra)}`, { lane: 1, signal, onText: stream }),
+      await write(router, kind === 'game' ? GAME_SYSTEM : appSystem, `${request}\n\nHere is a working first version:\n${source}\n\nNow make it exceptional: ${kind === 'game' ? 'more variety (new enemy or obstacle types, a power-up, levels that change), better art and animation, combo or bonus scoring, a clear goal' : 'the features a great app of this kind has, richer visuals and motion, helpful empty states, keyboard shortcuts'}. Keep everything that works. Keep it smooth at 60 frames a second. Reply in the same format with the whole code.${advice(extra)}`, { lane: 1, signal, onText: stream, ms: BETTER_MS }),
     );
     if (better && (files!.find((f) => f.path === (kind === 'game' ? 'game.js' : 'app.js')) ?? files!.at(-1)!).content.length >= firstSize * 0.8) {
       result = await save();
