@@ -19,6 +19,8 @@ import {
   REQUEST_TIMEOUT_MS,
   ROUTES,
   SLOW_MS,
+  THINK_LIMIT_MS,
+  SLOW_THINK_MS,
   type Brain,
   type Provider,
   type Route,
@@ -186,6 +188,7 @@ export async function readStream(
   onText: (soFar: string) => void,
   onDelta?: () => void,
   onThought?: (soFar: string) => void,
+  onOutput?: () => void, // the answer itself has started: text or a tool call, not thinking
 ): Promise<{ message: Reply; finish?: string; tokens: number }> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -215,6 +218,7 @@ export async function readStream(
     const d = choice.delta ?? {};
     if (typeof d.reasoning === 'string') reasoning += d.reasoning;
     if (typeof d.reasoning_content === 'string') reasoning += d.reasoning_content;
+    if (d.content || d.tool_calls) onOutput?.();
     if (d.reasoning || d.reasoning_content) onThought?.(reasoning);
     if (typeof d.content === 'string' && d.content) {
       content += d.content;
@@ -320,6 +324,7 @@ export function createRouter(opts: {
   fetch?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
+  thinkMs?: number; // how long a model may think before its answer starts (tests shorten it)
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   ollamaModel?: () => string | undefined; // local model the user picked in Settings; read on every fallback
   onAttempt?: (note: string) => void; // how long each model took and why one was passed over
@@ -546,6 +551,7 @@ export function createRouter(opts: {
       // Benched only by a cooldown this round: the cooldown rescue may still try the soonest one.
       const benched: Candidate[] = [];
       let asked = 0;
+      let options = 0; // how many model-and-key pairs this request can go to
 
       // Why a model should not be asked right now, if anything.
       const blocked = ({ id, provider, key }: Candidate): string | undefined => {
@@ -605,7 +611,15 @@ export function createRouter(opts: {
             );
           };
           arm();
-          const stop = race ? AbortSignal.any([idle.signal, race.cancel]) : idle.signal;
+          const started = now();
+          // Only the first model asked, and only when there is another: one that thinks and thinks without
+          // starting its answer is dropped, so the reply does not wait minutes for nothing.
+          const overthink = new AbortController();
+          const patience =
+            stream && provider !== 'anthropic' && asked === 1 && options > 1
+              ? setTimeout(() => overthink.abort(new Skip(`${id} thought too long`)), opts.thinkMs ?? THINK_LIMIT_MS)
+              : undefined;
+          const stop = AbortSignal.any([idle.signal, overthink.signal, ...(race ? [race.cancel] : [])]);
           if (provider === 'anthropic') {
             try {
               const alive = () => (arm(), race?.onByte());
@@ -702,7 +716,7 @@ export function createRouter(opts: {
             let finish: string | undefined;
             // A provider that ignores stream: true answers plain JSON; read either.
             if (stream && res.body && /event-stream/i.test(res.headers.get('content-type') ?? '')) {
-              const s = await readStream(res.body, arm, stream, race?.onByte, think);
+              const s = await readStream(res.body, arm, stream, race?.onByte, think, () => clearTimeout(patience));
               meter(provider).tokens += s.tokens;
               ({ message, finish } = s);
             } else {
@@ -736,14 +750,19 @@ export function createRouter(opts: {
             if (signal?.aborted) throw e;
             if (race?.cancel.aborted) return; // lost the race: not a failure
             const hung = (e as Error).name === 'TimeoutError';
-            const message = hung ? `${id} did not answer in time` : (e as Error).message;
-            if (!(e instanceof Skip) && (coolingUntil[id] ?? 0) <= now())
+            const slowThinker = overthink.signal.aborted;
+            const message = slowThinker ? `${id} thought too long` : hung ? `${id} did not answer in time` : (e as Error).message;
+            // Thinking away the whole reply wastes a minute or more: asked last for a while.
+            const wasted = message.includes('ran out of room while thinking') && now() - started > SLOW_THINK_MS;
+            if (slowThinker || wasted) slowUntil[id] = now() + SLOW_MS;
+            if (!slowThinker && !(e instanceof Skip) && (coolingUntil[id] ?? 0) <= now())
               coolingUntil[id] = now() + (hung ? HANG_COOLDOWN_MS : COOLDOWN_MS);
             console.warn(`[kairo] ${message}; trying the next model`); // dev terminal only, never the key
             problems.push(message);
             return;
           } finally {
             clearTimeout(timer);
+            clearTimeout(patience);
           }
         }
       };
@@ -806,6 +825,7 @@ export function createRouter(opts: {
           benched.length = 0;
         }
         const list = await ordered();
+        options = list.length;
         const tooBig = () => ((lastResort = true), cramped.splice(0));
         lastResort = false;
         for await (const c of candidates(list, tooBig, signal, avoid)) {

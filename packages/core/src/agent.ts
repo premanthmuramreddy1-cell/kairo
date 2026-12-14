@@ -1,4 +1,5 @@
 import { buildWeb, reviseWeb, webKind } from './web/build.js';
+import { instantAnswer } from './instant.js';
 import { needsWorking, WORKING_RULES } from './reasoning.js';
 import { describeMade, isChange, loadRecipe, refersBack, saveRecipe } from './revise.js';
 import { compose, recompose, type StudioKind } from './studio.js';
@@ -542,6 +543,11 @@ export async function runAgent(opts: {
   factsFirst?: boolean; // Kairo looks a topic up itself before the model writes (the service sets this)
   studio?: boolean; // write decks and documents in parallel pieces (the service sets this)
 }): Promise<AgentResult> {
+  const instant = opts.studio && !opts.formInProgress ? await instantAnswer(opts.request) : undefined;
+  if (instant) {
+    opts.emit({ type: 'final', text: instant });
+    return { text: instant, files: [] };
+  }
   const { router, tools } = opts;
   let over = false; // the answer is out: a step still running in the background is no longer shown
   const emit: Emit = (e) => void (over || opts.emit(e));
