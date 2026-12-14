@@ -16,7 +16,7 @@ import { copyFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { APP_NAME, createKairo } from '@kairo/core';
+import { APP_NAME, createKairo, pickDownload } from '@kairo/core';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 
@@ -113,7 +113,7 @@ async function setupKairo(win) {
       const [a, b] = [parts(latest), parts(app.getVersion())];
       const at = [0, 1, 2].find((i) => (a[i] ?? 0) !== (b[i] ?? 0));
       if (at === undefined || (a[at] ?? 0) < (b[at] ?? 0)) return null;
-      const url = release.assets?.find((x) => x.name?.endsWith('.zip'))?.browser_download_url ?? release.html_url;
+      const url = pickDownload(release.assets ?? [], process.platform, process.arch)?.browser_download_url ?? release.html_url;
       if (!String(url).startsWith(`https://github.com/${RELEASES}/`)) return null;
       updateUrl = url;
       return { version: latest };
