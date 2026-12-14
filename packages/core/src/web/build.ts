@@ -6,7 +6,7 @@ import type { ToolContext, ToolResult } from '../tools/types.js';
 import { writeProjectTool } from '../tools/code.js';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { saveRecipe, type Recipe } from '../revise.js';
+import { saveRecipe, type Recipe, wantsMore } from '../revise.js';
 import { findImage } from '../tools/web.js';
 import { parseJson } from '../studio.js';
 import { GAME_API, GAME_KIT } from './gamekit.js';
@@ -37,9 +37,10 @@ async function write(
   router: Router,
   system: string,
   user: string,
-  opts: { lane: number; signal?: AbortSignal; json?: boolean; onText?: (t: string) => void },
+  opts: { lane: number; signal?: AbortSignal; json?: boolean; onText?: (t: string) => void; best?: boolean },
 ): Promise<string> {
-  const limit = AbortSignal.timeout(WRITER_MS);
+  // `best`: they were not satisfied, so the strongest model thinks harder and gets longer.
+  const limit = AbortSignal.timeout(opts.best ? WRITER_MS * 1.5 : WRITER_MS);
   const messages: ChatMessage[] = [
     { role: 'system', content: system },
     { role: 'user', content: user },
@@ -47,10 +48,10 @@ async function write(
   try {
     const reply = await router.chat({
       messages,
-      tier: 'smart',
+      tier: opts.best ? 'deep' : 'smart',
       lane: opts.lane,
-      effort: opts.json ? 'low' : 'medium',
-      maxTokens: opts.json ? 3_200 : 9_000,
+      effort: opts.json ? (opts.best ? 'medium' : 'low') : opts.best ? 'high' : 'medium',
+      maxTokens: opts.json ? (opts.best ? 6_000 : 3_200) : opts.best ? 12_000 : 9_000,
       minReply: opts.json ? 2_500 : 5_000,
       json: opts.json,
       signal: opts.signal ? AbortSignal.any([opts.signal, limit]) : limit,
@@ -303,13 +304,23 @@ export async function reviseWeb(opts: {
     if (Date.now() - sent > 150) ((sent = Date.now()), show());
   };
   show();
+  const bold = wantsMore(request);
+  const list = bold ? await ideas(router, recipe.kind, `${recipe.name}: ${request}`, signal) : [];
+  if (list.length) {
+    items.splice(0, 0, { title: 'Thinking how to make it far better', lines: list.slice(0, 4), done: true });
+    show();
+  }
+  const step = items.length - 2; // where "Making your change" sits
+  const more = bold
+    ? `\nThey were not impressed by this version. Make the change, then make the whole thing dramatically better: richer visuals and motion, more depth and content, delightful details. Keep everything that already works.${list.length ? `\nDo every one of these that fits:\n- ${list.join('\n- ')}` : ''}`
+    : '';
   const files = new Map<string, string>();
   let site: Site | undefined;
   if (recipe.kind === 'site') {
     const before = JSON.stringify(recipe.site);
-    const user = `Here is the current site as JSON:\n${before}\n\nChange requested: ${request}\nReply with the whole updated JSON. Keep every "url" and "credit" of pictures you do not change.`;
+    const user = `Here is the current site as JSON:\n${before}\n\nChange requested: ${request}${more}\nReply with the whole updated JSON. Keep every "url" and "credit" of pictures you do not change.`;
     for (let lane = 0; lane < 3 && !site; lane++) {
-      const got = parseJson(await write(router, SITE_SYSTEM, user, { lane, signal, json: true, onText: stream })) as Site | undefined;
+      const got = parseJson(await write(router, SITE_SYSTEM, user, { lane, signal, json: true, onText: stream, best: bold })) as Site | undefined;
       if (got?.hero?.headline && got.brand) site = got;
     }
     if (!site) return;
@@ -324,7 +335,7 @@ export async function reviseWeb(opts: {
       : `\`\`\`html\n${read(recipe.dir, 'index.html').match(/<body>([\s\S]*?)<script/)?.[1] ?? ''}\n\`\`\`\n\`\`\`css\n${read(recipe.dir, 'style.css')}\n\`\`\`\n\`\`\`js\n${read(recipe.dir, script)}\n\`\`\``;
     const user = `The current code of "${recipe.name}":\n${current}\n\nChange requested: ${request}\nReply in the same format with the whole updated code, keeping everything that already works.`;
     for (let lane = 0; lane < 3 && !files.size; lane++) {
-      const reply = await write(router, game ? GAME_SYSTEM : APP_SYSTEM, user, { lane, signal, onText: stream });
+      const reply = await write(router, game ? GAME_SYSTEM : APP_SYSTEM, user + more, { lane, signal, onText: stream, best: bold });
       const js = fenced(reply, 'js|javascript');
       if (!js || (game && !/Kit\.game\s*\(/.test(js))) continue;
       files.set(script, js);
@@ -338,7 +349,7 @@ export async function reviseWeb(opts: {
     }
     if (!files.size) return;
   }
-  items[0] = { ...items[0], done: true, lines: [`${files.size} file(s) updated`] };
+  items[step] = { ...items[step], done: true, lines: [`${files.size} file(s) updated`] };
   code = '';
   show();
 
@@ -353,7 +364,7 @@ export async function reviseWeb(opts: {
   put(files);
   const errors = ctx.testPage ? await ctx.testPage(join(recipe.dir, 'index.html')).catch(() => []) : [];
   if (errors.length) put(previous);
-  items[1] = { ...items[1], done: true, lines: [errors.length ? 'It broke, so the old version is back' : 'No errors'] };
+  items[step + 1] = { ...items[step + 1], done: true, lines: [errors.length ? 'It broke, so the old version is back' : 'No errors'] };
   show();
   if (site) saveRecipe(ctx.outDir, { kind: 'site', name: recipe.name, dir: recipe.dir, site: site as unknown as Record<string, unknown> });
   const size = [...files.values()].reduce((n, c) => n + c.length, 0);

@@ -54,3 +54,11 @@ export function describeMade(recipe: Recipe): string {
   }
   return `A ${recipe.kind === 'deck' ? 'slide deck' : 'document'}: ${JSON.stringify(recipe.args, (k, v) => (k === 'url' || k === 'credit' ? undefined : v))}`.slice(0, 6_000);
 }
+
+// "this is mid", "make it better", "1/10": they were let down, and a small patch will not do.
+export const disappointed = (request: string): boolean =>
+  /\b(better|improve\w*|redo|upgrade|worst|awful|terrible|trash|not (good|great|enough|impressive|upto|up to)|more (detail\w*|info\w*|depth|impressive|exciting)|\d{1,2} ?\/ ?10)\b|\b(this|that|it)('s| is| looks)? (so |really |very )?(bad|boring|ugly|mid|ass|basic|plain|weak)\b/i.test(request);
+
+// A change that names one small thing is made to that thing only.
+const NARROW = /\b(theme|colou?rs?|dark(er)?|light(er)?|background|font|rename|title|typo|spelling|slide ?\d+|page ?\d+|section ?\d+)\b/i;
+export const wantsMore = (request: string): boolean => disappointed(request) || !NARROW.test(request);

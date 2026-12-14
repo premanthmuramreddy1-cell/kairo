@@ -1,3 +1,4 @@
+import { wantsMore } from './revise.js';
 // Decks and documents are written in pieces: one quick outline, then several writers in parallel on strong
 // models. Each writer has a small job, so it writes in depth, and the wait is the slowest piece, not the sum.
 import type { Emit, LiveItem, PlanStep } from './events.js';
@@ -231,16 +232,70 @@ JSON: {"title","subtitle","theme" (the one that best fits the mood of the subjec
 }
 
 // The saved recipe plus the change asked for, answered with the whole recipe again.
-export async function recompose(opts: {
+type Rewrite = {
   kind: StudioKind;
   args: Json;
   request: string;
   router: Router;
   emit: Emit;
   signal?: AbortSignal;
-}): Promise<Json | undefined> {
+  notes?: Promise<string | undefined>; // fresh research on the subject, for richer parts
+};
+
+// Every part rebuilt by several writers at once. A part whose rewrite is missing or thinner stays as it
+// was, so the new version is never worse.
+async function upgrade({ kind, args, request, router, emit, signal, notes: research }: Rewrite): Promise<Json | undefined> {
+  const deck = kind === 'deck';
+  const key = deck ? 'slides' : 'sections';
+  const parts: Json[] = Array.isArray(args[key]) ? args[key] : [];
+  const cover = deck && parts[0]?.layout === 'title' ? parts.slice(0, 1) : [];
+  const body = parts.slice(cover.length);
+  if (!body.length) return;
+  const name = (p: Json) => String(p.title ?? p.heading ?? '');
+  const board: LiveItem[] = body.map((p) => ({ title: name(p), lines: [], done: false }));
+  const show = () => emit({ type: 'live', title: `Making ${String(args.title)} much better`, items: board.map((b) => ({ ...b })) });
+  show();
+  const notes = await research?.catch(() => undefined);
+  const known = `${notes ?? ''}\n${JSON.stringify(args)}`; // figures may come from these and nowhere else
+  const size = deck ? 3 : 2;
+  let improved = 0;
+  const written = await Promise.all(
+    chunk(body, size).map(async (group, g) => {
+      const system = `The person was let down by this ${deck ? 'presentation' : 'document'} and asked for a change. Rebuild these ${key} so they are outstanding: do exactly what they asked, then go much further with sharper claims, concrete mechanisms, real examples, comparisons and figures, and no filler. Keep the same subjects in the same order.
+${deck ? `Layouts:\n${DECK_LAYOUTS}` : 'Each section: {"heading","subheading","paragraphs":[4 paragraphs of 70-100 words],"bullets":[5-6 key points],"callout","stats":[{"value","label"}] only real numbers, optional,"table":[[header cells],[row cells]] wherever things can be compared,"image" (copy it unchanged if present)}.'}
+${TRUTH}
+JSON: {"${key}":[...]} with exactly ${group.length} ${key}.`;
+      const user = `Their words: ${request}\nTitle: ${String(args.title)}\nAll parts:\n${body.map((p, i) => `${i + 1}. ${name(p)}`).join('\n')}\n\nRebuild ONLY these:\n${JSON.stringify(group)}${notes ? `\n\nResearch notes:\n${notes.slice(0, 3_500)}` : ''}`;
+      const write = (tier: Tier, lane: number) => ask(router, system, user, { tier, lane, signal, effort: 'medium', maxTokens: deck ? 3_600 : 4_500 });
+      const right = (j: Json | undefined) => (j?.[key]?.length === group.length ? (j[key] as Json[]) : undefined);
+      const got = right(await write('deep', g)) ?? right(await write('smart', g + 1));
+      const out = group.map((old, i) => {
+        let next: Json | undefined = got?.[i];
+        if (next && JSON.stringify(next).length < JSON.stringify(old).length * 0.8) next = undefined;
+        if (next && old.image?.url) next = { ...next, image: old.image };
+        if (next && deck) next = grounded(next, known) && tidy(grounded(next, known)!, String(args.title));
+        if (next && !deck && Array.isArray(next.stats)) next = { ...next, stats: grounded({ layout: 'kpi', kpis: next.stats }, known)?.kpis ?? [] };
+        if (next) improved++;
+        board[g * size + i] = { title: name(next ?? old), lines: preview(next ?? old), done: true };
+        return next ?? old;
+      });
+      show();
+      return out;
+    }),
+  );
+  return improved ? { ...args, [key]: [...cover, ...written.flat()] } : undefined;
+}
+
+export async function recompose(opts: Rewrite): Promise<Json | undefined> {
   const { kind, args, request, router, emit, signal } = opts;
   const key = kind === 'deck' ? 'slides' : 'sections';
+  // Adding or removing parts changes the shape, so the whole file is answered at once; anything more than
+  // a small tweak rebuilds every part, better.
+  const reshapes = /\b(add|remove|delete|insert|another|extra|fewer|merge|split|reorder|move)\b[^.]*\b(slide|page|section|chapter)s?\b/i.test(request);
+  if (!reshapes && wantsMore(request)) {
+    const better = await upgrade(opts);
+    if (better) return better;
+  }
   const board: LiveItem[] = [{ title: 'Making your change', lines: [request.slice(0, 80)], done: false }];
   emit({ type: 'live', title: String(args.title), items: board });
   const system = `You edit ${kind === 'deck' ? `a slide deck. Slide layouts:\n${DECK_LAYOUTS}` : 'a document made of sections'}
