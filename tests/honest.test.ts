@@ -1,13 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  AGENT_LIMITS,
-  createKairo,
-  runAgent,
-  systemPrompt,
-  type KairoEvent,
-  type Router,
-  type Tool,
-} from '@kairo/core';
+import { AGENT_LIMITS, createKairo, runAgent, systemPrompt, type KairoEvent, type Router, type Tool } from '@kairo/core';
 import { modelReply, tempDir, testCipher } from './helpers';
 
 const stub = (name: string): Tool => ({
@@ -23,9 +15,7 @@ const stub = (name: string): Tool => ({
 describe('systemPrompt profile and skills', () => {
   it('always names Prem Reddy as founder with Jatin Batchu and Pranav G as co-founders, and shows memories', () => {
     const prompt = systemPrompt(new Date(), 'darwin', [], [], ['Studies ECE.']);
-    expect(prompt).toMatch(
-      /founded and created by Prem Reddy, its founder and your boss; the co-founders are Jatin Batchu and Pranav G\./,
-    );
+    expect(prompt).toMatch(/founded and created by Prem Reddy, its founder and your boss; the co-founders are Jatin Batchu and Pranav G\./);
     expect(prompt).toContain('- Studies ECE.');
     expect(prompt).toMatch(/call remember/);
     expect(systemPrompt(new Date(), 'darwin')).not.toContain('from earlier chats (');
@@ -52,19 +42,9 @@ describe('systemPrompt profile and skills', () => {
       sent.push(String(init?.body ?? ''));
       return modelReply({ content: 'ok' });
     });
-    const kairo = createKairo({
-      dataDir,
-      outRoot: tempDir(),
-      cipher: testCipher(),
-      fetch: fetch as any,
-    });
+    const kairo = createKairo({ dataDir, outRoot: tempDir(), cipher: testCipher(), fetch: fetch as any });
     await kairo.setKey('groq', 'groq-test-key');
-    await kairo.setProfile({
-      fullName: 'Priya Sharma',
-      email: 'priya@example.com',
-      college: 'NIT Trichy',
-      rollNumber: 'CS21B042',
-    } as any);
+    await kairo.setProfile({ fullName: 'Priya Sharma', email: 'priya@example.com', college: 'NIT Trichy', rollNumber: 'CS21B042' } as any);
     const done = new Promise((resolve) => {
       const off = kairo.onEvent((e) => e.type === 'done' && (off(), resolve(e)));
     });
@@ -82,9 +62,7 @@ describe('systemPrompt profile and skills', () => {
   });
 
   it('lists custom skill names in the prompt', () => {
-    const prompt = systemPrompt(new Date(), 'darwin', [
-      { name: 'Lab report', description: 'format lab reports' },
-    ]);
+    const prompt = systemPrompt(new Date(), 'darwin', [{ name: 'Lab report', description: 'format lab reports' }]);
     expect(prompt).toContain('"Lab report" (format lab reports)');
   });
 
