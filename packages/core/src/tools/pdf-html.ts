@@ -48,6 +48,8 @@ export function pdfHtml(opts: {
     const points = textList(sections.map((s) => s.callout)).slice(0, 6);
     return points.length >= 3 ? `<div class="glance"><h2>At a glance</h2><ul>${points.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>` : '';
   };
+  const unnumbered = (h: string) => h.replace(/^\s*\d{1,2}[.)]\s+/, '');
+  opts = { ...opts, sections: opts.sections.map((s) => (isText(s.heading) ? Object.assign(s, { heading: unnumbered(s.heading) }) : s)) };
   const section = (s: RichSection, n: number) => {
     const pic = opts.images.get(s);
     const rows = Array.isArray(s.table) ? s.table.filter((r) => Array.isArray(r) && r.length) : [];

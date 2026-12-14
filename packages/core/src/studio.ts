@@ -217,7 +217,9 @@ JSON: {"title","subtitle","theme" (the one that best fits the mood of the subjec
     const items: unknown = deck ? got?.slides : got?.sections;
     if (!Array.isArray(items)) return;
     missing.forEach((i, k) => {
-      const item = items[k] as Json | undefined;
+      let item = items[k] as Json | undefined;
+      if (item && deck && parts[i].layout === 'image' && item.layout !== 'image' && Array.isArray(item.bullets))
+        item = { ...item, layout: 'image', image: { query: String(parts[i].title ?? item.title) } };
       const sound = item && (deck ? grounded(item, notes) : item);
       if (!sound || !filled(sound)) return;
       results[i] = sound;

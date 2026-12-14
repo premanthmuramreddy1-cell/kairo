@@ -208,7 +208,7 @@ export const pdfTool: Tool = {
     if (ctx.printPdf) {
       // A picture for the cover page, when one can be found quickly.
       const used = new Set<string>(sections.flatMap((s: { image?: { url?: string } }) => (s.image?.url ? [s.image.url] : [])));
-        const cover = isText(args.cover?.query) ? await findImage(ctx, args.cover.query, used) : undefined;
+        const cover = isText(args.cover?.query) ? await findImage(ctx, args.cover.query, used, true) : undefined;
       const coverPic = cover ? (await loadImages([cover.url], ctx)).pics.get(cover.url) : undefined;
       const html = pdfHtml({
         cover: coverPic,

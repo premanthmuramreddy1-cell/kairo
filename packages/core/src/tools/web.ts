@@ -531,11 +531,12 @@ async function searchImage(
   ctx: Pick<ToolContext, 'fetch' | 'signal'>,
   query: string,
   taken: Set<string>,
+  photoOnly: boolean,
 ): Promise<{ url: string; credit: string } | undefined> {
   try {
     const signal = AbortSignal.any([AbortSignal.timeout(4_000), ...(ctx.signal ? [ctx.signal] : [])]);
     const res = await ctx.fetch(
-      `${COMMONS_API}?action=query&generator=search&gsrnamespace=6&gsrlimit=8&gsrsearch=${encodeURIComponent(`${query} filetype:bitmap`)}&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=1280&format=json`,
+      `${COMMONS_API}?action=query&generator=search&gsrnamespace=6&gsrlimit=20&gsrsearch=${encodeURIComponent(`${query} filetype:bitmap`)}&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=1280&format=json`,
       { headers: WIKI_UA, signal },
     );
     if (!res.ok) return undefined;
@@ -544,12 +545,15 @@ async function searchImage(
     const words = (query.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter((w) => !FILLER.has(w)).map((w) => w.replace(/s$/, ''));
     const about = (page: any) => {
       const meta = page.imageinfo?.[0]?.extmetadata ?? {};
-      const text = `${page.title} ${plain(meta.ObjectName?.value)} ${plain(meta.ImageDescription?.value)}`.toLowerCase();
+      const text = `${page.title} ${plain(meta.ObjectName?.value)} ${plain(meta.ImageDescription?.value)} ${plain(meta.Categories?.value)}`.toLowerCase();
       return words.filter((w) => text.includes(w)).length;
     };
     const photo = (page: any) => Number(/\.jpe?g$/i.test(page.title ?? ''));
     // The closest match first; one that shares too little with the subject is not used at all.
     for (const page of pages.sort((a, b) => photo(b) - photo(a) || about(b) - about(a) || a.index - b.index)) {
+      // no AI-made pictures, and nothing gory on a slide
+      if (/dall-?e|midjourney|stable.?diffusion|ai[- ]generated|autopsy|cadaver|dissection|surgery|wound|corpse/i.test(`${page.title} ${plain(page.imageinfo?.[0]?.extmetadata?.Categories?.value)}`)) continue;
+      if (photoOnly && !photo(page)) continue; // a cover is a photograph, never a diagram
       if (about(page) < Math.min(2, words.length)) continue; // one shared word is how wrong pictures get in
       const info = page.imageinfo?.[0];
       const url: string = info?.thumburl ?? '';
@@ -569,11 +573,13 @@ export async function findImage(
   ctx: Pick<ToolContext, 'fetch' | 'signal'>,
   query: string,
   taken: Set<string> = new Set(),
+  photoOnly = false,
 ): Promise<{ url: string; credit: string } | undefined> {
-  const found = await searchImage(ctx, query, taken);
-  // A very specific phrase often matches nothing: its last two words name the thing itself.
+  const found = await searchImage(ctx, query, taken, photoOnly);
+  // A very specific phrase often matches nothing: its first or last two words still name the thing.
   const words = query.trim().split(/\s+/);
-  return found ?? (words.length > 2 ? searchImage(ctx, words.slice(-2).join(' '), taken) : undefined);
+  if (found || words.length <= 2) return found;
+  return (await searchImage(ctx, words.slice(-2).join(' '), taken, photoOnly)) ?? searchImage(ctx, words.slice(0, 2).join(' '), taken, photoOnly);
 }
 
 // Only Commons files with a license survive. The article's lead image always stays; any other file must contain

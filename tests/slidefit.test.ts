@@ -25,3 +25,16 @@ describe('a slide with fuller cards', () => {
     expect(pages[0].cards![0].detail).toBe(card.detail);
   });
 });
+
+describe('a deck written without pictures', () => {
+  it('gets a cover picture on its subject, and no guessed pictures elsewhere', async () => {
+    const { coverPicture } = await import('../packages/core/src/tools/presentation');
+    const slides: any[] = [
+      { layout: 'title', title: 'Quantum Leap' },
+      ...['Quantum superposition', 'Quantum tunneling', 'Quantum encryption'].map((title) => ({ layout: 'bullets', title, bullets: ['one', 'two'] })),
+    ];
+    coverPicture(slides);
+    expect(slides[0].image.query).toContain('quantum');
+    expect(slides.filter((s) => s.layout === 'image')).toEqual([]);
+  });
+});

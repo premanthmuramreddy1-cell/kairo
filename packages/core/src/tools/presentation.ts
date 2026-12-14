@@ -274,8 +274,8 @@ export function checkSlides(
     ] as const) {
       const items = textList(list);
       if (items.length > 6) problems.push(`${n}: ${key} has ${items.length} items, keep it to 6`);
-      if (items.some((b) => b.length > 140))
-        problems.push(`${n}: a ${key} item is over 140 characters`);
+      if (items.some((b) => b.length > 230))
+        problems.push(`${n}: a ${key} item is over 230 characters`);
     }
     if (s?.layout === 'bullets' && !textList(s.bullets).length)
       problems.push(`${n}: bullets layout needs bullets`);
@@ -391,7 +391,8 @@ export function fitSize(text: string, w: number, h: number, max: number, min = 1
 // A model sometimes splits one sentence across two points: the second half starts small.
 export function rejoin(points: unknown): string[] {
   const out: string[] = [];
-  for (const point of textList(points)) {
+  const junk = (p: string) => !/[\p{L}\p{N}]{2,}/u.test(p) || /^(notes?|title|takeaway|bullets?|image|layout|caption)\s*:?$/i.test(p);
+  for (const point of textList(points).filter((p) => !junk(p))) {
     const last = out.at(-1);
     // Only a clear case: it starts small and closes a sentence the one before left open.
     if (last && /^[a-z]{2,}\s.*[.!?]$/.test(point) && !/[.!?:;]$/.test(last)) out[out.length - 1] = `${last} ${point}`;
@@ -969,23 +970,37 @@ function withNotes(s: SlideIn): SlideIn {
 
 // A slide that would be refused becomes plain ones holding all the same words.
 export function repairSlide(s: SlideIn): SlideIn[] {
+  if (s) for (const key of ['bullets', 'left', 'right'] as const) if (Array.isArray(s[key])) s = { ...s, [key]: rejoin(s[key]) };
   if (!checkSlides([s]).problems.length) return [s];
   const title = capText(isText(s?.title) ? s.title : '', 90);
-  if (s) for (const key of ['bullets', 'left', 'right'] as const) if (Array.isArray(s[key])) s = { ...s, [key]: rejoin(s[key]) };
   const events = Array.isArray(s?.events) ? s.events.map((e) => `${e?.label ?? ''}: ${e?.text ?? ''}`) : [];
   events.push(...(Array.isArray(s?.cards) ? s.cards.map((c) => `${c?.heading ?? ''}: ${c?.detail ?? ''}`) : []));
   const items = [...textList(s?.bullets), ...textList(s?.left), ...textList(s?.right), ...events]
     .concat([s?.stat, s?.caption, s?.quote, s?.subtitle].filter(isText))
-    .flatMap((t) => t.match(/\S.{0,138}(?=\s|$)|\S{1,139}/g) ?? []); // long points wrap onto more lines
+    .flatMap((t) => t.match(/\S.{0,228}(?=\s|$)|\S{1,229}/g) ?? []); // very long points wrap onto more lines
   const pages = items.length
     ? Array.from({ length: Math.ceil(items.length / 6) }, (_, k) => ({ layout: 'bullets', title, bullets: items.slice(k * 6, k * 6 + 6) }))
     : [{ layout: 'section', title }];
   return (pages as SlideIn[]).filter((page) => !checkSlides([page]).problems.length);
 }
 
+const STOP = new Set('the and for with from that this into your you how why what are its their our new of to in on a an is by vs'.split(' '));
+const significant = (title: unknown) => String(title ?? '').toLowerCase().match(/[a-z]{3,}/g)?.filter((w) => !STOP.has(w)) ?? [];
+
+// A deck with no cover picture gets one on the word its slide titles share. Other slides only get the
+// pictures their writer named: stock search cannot illustrate an abstract point without going wrong.
+export function coverPicture(slides: SlideIn[]): void {
+  if (slides.length < 4 || slides[0]?.layout !== 'title' || slides[0].image) return;
+  const counts = new Map<string, number>();
+  for (const s of slides) for (const word of new Set(significant(s?.title))) counts.set(word, (counts.get(word) ?? 0) + 1);
+  const words = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([word]) => word);
+  if (words.length) slides[0].image = { query: words.join(' ') } as SlideIn['image'];
+}
+
 // Image slides may name what to show instead of a link. One that finds nothing becomes a text slide.
 async function addPictures(slides: unknown, ctx: Pick<ToolContext, 'fetch' | 'signal'>) {
   if (!Array.isArray(slides)) return;
+  coverPicture(slides as SlideIn[]);
   // One picture, one slide: a link used again is looked up afresh from that slide's own title.
   const taken = new Set<string>();
   for (const s of slides as SlideIn[]) {
@@ -997,7 +1012,7 @@ async function addPictures(slides: unknown, ctx: Pick<ToolContext, 'fetch' | 'si
   await Promise.all(
     slides.map(async (s: SlideIn) => {
       if ((s?.layout !== 'image' && s?.layout !== 'title') || !isText(s.image?.query) || isText(s.image?.url)) return;
-      const found = await findImage(ctx, s.image!.query!, taken);
+      const found = await findImage(ctx, s.image!.query!, taken, s.layout === 'title');
       if (found) s.image = { ...s.image, url: found.url, credit: found.credit };
       else if (s.layout === 'title') delete s.image;
       else s.layout = textList(s.bullets).length ? 'bullets' : 'section';
